@@ -741,8 +741,10 @@ class _EmployeesPageState extends State<EmployeesPage> {
         }
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not load weekly-off settings: ${smartHrErrorMessage(e)}')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not load weekly-off settings: ${smartHrErrorMessage(e)}')));
+      }
       return;
     }
     String query = '';
@@ -759,9 +761,10 @@ class _EmployeesPageState extends State<EmployeesPage> {
     }
     try {
       final units = await Future.wait([client.from('branches').select('id,name'), client.from('departments').select('id,name')]);
-      for (final row in units[0]) branchOptions[row['id'].toString()] = row['name'].toString();
-      for (final row in units[1]) departmentOptions[row['id'].toString()] = row['name'].toString();
+      for (final row in units[0]) { branchOptions[row['id'].toString()] = row['name'].toString(); }
+      for (final row in units[1]) { departmentOptions[row['id'].toString()] = row['name'].toString(); }
     } catch (_) { /* Filters still work with available unit IDs. */ }
+    if (!mounted) return;
     const labels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     final common = <int>{};
     var saving = false;
@@ -773,8 +776,8 @@ class _EmployeesPageState extends State<EmployeesPage> {
             onChanged: (v) => update(() => query = v.trim().toLowerCase())),
           const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 8, children: [
-            SizedBox(width: 190, child: DropdownButtonFormField<String>(value: branch, isExpanded: true, decoration: const InputDecoration(labelText: 'Branch', isDense: true), items: [const DropdownMenuItem(value: 'All', child: Text('All branches')), ...branchOptions.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis)))], onChanged: (v) => update(() => branch = v ?? 'All'))),
-            SizedBox(width: 190, child: DropdownButtonFormField<String>(value: department, isExpanded: true, decoration: const InputDecoration(labelText: 'Department', isDense: true), items: [const DropdownMenuItem(value: 'All', child: Text('All departments')), ...departmentOptions.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis)))], onChanged: (v) => update(() => department = v ?? 'All'))),
+            SizedBox(width: 190, child: DropdownButtonFormField<String>(initialValue: branch, isExpanded: true, decoration: const InputDecoration(labelText: 'Branch', isDense: true), items: [const DropdownMenuItem(value: 'All', child: Text('All branches')), ...branchOptions.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis)))], onChanged: (v) => update(() => branch = v ?? 'All'))),
+            SizedBox(width: 190, child: DropdownButtonFormField<String>(initialValue: department, isExpanded: true, decoration: const InputDecoration(labelText: 'Department', isDense: true), items: [const DropdownMenuItem(value: 'All', child: Text('All departments')), ...departmentOptions.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis)))], onChanged: (v) => update(() => department = v ?? 'All'))),
           ]),
           Align(alignment: Alignment.centerLeft, child: Text('${selected.length} employees selected')),
           Wrap(spacing: 4, children: [for (var i=0;i<7;i++) FilterChip(label: Text(labels[i]), selected: common.contains(i+1),
@@ -786,7 +789,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
           Row(children: [TextButton(onPressed: () => update(() => selected.addAll(activePeople.where((p) { final rec=p['employee_records']; final b=rec is Map?rec['branch_id']?.toString():null; final d=rec is Map?rec['department_id']?.toString():null; final code=rec is Map?'${rec['employee_code']??''}':'${p['employee_code']??''}'; return (query.isEmpty||'${p['full_name']??''} $code'.toLowerCase().contains(query))&&(branch=='All'||b==branch)&&(department=='All'||d==department); }).map((p) => p['id'].toString()))), child: const Text('Select All Filtered')), 
             TextButton(onPressed: () => update(selected.clear), child: const Text('Clear'))]),
           Expanded(child: ListView(children: [for (final p in activePeople.where((p) {
-            final id=p['id'].toString(); final rec=p['employee_records'];
+            final rec=p['employee_records'];
             final code=rec is Map ? '${rec['employee_code']??''}' : '${p['employee_code']??''}';
             final b=rec is Map?rec['branch_id']?.toString():null; final d=rec is Map?rec['department_id']?.toString():null;
             return (query.isEmpty || '${p['full_name']??''} $code'.toLowerCase().contains(query)) && (branch=='All'||b==branch) && (department=='All'||d==department);
@@ -813,11 +816,15 @@ class _EmployeesPageState extends State<EmployeesPage> {
         final days = values[id]!.toList()..sort();
         await client.rpc('hr_set_employee_weekly_off', params: {'p_employee_id': id, 'p_weekdays': days});
       }
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Weekly off updated for ${selected.length} employees')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Weekly off updated for ${selected.length} employees')));
+      }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Weekly-off update incomplete: ${smartHrErrorMessage(e)}')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Weekly-off update incomplete: ${smartHrErrorMessage(e)}')));
+      }
     } finally { if (mounted) setState(() => saving = false); }
   }
 
@@ -970,8 +977,10 @@ class _EmployeesPageState extends State<EmployeesPage> {
         ? person['employee_records'] as Map : <String, dynamic>{};
     final assignedCode = record['employee_code']?.toString().trim() ?? '';
     if (assignedCode.isEmpty) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Admin must assign an Employee ID before downloading this PDF.')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Admin must assign an Employee ID before downloading this PDF.')));
+      }
       return;
     }
     String display(Object? item) => item == null || item.toString().trim().isEmpty

@@ -191,8 +191,10 @@ class _HrDailyAttendanceDetailsPageState extends State<HrDailyAttendanceDetailsP
               }
               await saveCsv(Uint8List.fromList(utf8.encode(exportCsv(visible, verifiedCodes))), 'smarthr_daily_attendance_${ymd(date)}.csv');
             } catch (e) {
-              if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('CSV download failed: ${smartHrErrorMessage(e)}')));
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('CSV download failed: ${smartHrErrorMessage(e)}')));
+              }
             }
           },
         ),

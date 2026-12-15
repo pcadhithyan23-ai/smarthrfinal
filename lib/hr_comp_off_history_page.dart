@@ -127,7 +127,7 @@ class _HrCompOffHistoryPageState extends State<HrCompOffHistoryPage> {
               const Text('Report filters', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
-                value: employeeId, isExpanded: true,
+                initialValue: employeeId, isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Employee', border: OutlineInputBorder()),
                 items: [
                   const DropdownMenuItem(value: 'all', child: Text('All employees')),
@@ -178,7 +178,7 @@ class _HrCompOffHistoryPageState extends State<HrCompOffHistoryPage> {
                   if (v == 'csv') await exportCsv();
                   if (v == 'xlsx') await exportXlsx();
                   if (v == 'pdf') await exportPdf();
-                } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Export failed: ${smartHrErrorMessage(e)}'))); }
+                } catch (e) { if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Export failed: ${smartHrErrorMessage(e)}'))); }
                 finally { if (mounted) setState(() => exporting = false); }
               },
               itemBuilder: (_) => const [

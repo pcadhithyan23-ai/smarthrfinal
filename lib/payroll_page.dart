@@ -48,11 +48,13 @@ class _PayrollPageState extends State<PayrollPage> {
 
   Future<void> checkMonthUnlock() async {
     final requestedMonth = selectedMonthKey;
-    if (mounted) setState(() {
-      _monthUnlockChecked = false;
-      _monthUnlocked = false;
-      _monthUnlockError = null;
-    });
+    if (mounted) {
+      setState(() {
+        _monthUnlockChecked = false;
+        _monthUnlocked = false;
+        _monthUnlockError = null;
+      });
+    }
     try {
       final result = await db.rpc('payroll_month_unlock_status',
           params: {'p_month': requestedMonth});
@@ -281,7 +283,8 @@ class _PayrollPageState extends State<PayrollPage> {
       final initial=await db.from('salary_structures').select('pf_mode,pf_value,esi_mode,esi_value,tds_mode,tds_value').eq('employee_id',employee).maybeSingle();
       if(initial!=null){pfMode=(initial['pf_mode']??'none').toString();esiMode=(initial['esi_mode']??'none').toString();controllers[5].text='${initial['pf_value']??0}';controllers[6].text='${initial['esi_value']??0}';taxMode=(initial['tds_mode']??'none').toString();controllers[7].text='${initial['tds_value']??0}';}
     } catch (_) {}
-    Future<void> loadContributionSettings(StateSetter update) async {
+    Future<void> loadContributionSettings(BuildContext dialogCtx, StateSetter update) async {
+      if (!dialogCtx.mounted) return;
       update(() { loadingSettings=true; });
       try {
         final row=await db.from('salary_structures')
@@ -299,22 +302,26 @@ class _PayrollPageState extends State<PayrollPage> {
         }
       } catch(e) {
         if(mounted) setState(()=>error=smartHrErrorMessage(e));
-      } finally { update(() { loadingSettings=false; }); }
+      } finally { if (dialogCtx.mounted) update(() { loadingSettings=false; }); }
+    }
+    if (!mounted) {
+      smarthrDisposeLater(controllers);
+      return;
     }
     await showDialog<void>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,update)=>_PayrollDialog(
       title:const Text('Assign monthly salary'),
       content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
-        employeePicker(ctx, employee, (v) { update(() => employee = v); loadContributionSettings(update); }),
+        employeePicker(ctx, employee, (v) { update(() => employee = v); loadContributionSettings(ctx, update); }),
         for(int i=0;i<5;i++) Padding(padding:const EdgeInsets.only(top:10),child:SmartHrKeyboardField(controller:controllers[i],keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:InputDecoration(border:const OutlineInputBorder(),labelText:['Basic monthly salary (INR)','House rent allowance (INR)','Other allowances (INR)','Standard deductions (INR)','Overtime rate per hour (INR)'][i]))),
         const SizedBox(height:16),
         const Align(alignment:Alignment.centerLeft,child:Text('PF & ESI settings',style:TextStyle(fontWeight:FontWeight.w700))),
         const Align(alignment:Alignment.centerLeft,child:Text('Percentage is calculated on PF: Basic salary; ESI: Gross salary.',style:TextStyle(fontSize:11,color:Color(0xFF64748B)))),
         const SizedBox(height:8),
-        Row(children:[const Expanded(child:Text('PF deduction')),SizedBox(width:132,child:DropdownButtonFormField<String>(value:pfMode,decoration:const InputDecoration(isDense:true,border:OutlineInputBorder()),items:const [DropdownMenuItem(value:'none',child:Text('Off')),DropdownMenuItem(value:'amount',child:Text('Amount ₹')),DropdownMenuItem(value:'percentage',child:Text('%'))],onChanged:loadingSettings?null:(v)=>update(()=>pfMode=v??'none'))),const SizedBox(width:8),Expanded(child:SmartHrKeyboardField(controller:controllers[5],keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(isDense:true,border:OutlineInputBorder(),hintText:'Value')))]),
+        Row(children:[const Expanded(child:Text('PF deduction')),SizedBox(width:132,child:DropdownButtonFormField<String>(key:ValueKey('pf-$employee-$pfMode'),initialValue:pfMode,decoration:const InputDecoration(isDense:true,border:OutlineInputBorder()),items:const [DropdownMenuItem(value:'none',child:Text('Off')),DropdownMenuItem(value:'amount',child:Text('Amount ₹')),DropdownMenuItem(value:'percentage',child:Text('%'))],onChanged:loadingSettings?null:(v)=>update(()=>pfMode=v??'none'))),const SizedBox(width:8),Expanded(child:SmartHrKeyboardField(controller:controllers[5],keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(isDense:true,border:OutlineInputBorder(),hintText:'Value')))]),
         const SizedBox(height:8),
-        Row(children:[const Expanded(child:Text('ESI deduction')),SizedBox(width:132,child:DropdownButtonFormField<String>(value:esiMode,decoration:const InputDecoration(isDense:true,border:OutlineInputBorder()),items:const [DropdownMenuItem(value:'none',child:Text('Off')),DropdownMenuItem(value:'amount',child:Text('Amount ₹')),DropdownMenuItem(value:'percentage',child:Text('%'))],onChanged:loadingSettings?null:(v)=>update(()=>esiMode=v??'none'))),const SizedBox(width:8),Expanded(child:SmartHrKeyboardField(controller:controllers[6],keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(isDense:true,border:OutlineInputBorder(),hintText:'Value')))]),
+        Row(children:[const Expanded(child:Text('ESI deduction')),SizedBox(width:132,child:DropdownButtonFormField<String>(key:ValueKey('esi-$employee-$esiMode'),initialValue:esiMode,decoration:const InputDecoration(isDense:true,border:OutlineInputBorder()),items:const [DropdownMenuItem(value:'none',child:Text('Off')),DropdownMenuItem(value:'amount',child:Text('Amount ₹')),DropdownMenuItem(value:'percentage',child:Text('%'))],onChanged:loadingSettings?null:(v)=>update(()=>esiMode=v??'none'))),const SizedBox(width:8),Expanded(child:SmartHrKeyboardField(controller:controllers[6],keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(isDense:true,border:OutlineInputBorder(),hintText:'Value')))]),
         const SizedBox(height:8),
-        Row(children:[const Expanded(child:Text('Tax / TDS deduction')),SizedBox(width:132,child:DropdownButtonFormField<String>(value:taxMode,decoration:const InputDecoration(isDense:true,border:OutlineInputBorder()),items:const [DropdownMenuItem(value:'none',child:Text('Off')),DropdownMenuItem(value:'amount',child:Text('Amount ₹')),DropdownMenuItem(value:'percentage',child:Text('%'))],onChanged:loadingSettings?null:(v)=>update(()=>taxMode=v??'none'))),const SizedBox(width:8),Expanded(child:SmartHrKeyboardField(controller:controllers[7],keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(isDense:true,border:OutlineInputBorder(),hintText:'Value')))]),
+        Row(children:[const Expanded(child:Text('Tax / TDS deduction')),SizedBox(width:132,child:DropdownButtonFormField<String>(key:ValueKey('tax-$employee-$taxMode'),initialValue:taxMode,decoration:const InputDecoration(isDense:true,border:OutlineInputBorder()),items:const [DropdownMenuItem(value:'none',child:Text('Off')),DropdownMenuItem(value:'amount',child:Text('Amount ₹')),DropdownMenuItem(value:'percentage',child:Text('%'))],onChanged:loadingSettings?null:(v)=>update(()=>taxMode=v??'none'))),const SizedBox(width:8),Expanded(child:SmartHrKeyboardField(controller:controllers[7],keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(isDense:true,border:OutlineInputBorder(),hintText:'Value')))]),
         const Align(alignment:Alignment.centerLeft,child:Text('Tax percentage is calculated on gross earnings. Configure only the rate or fixed amount approved by your payroll policy.',style:TextStyle(fontSize:11,color:Color(0xFF64748B)))),
         if(loadingSettings) const Padding(padding:EdgeInsets.only(top:6),child:LinearProgressIndicator()),
       ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),FilledButton(onPressed:()=>action(()async{final values=controllers.map((c)=>double.tryParse(c.text.trim())).toList();if(values.any((v)=>v==null||v<0))throw Exception('Enter valid non-negative amounts in all salary fields');if((pfMode=='percentage'&&values[5]!>100)||(esiMode=='percentage'&&values[6]!>100)||(taxMode=='percentage'&&values[7]!>100))throw Exception('Percentage must be between 0 and 100');await db.rpc('payroll_set_salary',params:{'p_employee':employee,'p_basic':values[0],'p_hra':values[1],'p_allowances':values[2],'p_deductions':values[3]});await db.rpc('payroll_set_overtime_rate',params:{'p_employee':employee,'p_rate':values[4]});await db.rpc('payroll_set_pf_esi_settings',params:{'p_employee':employee,'p_pf_mode':pfMode,'p_pf_value':values[5],'p_esi_mode':esiMode,'p_esi_value':values[6]});await db.rpc('payroll_set_tax_settings',params:{'p_employee':employee,'p_tds_mode':taxMode,'p_tds_value':values[7]});if(ctx.mounted)Navigator.pop(ctx);}),child:const Text('Save'))],
@@ -357,8 +364,8 @@ class _PayrollPageState extends State<PayrollPage> {
     final ids=people.map((e)=>e['id'].toString()).toList();
     final branches=<String,String>{},departments=<String,String>{};
     try{for(final r in await db.from('employee_records').select('user_id,employee_code,branch_id,department_id').inFilter('user_id',ids)){final p=people.firstWhere((e)=>e['id'].toString()==r['user_id'].toString(),orElse:()=>{});if(p.isNotEmpty){p['employee_code']=r['employee_code'];p['branch_id']=r['branch_id'];p['department_id']=r['department_id'];}}}catch(_){}
-    try{for(final r in await db.from('branches').select('id,name'))branches[r['id'].toString()]=r['name'].toString();}catch(_){}
-    try{for(final r in await db.from('departments').select('id,name'))departments[r['id'].toString()]=r['name'].toString();}catch(_){}
+    try{for(final r in await db.from('branches').select('id,name')) { branches[r['id'].toString()]=r['name'].toString(); }}catch(_){}
+    try{for(final r in await db.from('departments').select('id,name')) { departments[r['id'].toString()]=r['name'].toString(); }}catch(_){}
     final controllers=<String,List<TextEditingController>>{};
     final modes=<String,List<String>>{};
     final selected=<String>{};
@@ -418,23 +425,24 @@ class _PayrollPageState extends State<PayrollPage> {
       catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(smartHrErrorMessage(e))));}
     }
     try {
+      if (!mounted) return;
       final ok=await showDialog<bool>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,update)=>_PayrollDialog(
         title:const Text('Bulk Salary Update'),
         content:SizedBox(width:(MediaQuery.of(ctx).size.width-96).clamp(260.0,760.0).toDouble(),height:(MediaQuery.of(ctx).size.height*0.75).clamp(340.0,600.0).toDouble(),child:Column(mainAxisSize:MainAxisSize.min,children:[
           TextField(decoration:const InputDecoration(labelText:'Search employee name or ID',prefixIcon:Icon(Icons.search)),onChanged:(v)=>update(()=>query=v.trim().toLowerCase())),
           const SizedBox(height:8),Wrap(spacing:8,children:[
-            SizedBox(width:190,child:DropdownButtonFormField<String>(value:branch,decoration:const InputDecoration(labelText:'Branch',isDense:true),items:[const DropdownMenuItem(value:'All',child:Text('All branches')),...branches.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis)))],onChanged:(v)=>update(()=>branch=v??'All'))),
-            SizedBox(width:190,child:DropdownButtonFormField<String>(value:department,decoration:const InputDecoration(labelText:'Department',isDense:true),items:[const DropdownMenuItem(value:'All',child:Text('All departments')),...departments.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis)))],onChanged:(v)=>update(()=>department=v??'All'))),
+            SizedBox(width:190,child:DropdownButtonFormField<String>(initialValue:branch,decoration:const InputDecoration(labelText:'Branch',isDense:true),items:[const DropdownMenuItem(value:'All',child:Text('All branches')),...branches.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis)))],onChanged:(v)=>update(()=>branch=v??'All'))),
+            SizedBox(width:190,child:DropdownButtonFormField<String>(initialValue:department,decoration:const InputDecoration(labelText:'Department',isDense:true),items:[const DropdownMenuItem(value:'All',child:Text('All departments')),...departments.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis)))],onChanged:(v)=>update(()=>department=v??'All'))),
           ]),
           Align(alignment:Alignment.centerLeft,child:Text('${selected.length} employees selected')),
           Row(children:[Expanded(child:Text('Salary changes apply from ${effectiveKey()}. Old salary is kept in history.',style:const TextStyle(fontSize:12))),TextButton.icon(onPressed:()async{final picked=await showDatePicker(context:ctx,initialDate:effectiveFrom,firstDate:DateTime(2000,1,2),lastDate:DateTime(2100));if(picked!=null)update(()=>effectiveFrom=picked);},icon:const Icon(Icons.event),label:const Text('Effective date'))]),
-          Row(children:[Expanded(child:TextField(controller:commonBasic,keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(labelText:'Common basic salary (INR)',isDense:true,border:OutlineInputBorder()))),const SizedBox(width:8),OutlinedButton(onPressed:()=>update(()=>selected.addAll(people.where((p){final id=p['id'].toString();final term='${p['full_name']??''} ${p['employee_code']??''}'.toLowerCase();return(query.isEmpty||term.contains(query))&&(branch=='All'||p['branch_id']?.toString()==branch)&&(department=='All'||p['department_id']?.toString()==department);}).map((p)=>p['id'].toString()))),child:const Text('Select All')),TextButton(onPressed:()=>update(()=>selected.clear()),child:const Text('Clear'))]),
+          Row(children:[Expanded(child:TextField(controller:commonBasic,keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(labelText:'Common basic salary (INR)',isDense:true,border:OutlineInputBorder()))),const SizedBox(width:8),OutlinedButton(onPressed:()=>update(()=>selected.addAll(people.where((p){final term='${p['full_name']??''} ${p['employee_code']??''}'.toLowerCase();return(query.isEmpty||term.contains(query))&&(branch=='All'||p['branch_id']?.toString()==branch)&&(department=='All'||p['department_id']?.toString()==department);}).map((p)=>p['id'].toString()))),child:const Text('Select All')),TextButton(onPressed:()=>update(()=>selected.clear()),child:const Text('Clear'))]),
           Align(alignment:Alignment.centerRight,child:TextButton.icon(onPressed:()=>update((){final value=double.tryParse(commonBasic.text.trim());if(value!=null&&value>=0){for(final id in selected){controllers[id]![0].text=value.toStringAsFixed(2).replaceAll(RegExp(r'\.00$'), '');}}}),icon:const Icon(Icons.done_all),label:const Text('Apply to Selected'))),
-          Expanded(child:ListView(children:[for(final person in people.where((p){final id=p['id'].toString();final term='${p['full_name']??''} ${p['employee_code']??''}'.toLowerCase();return(query.isEmpty||term.contains(query))&&(branch=='All'||p['branch_id']?.toString()==branch)&&(department=='All'||p['department_id']?.toString()==department);}))
+          Expanded(child:ListView(children:[for(final person in people.where((p){final term='${p['full_name']??''} ${p['employee_code']??''}'.toLowerCase();return(query.isEmpty||term.contains(query))&&(branch=='All'||p['branch_id']?.toString()==branch)&&(department=='All'||p['department_id']?.toString()==department);}))
             Builder(builder:(context){final id=person['id'].toString();final c=controllers[id]!;final m=modes[id]!;return Card(child:ExpansionTile(leading:Checkbox(value:selected.contains(id),onChanged:(v)=>update(()=>v==true?selected.add(id):selected.remove(id))),title:Text('${person['full_name']??'Employee'}',style:const TextStyle(fontWeight:FontWeight.w600)),subtitle:Text('ID: ${person['employee_code']??'Not assigned'}'),childrenPadding:const EdgeInsets.all(10),children:[
               Wrap(spacing:8,runSpacing:8,children:[for(final item in [(0,'Basic Salary'),(1,'HRA'),(2,'Other Allowances'),(3,'Standard Deductions'),(4,'OT Rate / Hour')])SizedBox(width:150,child:TextField(controller:c[item.$1],keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:InputDecoration(labelText:item.$2,isDense:true,border:const OutlineInputBorder()))) ]),
               const SizedBox(height:8),
-              for(final item in [(0,'PF',5),(1,'ESI',6),(2,'Tax / TDS',7),(3,'Employer ESI',8)])Padding(padding:const EdgeInsets.only(bottom:6),child:Row(children:[SizedBox(width:90,child:Text(item.$2)),SizedBox(width:130,child:DropdownButtonFormField<String>(value:m[item.$1],decoration:const InputDecoration(isDense:true,border:OutlineInputBorder()),items:const [DropdownMenuItem(value:'none',child:Text('Off')),DropdownMenuItem(value:'amount',child:Text('Amount ₹')),DropdownMenuItem(value:'percentage',child:Text('%'))],onChanged:(v)=>update(()=>m[item.$1]=v??'none'))),const SizedBox(width:8),Expanded(child:TextField(controller:c[item.$3],keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(labelText:'Value',isDense:true,border:OutlineInputBorder()))) ])),
+              for(final item in [(0,'PF',5),(1,'ESI',6),(2,'Tax / TDS',7),(3,'Employer ESI',8)])Padding(padding:const EdgeInsets.only(bottom:6),child:Row(children:[SizedBox(width:90,child:Text(item.$2)),SizedBox(width:130,child:DropdownButtonFormField<String>(initialValue:m[item.$1],decoration:const InputDecoration(isDense:true,border:OutlineInputBorder()),items:const [DropdownMenuItem(value:'none',child:Text('Off')),DropdownMenuItem(value:'amount',child:Text('Amount ₹')),DropdownMenuItem(value:'percentage',child:Text('%'))],onChanged:(v)=>update(()=>m[item.$1]=v??'none'))),const SizedBox(width:8),Expanded(child:TextField(controller:c[item.$3],keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(labelText:'Value',isDense:true,border:OutlineInputBorder()))) ])),
               Text('Percentage PF: Basic | ESI: Gross | Tax: Gross | Employer ESI: same base as ESI (company cost, not deducted)',style:Theme.of(context).textTheme.bodySmall),
               Wrap(alignment:WrapAlignment.end,spacing:8,children:[TextButton.icon(onPressed:()=>showSalaryHistory(id),icon:const Icon(Icons.history),label:const Text('Salary history')),TextButton.icon(onPressed:()=>saveSalaryOne(id),icon:const Icon(Icons.save_outlined),label:const Text('Save This Employee'))]),
             ]));})
@@ -565,12 +573,14 @@ class _PayrollPageState extends State<PayrollPage> {
       }
     }
     try {
+      if (!mounted) return;
       await showDialog<void>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, update) {
         final filtered = employees.where((e) {
           final name = '${e['full_name'] ?? ''}'.toLowerCase();
-          final code = (assignedEmployeeCodes[e['id'].toString()] ?? '').toLowerCase();
-          final id = '${e['id']}'.toLowerCase();
-          final units = employeeUnits[id] ?? const <String,String?>{};
+          final rawId = e['id'].toString();
+          final code = (assignedEmployeeCodes[rawId] ?? '').toLowerCase();
+          final id = rawId.toLowerCase();
+          final units = employeeUnits[rawId] ?? const <String,String?>{};
           return (name.contains(query.toLowerCase()) || code.contains(query.toLowerCase()) || id.contains(query.toLowerCase())) &&
               (branch == 'All' || units['branch'] == branch) &&
               (department == 'All' || units['department'] == department);
@@ -597,8 +607,8 @@ class _PayrollPageState extends State<PayrollPage> {
             TextField(decoration: const InputDecoration(prefixIcon: Icon(Icons.search), labelText: 'Search employee name / ID'), onChanged: (v) => update(() => query = v)),
             const SizedBox(height: 8),
             Wrap(spacing: 8, runSpacing: 8, children: [
-              SizedBox(width: 210, child: DropdownButtonFormField<String>(value: branch, isExpanded: true, decoration: const InputDecoration(labelText: 'Branch', isDense: true), items: [const DropdownMenuItem(value: 'All', child: Text('All branches')), ...branchLabels.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis)))], onChanged: (v) => update(() => branch = v ?? 'All'))),
-              SizedBox(width: 210, child: DropdownButtonFormField<String>(value: department, isExpanded: true, decoration: const InputDecoration(labelText: 'Department', isDense: true), items: [const DropdownMenuItem(value: 'All', child: Text('All departments')), ...departmentLabels.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis)))], onChanged: (v) => update(() => department = v ?? 'All'))),
+              SizedBox(width: 210, child: DropdownButtonFormField<String>(initialValue: branch, isExpanded: true, decoration: const InputDecoration(labelText: 'Branch', isDense: true), items: [const DropdownMenuItem(value: 'All', child: Text('All branches')), ...branchLabels.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis)))], onChanged: (v) => update(() => branch = v ?? 'All'))),
+              SizedBox(width: 210, child: DropdownButtonFormField<String>(initialValue: department, isExpanded: true, decoration: const InputDecoration(labelText: 'Department', isDense: true), items: [const DropdownMenuItem(value: 'All', child: Text('All departments')), ...departmentLabels.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis)))], onChanged: (v) => update(() => department = v ?? 'All'))),
             ]),
             const SizedBox(height: 8),
             if (kind == 'proration') SwitchListTile(dense: true, contentPadding: EdgeInsets.zero, title: const Text('Enable attendance salary proration'), value: enabled, onChanged: (v) => update(() => enabled = v)),
@@ -901,8 +911,10 @@ class _PayrollPageState extends State<PayrollPage> {
       'incentive,arrears,other_deduction,deductions,gross,net').eq('run_id', runId)
       .order('employee_id').limit(10000);
     if (rows.isEmpty) throw StateError('No payroll entries to export.');
-    if (rows.length == 10000) throw StateError(
-      'Export reached the safety limit. Please contact the administrator.');
+    if (rows.length == 10000) {
+      throw StateError(
+        'Export reached the safety limit. Please contact the administrator.');
+    }
     var result = List<Map<String, dynamic>>.from(rows);
     try {
       final run = await db.from('payroll_runs').select('pay_month').eq('id', runId).single();
@@ -931,12 +943,16 @@ class _PayrollPageState extends State<PayrollPage> {
       await csv_export.saveCsv(Uint8List.fromList(
         utf8.encode('\uFEFF${lines.join('\r\n')}\r\n')),
         'smarthr_payroll_register_${run['pay_month']}.csv');
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('All-employee payroll CSV exported.')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('All-employee payroll CSV exported.')));
+      }
     } catch (e, stack) {
       assert(() { debugPrint('SmartHr CSV export: $e\n$stack'); return true; }());
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('CSV export failed: ${smartHrErrorMessage(e)}')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('CSV export failed: ${smartHrErrorMessage(e)}')));
+      }
     }
   }
 
@@ -973,12 +989,16 @@ class _PayrollPageState extends State<PayrollPage> {
       if (bytes == null) throw StateError('Could not encode payroll workbook.');
       await xlsx_export.saveXlsx(Uint8List.fromList(bytes),
         'smarthr_payroll_register_${run['pay_month']}.xlsx');
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('All-employee payroll Excel exported.')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('All-employee payroll Excel exported.')));
+      }
     } catch (e, stack) {
       assert(() { debugPrint('SmartHr XLSX export: $e\n$stack'); return true; }());
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('XLSX export failed: ${smartHrErrorMessage(e)}')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('XLSX export failed: ${smartHrErrorMessage(e)}')));
+      }
     }
   }
 
@@ -1348,7 +1368,9 @@ class _PayrollPageState extends State<PayrollPage> {
       if (employeeFilter != 'all' && employeeFilter != id) return false;
       if (searchFilter.isNotEmpty &&
           !employeeName(id).toLowerCase().contains(searchFilter) &&
-          !employeeCode(id).toLowerCase().contains(searchFilter)) return false;
+          !employeeCode(id).toLowerCase().contains(searchFilter)) {
+        return false;
+      }
       final n = numValue(i['net']);
       return statusFilter == 'all' ||
           (statusFilter == 'positive' && n > 0) ||
@@ -1483,54 +1505,11 @@ class _PayrollPageState extends State<PayrollPage> {
       await Printing.sharePdf(bytes: await doc.save(),
         filename: 'smarthr_payroll_register_${run['pay_month']}.pdf');
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('Payroll PDF export failed: ${smartHrErrorMessage(e)}')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Payroll PDF export failed: ${smartHrErrorMessage(e)}')));
+      }
     }
-  }
-
-  Widget _payrollSummary() {
-    final gross = items.fold<double>(0, (sum, i) => sum + numValue(i['gross']));
-    final deductions = items.fold<double>(0, (sum, i) => sum + numValue(i['deductions']));
-    final net = items.fold<double>(0, (sum, i) => sum + numValue(i['net']));
-    final ot = items.fold<int>(0, (sum, i) => sum + (int.tryParse('${i['approved_overtime_minutes']}') ?? 0));
-    final metrics = <(String, String, IconData, Color)>[
-      ('Employees', '${items.length}', Icons.groups_outlined, const Color(0xFF1265C8)),
-      ('Gross salary', money(gross), Icons.account_balance_wallet_outlined, const Color(0xFF1265C8)),
-      ('Deductions', money(deductions), Icons.remove_circle_outline, const Color(0xFFB45309)),
-      ('Net payable', money(net), Icons.payments_outlined, const Color(0xFF07834F)),
-    ];
-    return Card(margin: const EdgeInsets.symmetric(vertical: 12), child: Padding(
-      padding: const EdgeInsets.all(18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [const Icon(Icons.analytics_outlined, color: Color(0xFF1265C8)),
-          const SizedBox(width: 10), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Payroll summary', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-            Text(payslipMonthLabel, style: const TextStyle(color: Color(0xFF64748B), fontSize: 13)),
-          ])), Chip(label: Text(selectedStatus == 'approved' ? 'Approved' : 'Draft'))]),
-        const SizedBox(height: 16),
-        LayoutBuilder(builder: (context, bounds) {
-          final cols = bounds.maxWidth >= 850 ? 4 : bounds.maxWidth >= 400 ? 2 : 1;
-          final width = (bounds.maxWidth - (cols - 1) * 12) / cols;
-          return Wrap(spacing: 12, runSpacing: 12, children: metrics.map((m) => SizedBox(width: width,
-            child: Container(padding: const EdgeInsets.all(14), decoration: BoxDecoration(
-              color: m.$4.withValues(alpha: .07), borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: m.$4.withValues(alpha: .18))),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Icon(m.$3, color: m.$4, size: 22), const SizedBox(height: 10),
-                Text(m.$1, style: const TextStyle(fontSize: 12, color: Color(0xFF475569))),
-                const SizedBox(height: 4), FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
-                  child: Text(m.$2, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: m.$4))),
-              ])))).toList());
-        }),
-        const SizedBox(height: 16),
-        Container(padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: const Color(0xFF0B438A), borderRadius: BorderRadius.circular(12)),
-          child: Row(children: [const Icon(Icons.more_time, color: Colors.white), const SizedBox(width: 10),
-            const Expanded(child: Text('Approved overtime', style: TextStyle(color: Colors.white))),
-            Text('$ot min', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700))])),
-        const SizedBox(height: 12),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          OutlinedButton.icon(onPressed: busy ? null : exportPayrollXlsx, icon: const Icon(Icons.grid_on), label: const Text('Export Excel')),
-        ]),
-      ])));
   }
 
   void openExtra(String kind) { Navigator.push(context, MaterialPageRoute(builder: (_) => AdvancedPayrollPage(admin: true, kind: kind))); }
@@ -1565,8 +1544,10 @@ class _PayrollPageState extends State<PayrollPage> {
     try {
       await shareExtraPaymentPdf(row);
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Unable to download payment slip.')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Unable to download payment slip.')));
+      }
     }
   }
 

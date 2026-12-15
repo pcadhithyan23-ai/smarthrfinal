@@ -37,7 +37,7 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
     await showDialog<void>(context:context,barrierDismissible:false,builder:(ctx)=>StatefulBuilder(builder:(ctx,change)=>AlertDialog(
       title:const Row(children:[Icon(Icons.campaign_outlined,color:Color(0xFF0756B8)),SizedBox(width:10),Expanded(child:Text('Create announcement / event'))]),
       content:SizedBox(width:520,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
-        DropdownButtonFormField<String>(value:type,decoration:const InputDecoration(labelText:'Type'),items:const [DropdownMenuItem(value:'announcement',child:Text('Announcement')),DropdownMenuItem(value:'event',child:Text('Event'))],onChanged:saving?null:(v)=>change(()=>type=v??'announcement')),
+        DropdownButtonFormField<String>(initialValue:type,decoration:const InputDecoration(labelText:'Type'),items:const [DropdownMenuItem(value:'announcement',child:Text('Announcement')),DropdownMenuItem(value:'event',child:Text('Event'))],onChanged:saving?null:(v)=>change(()=>type=v??'announcement')),
         TextField(controller:title,decoration:const InputDecoration(labelText:'Title *',hintText:'Enter a clear title'),maxLength:120),
         TextField(controller:message,decoration:const InputDecoration(labelText:'Message *'),maxLines:4,maxLength:1000),
         if(type=='event')...[
@@ -45,9 +45,9 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
           ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.access_time),title:const Text('Event time'),subtitle:Text(time.format(ctx)),onTap:()async{final t=await showTimePicker(context:ctx,initialTime:time);if(t!=null)change(()=>time=t);}),
           TextField(controller:venue,decoration:const InputDecoration(labelText:'Venue / meeting link (optional)')),
         ],
-        const SizedBox(height:8),DropdownButtonFormField<String>(value:target,decoration:const InputDecoration(labelText:'Send to'),items:const [DropdownMenuItem(value:'all',child:Text('All active employees')),DropdownMenuItem(value:'branch',child:Text('Selected branch')),DropdownMenuItem(value:'department',child:Text('Selected department'))],onChanged:(v)=>change(()=>target=v??'all')),
-        if(target=='branch')DropdownButtonFormField<String>(value:branchId,decoration:const InputDecoration(labelText:'Branch'),items:branches.map((b)=>DropdownMenuItem(value:'${b['id']}',child:Text('${b['name']}'))).toList(),onChanged:(v)=>change(()=>branchId=v)),
-        if(target=='department')DropdownButtonFormField<String>(value:departmentId,decoration:const InputDecoration(labelText:'Department'),items:departments.map((d)=>DropdownMenuItem(value:'${d['id']}',child:Text('${d['name']}'))).toList(),onChanged:(v)=>change(()=>departmentId=v)),
+        const SizedBox(height:8),DropdownButtonFormField<String>(initialValue:target,decoration:const InputDecoration(labelText:'Send to'),items:const [DropdownMenuItem(value:'all',child:Text('All active employees')),DropdownMenuItem(value:'branch',child:Text('Selected branch')),DropdownMenuItem(value:'department',child:Text('Selected department'))],onChanged:(v)=>change(()=>target=v??'all')),
+        if(target=='branch')DropdownButtonFormField<String>(initialValue:branchId,decoration:const InputDecoration(labelText:'Branch'),items:branches.map((b)=>DropdownMenuItem(value:'${b['id']}',child:Text('${b['name']}'))).toList(),onChanged:(v)=>change(()=>branchId=v)),
+        if(target=='department')DropdownButtonFormField<String>(initialValue:departmentId,decoration:const InputDecoration(labelText:'Department'),items:departments.map((d)=>DropdownMenuItem(value:'${d['id']}',child:Text('${d['name']}'))).toList(),onChanged:(v)=>change(()=>departmentId=v)),
         if(failure!=null)Padding(padding:const EdgeInsets.only(top:8),child:Text(failure!,style:const TextStyle(color:Colors.red))),
       ]))),
       actions:[TextButton(onPressed:saving?null:()=>Navigator.pop(ctx),child:const Text('Cancel')),FilledButton.icon(onPressed:saving?null:()async{

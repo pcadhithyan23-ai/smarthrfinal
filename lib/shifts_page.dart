@@ -85,7 +85,7 @@ class _ShiftsPageState extends State<ShiftsPage> {
           }
         }
       }
-      try { final units=await Future.wait([api.from('branches').select('id,name'),api.from('departments').select('id,name')]); for(final b in units[0])branchLabels[b['id'].toString()]=b['name'].toString(); for(final d in units[1])departmentLabels[d['id'].toString()]=d['name'].toString(); } catch (_) {}
+      try { final units=await Future.wait([api.from('branches').select('id,name'),api.from('departments').select('id,name')]); for(final b in units[0]) { branchLabels[b['id'].toString()]=b['name'].toString(); } for(final d in units[1]) { departmentLabels[d['id'].toString()]=d['name'].toString(); } } catch (_) {}
 
       if (!mounted) return;
       setState(() {
@@ -227,8 +227,8 @@ class _ShiftsPageState extends State<ShiftsPage> {
         TextField(decoration:const InputDecoration(labelText:'Search employee name or ID',prefixIcon:Icon(Icons.search)),onChanged:(v)=>update(()=>query=v.trim().toLowerCase())),
         const SizedBox(height:8),
         Wrap(spacing:8,children:[
-          SizedBox(width:190,child:DropdownButtonFormField<String>(value:branch,decoration:const InputDecoration(labelText:'Branch',isDense:true),items:[const DropdownMenuItem(value:'All',child:Text('All branches')),...branchLabels.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis)))],onChanged:(v)=>update(()=>branch=v??'All'))),
-          SizedBox(width:190,child:DropdownButtonFormField<String>(value:department,decoration:const InputDecoration(labelText:'Department',isDense:true),items:[const DropdownMenuItem(value:'All',child:Text('All departments')),...departmentLabels.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis)))],onChanged:(v)=>update(()=>department=v??'All'))),
+          SizedBox(width:190,child:DropdownButtonFormField<String>(initialValue:branch,decoration:const InputDecoration(labelText:'Branch',isDense:true),items:[const DropdownMenuItem(value:'All',child:Text('All branches')),...branchLabels.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis)))],onChanged:(v)=>update(()=>branch=v??'All'))),
+          SizedBox(width:190,child:DropdownButtonFormField<String>(initialValue:department,decoration:const InputDecoration(labelText:'Department',isDense:true),items:[const DropdownMenuItem(value:'All',child:Text('All departments')),...departmentLabels.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis)))],onChanged:(v)=>update(()=>department=v??'All'))),
         ]),
         const SizedBox(height:8),
         SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Recurring shift (until changed)'),subtitle:const Text('Turn on to save these as default shifts from the selected date'),value:recurring,onChanged:(v)=>update(()=>recurring=v)),
@@ -239,7 +239,7 @@ class _ShiftsPageState extends State<ShiftsPage> {
           Text('${selected.length} selected'),
         ]),
         Wrap(spacing:8,runSpacing:8,crossAxisAlignment:WrapCrossAlignment.center,children:[
-          SizedBox(width:200,child:DropdownButtonFormField<String>(value:commonShift,isExpanded:true,decoration:const InputDecoration(labelText:'Common shift',isDense:true),items:templates.map((t)=>DropdownMenuItem(value:t['id'].toString(),child:Text(t['name'].toString(),overflow:TextOverflow.ellipsis))).toList(),onChanged:(v)=>update(()=>commonShift=v))),
+          SizedBox(width:200,child:DropdownButtonFormField<String>(initialValue:commonShift,isExpanded:true,decoration:const InputDecoration(labelText:'Common shift',isDense:true),items:templates.map((t)=>DropdownMenuItem(value:t['id'].toString(),child:Text(t['name'].toString(),overflow:TextOverflow.ellipsis))).toList(),onChanged:(v)=>update(()=>commonShift=v))),
           FilledButton.tonal(onPressed:saving||commonShift==null||selected.isEmpty?null:()=>update((){for(final id in selected){assignmentsByEmployee[id]=commonShift!;}}),child:const Text('Apply to selected')),
         ]),
         Expanded(child:ListView(children:[for(final person in employees.where(matches))
@@ -258,7 +258,7 @@ class _ShiftsPageState extends State<ShiftsPage> {
                   ])),
                   Flexible(flex: 3, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 190), child: DropdownButtonFormField<String>(
                     key: ValueKey('bulk-shift-pick-$id-${assignmentsByEmployee[id]}'),
-                    value: assignmentsByEmployee[id], isExpanded: true,
+                    initialValue: assignmentsByEmployee[id], isExpanded: true,
                     decoration: const InputDecoration(labelText: 'Shift', isDense: true, border: OutlineInputBorder()),
                     items: templates.map((t) => DropdownMenuItem(value: t['id'].toString(), child: Text(t['name'].toString(), overflow: TextOverflow.ellipsis))).toList(),
                     onChanged: (v) => update(() => v == null ? assignmentsByEmployee.remove(id) : assignmentsByEmployee[id] = v),

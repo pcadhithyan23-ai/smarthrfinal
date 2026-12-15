@@ -25,6 +25,7 @@ class _AttendanceCorrectionsPageState extends State<AttendanceCorrectionsPage> {
   DateTime? end;
   DateTime? punchTime;
   String correctionType = 'edit_both';
+  int _sessionResetKey = 0;
 
   @override
   void initState() { super.initState(); load(); }
@@ -116,7 +117,7 @@ class _AttendanceCorrectionsPageState extends State<AttendanceCorrectionsPage> {
         'p_out': end?.toUtc().toIso8601String(),
         'p_reason': reason.text.trim(),
       });
-      reason.clear(); selectedSession = null; start = null; end = null; punchTime = null;
+      reason.clear(); selectedSession = null; _sessionResetKey++; start = null; end = null; punchTime = null;
       await load();
       if (mounted) setState(() => message = 'Request submitted for review.');
     } catch (e) { if (mounted) setState(() => message = 'Request failed: ${smartHrErrorMessage(e)}'); }
@@ -163,7 +164,7 @@ class _AttendanceCorrectionsPageState extends State<AttendanceCorrectionsPage> {
       ),
       const SizedBox(height: 8),
       DropdownButtonFormField<String>(
-        value: correctionType,
+        initialValue: correctionType,
         decoration: const InputDecoration(labelText: 'Correction Type', border: OutlineInputBorder()),
         items: const [
           DropdownMenuItem(value: 'missing_in', child: Text('Missing Punch In')),
@@ -177,8 +178,8 @@ class _AttendanceCorrectionsPageState extends State<AttendanceCorrectionsPage> {
       ),
       const SizedBox(height: 8),
       if (correctionType != 'missing_in') DropdownButtonFormField<String>(
-        key: ValueKey('${selectedDay?.toIso8601String() ?? 'no-date'}-$correctionType'),
-        value: selectedSession,
+        key: ValueKey('${selectedDay?.toIso8601String() ?? 'no-date'}-$correctionType-$_sessionResetKey'),
+        initialValue: selectedSession,
         decoration: InputDecoration(labelText: correctionType == 'missing_out' ? 'Open attendance session' : 'Attendance session', border: const OutlineInputBorder()),
         items: sessions.where((session) {
           if (selectedDay == null) return false;

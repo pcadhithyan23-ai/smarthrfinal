@@ -1,4 +1,5 @@
 import 'smarthr_shift_resolver.dart';
+import 'smarthr_dialog_utils.dart';
 import 'smarthr_keyboard_field.dart';
 import 'smarthr_error_messages.dart';
 import 'smarthr_pdf_style.dart';
@@ -217,7 +218,7 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
         ),
       ),
     );
-    // Do not dispose immediately after popping: Flutter may still animate the dialog.
+    smarthrDisposeLater([controller]);
     if (note == null || !mounted) return;
     setState(() => bulkSaving = true);
     var success = 0;

@@ -78,7 +78,7 @@ class _HrCompOffAdjustmentPageState extends State<HrCompOffAdjustmentPage> {
         Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const Text('HR Manual Balance Update', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
           const SizedBox(height: 12),
-          DropdownButtonFormField<String>(value: _employeeId, isExpanded: true, decoration: const InputDecoration(labelText: 'Employee', border: OutlineInputBorder()),
+          DropdownButtonFormField<String>(key: ValueKey(_employeeId), initialValue: _employeeId, isExpanded: true, decoration: const InputDecoration(labelText: 'Employee', border: OutlineInputBorder()),
             items: _employees.map((e) => DropdownMenuItem(value: e['id'].toString(), child: Text((e['full_name']?.toString().trim().isNotEmpty == true) ? e['full_name'].toString() : 'Unnamed employee'))).toList(),
             onChanged: _saving ? null : (v) async { setState(() { _employeeId = v; _balance = null; }); await _loadSelected(); }),
           const SizedBox(height: 12),

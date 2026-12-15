@@ -126,7 +126,7 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
   // Escape quotes/newlines and prevent spreadsheet formula execution from log data.
   String _csvCell(Object? value) {
     var text = (value ?? '').toString().replaceAll('\r\n', ' ').replaceAll('\n', ' ').replaceAll('\r', ' ');
-    if (text.isNotEmpty && '=+-@\t'.contains(text[0])) text = "'${text}";
+    if (text.isNotEmpty && '=+-@\t'.contains(text[0])) text = "'$text";
     return '"${text.replaceAll('"', '""')}"';
   }
 
@@ -163,9 +163,11 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
       final csv = '\uFEFF${rows.map((r) => r.map(_csvCell).join(',')).join('\r\n')}\r\n';
       await saveCsv(Uint8List.fromList(utf8.encode(csv)), 'smarthr_audit_logs_30_days.csv');
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('CSV download failed: ${smartHrErrorMessage(e)}'),
-      ));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('CSV download failed: ${smartHrErrorMessage(e)}'),
+        ));
+      }
     }
   }
 
@@ -215,8 +217,6 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
   @override
   Widget build(BuildContext context) {
     final items = visible;
-    final pages = items.isEmpty ? 1 : (items.length / pageSize).ceil();
-    final current = page.clamp(0, pages - 1).toInt();
     final shown = items;
     return Scaffold(
       appBar: AppBar(title: const Text('Audit Logs'), actions: [

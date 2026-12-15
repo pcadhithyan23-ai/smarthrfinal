@@ -606,7 +606,8 @@ class _AdminManualCorrectionPageState
               groupValue: sessionId,
               onChanged: (value) {
                 if (loading || value == null) return;
-                final session = sessions.firstWhere((s) => s['id'].toString() == value);
+                final session = sessions.where((s) => s['id'].toString() == value).firstOrNull;
+                if (session == null) return;
                 final start = parsed(session['clock_in']);
                 final end = parsed(session['clock_out']);
                 setState(() {
