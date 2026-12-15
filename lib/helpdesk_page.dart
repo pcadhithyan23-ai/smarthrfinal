@@ -1,0 +1,146 @@
+import 'corporate_module_ui.dart';
+import 'phase19_theme.dart';
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+class HelpdeskPage extends StatefulWidget {
+  final bool admin;
+  const HelpdeskPage({super.key,required this.admin});
+  @override State<HelpdeskPage> createState()=>_HelpdeskPageState();
+}
+class _HelpdeskPageState extends State<HelpdeskPage>{
+ final db=Supabase.instance.client;
+ List<Map<String,dynamic>> tickets=[],people=[];
+ bool busy=false; String? error; String filter='All',search='';
+ static const categories=['Attendance','Payroll','Leave','Workplace Complaint','HR Query','Technical','Other','Direct Message'];
+ static const statuses=['Open','In Progress','Resolved','Closed'];
+ @override void initState(){super.initState();load();}
+ Future<void> load()async{setState(()=>busy=true);try{
+ final rows=<Map<String,dynamic>>[]; for(int i=0;;i+=100){final r=await db.from('helpdesk_tickets').select().order('created_at',ascending:false).order('id').range(i,i+99);rows.addAll(List<Map<String,dynamic>>.from(r));if(r.length<100)break;}
+ final p=<Map<String,dynamic>>[];if(widget.admin){for(int i=0;;i+=100){final r=await db.from('profiles').select('id,full_name,employee_records!employee_records_user_id_fkey(employee_code)').eq('status','active').order('id').range(i,i+99);p.addAll(List<Map<String,dynamic>>.from(r));if(r.length<100)break;}}
+ if(mounted)setState((){tickets=rows;people=p;error=null;});}catch(e){if(mounted)setState(()=>error='Unable to load helpdesk. Check database setup and connection.');}finally{if(mounted)setState(()=>busy=false);}}
+ String name(dynamic id){for(final p in people){if(p['id']==id){final r=p['employee_records'];return '${p['full_name']??'Employee'} ${r is Map?r['employee_code']??'':''}';}}return 'Employee';}
+ Future<void> create()async{String? employee=widget.admin?null:db.auth.currentUser!.id;String subject='',body='',category=widget.admin?'Direct Message':'Attendance',priority='Medium',q='';bool saving=false;String? failure;
+ await showDialog<void>(context:context,barrierDismissible:false,builder:(ctx)=>StatefulBuilder(builder:(ctx,change)=>AlertDialog(title:Row(children:[const Icon(Icons.support_agent_outlined,color:Color(0xFF175CD3)),const SizedBox(width:10),Expanded(child:Text(widget.admin?'New employee message':'New support ticket'))]),content:SizedBox(width:480,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+ if(widget.admin)...[TextField(decoration:const InputDecoration(labelText:'Search employee'),onChanged:(v)=>change(()=>q=v.toLowerCase())),DropdownButtonFormField<String>(isExpanded:true,value:employee,items:people.where((p)=>p['id']==employee||name(p['id']).toLowerCase().contains(q)).map((p)=>DropdownMenuItem(value:p['id'].toString(),child:Text(name(p['id']),overflow:TextOverflow.ellipsis))).toList(),onChanged:saving?null:(v)=>change(()=>employee=v))],
+ TextField(decoration:const InputDecoration(labelText:'Subject'),maxLength:200,onChanged:(v)=>subject=v),DropdownButtonFormField<String>(value:category,items:categories.map((v)=>DropdownMenuItem(value:v,child:Text(v))).toList(),onChanged:saving?null:(v)=>change(()=>category=v!)),DropdownButtonFormField<String>(value:priority,items:['Low','Medium','High','Urgent'].map((v)=>DropdownMenuItem(value:v,child:Text(v))).toList(),onChanged:saving?null:(v)=>change(()=>priority=v!)),TextField(decoration:const InputDecoration(labelText:'Message / complaint'),maxLines:4,onChanged:(v)=>body=v),if(failure!=null)Text(failure!) ]))),actions:[TextButton(onPressed:saving?null:()=>Navigator.pop(ctx),child:const Text('Cancel')),FilledButton(onPressed:saving?null:()async{if(employee==null||subject.trim().isEmpty||body.trim().isEmpty){change(()=>failure='Enter employee, subject and message.');return;}change(()=>saving=true);try{final t=await db.from('helpdesk_tickets').insert({'employee_id':employee,'subject':subject.trim(),'category':category,'priority':priority}).select().single();await db.from('helpdesk_messages').insert({'ticket_id':t['id'],'body':body.trim()});if(ctx.mounted)Navigator.pop(ctx);await load();}catch(e){if(ctx.mounted)change((){saving=false;failure='Unable to send. Refresh tickets before retrying.';});}},child:Text(saving?'Sending…':'Send'))])));}
+ @override Widget build(BuildContext context) => Theme(data:phase19Theme(context),child:Builder(builder:buildContent));
+ Widget buildContent(BuildContext context)=>Scaffold(appBar:AppBar(title:Text(widget.admin?'Helpdesk & Messages':'My Helpdesk'),actions:[IconButton(onPressed:busy?null:load,icon:const Icon(Icons.refresh)),IconButton(onPressed:busy?null:create,icon:const Icon(Icons.add))]),floatingActionButton:FloatingActionButton.extended(onPressed:busy?null:create,icon:const Icon(Icons.add_comment_outlined),label:Text(widget.admin?'New message':'New ticket')),body:busy?const Center(child:CircularProgressIndicator()):error!=null?Center(child:Text(error!)):ListView(padding:const EdgeInsets.all(16),children:[CorporateMetricStrip(items:[for(final s in statuses) CorporateMetricItem(s,'${tickets.where((t)=>t['status']==s).length}',Icons.support_agent,Colors.blue)]),const SizedBox(height:12),TextField(decoration:const InputDecoration(prefixIcon:Icon(Icons.search),labelText:'Search tickets'),onChanged:(v)=>setState(()=>search=v.toLowerCase())),DropdownButton<String>(value:filter,items:['All',...statuses].map((s)=>DropdownMenuItem(value:s,child:Text(s))).toList(),onChanged:(v)=>setState(()=>filter=v!)),...tickets.where((t)=>(filter=='All'||t['status']==filter)&&('${t['subject']} ${name(t['employee_id'])}'.toLowerCase().contains(search))).map((t)=>Card(child:ListTile(title:Text('${t['subject']}'),subtitle:Text('${t['category']} • ${t['priority']} • ${t['status']} ${widget.admin?'• ${name(t['employee_id'])}':''}'),trailing:const Icon(Icons.chevron_right),onTap:()async{await Navigator.push(context,MaterialPageRoute(builder:(_)=>_TicketChat(ticket:t,admin:widget.admin)));if(mounted)await load();}))) ]));
+}
+class _TicketChat extends StatefulWidget{final Map<String,dynamic> ticket;final bool admin;const _TicketChat({required this.ticket,required this.admin});@override State<_TicketChat> createState()=>_TicketChatState();}
+class _TicketChatState extends State<_TicketChat>{final db=Supabase.instance.client;final text=TextEditingController();PlatformFile? file;bool sending=false;late String status;late Stream<List<Map<String,dynamic>>> messages;
+ @override void initState(){super.initState();status=widget.ticket['status'].toString();messages=db.from('helpdesk_messages').stream(primaryKey:['id']).eq('ticket_id',widget.ticket['id'].toString()).order('created_at');}
+ @override void dispose(){text.dispose();super.dispose();}
+ void notice(String s){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(s)));}
+ Future<void> send()async{if(sending||(text.text.trim().isEmpty&&file==null))return;setState(()=>sending=true);try{String? path;final f=file;if(f!=null){final ext=f.extension!.toLowerCase();path='${widget.ticket['id']}/${db.auth.currentUser!.id}/${DateTime.now().microsecondsSinceEpoch}.$ext';await db.storage.from('helpdesk').uploadBinary(path,f.bytes!,fileOptions:FileOptions(contentType:ext=='pdf'?'application/pdf':ext=='png'?'image/png':'image/jpeg'));}await db.from('helpdesk_messages').insert({'ticket_id':widget.ticket['id'],'body':text.text.trim().isEmpty?'Attachment':text.text.trim(),'attachment_path':path});if(mounted){text.clear();setState(()=>file=null);}}catch(e){notice('Unable to send message.');}finally{if(mounted)setState(()=>sending=false);}}
+ String stamp(dynamic value) {
+   final d = DateTime.tryParse('$value')?.toLocal();
+   if (d == null) return '';
+   return '${d.day}/${d.month}/${d.year}  ${TimeOfDay.fromDateTime(d).format(context)}';
+ }
+ @override Widget build(BuildContext context) {
+   final closed = status == 'Closed' || status == 'Resolved';
+   return Scaffold(
+     backgroundColor: const Color(0xFFEAF1FF),
+     appBar: AppBar(
+       backgroundColor: const Color(0xFF142B62),
+       foregroundColor: Colors.white,
+       elevation: 0,
+       title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+         Text('${widget.ticket['subject']}', overflow: TextOverflow.ellipsis),
+         Text(widget.admin ? 'Employee support' : 'HR Support', style: const TextStyle(fontSize: 12)),
+       ]),
+       actions: [if(widget.admin) PopupMenuButton<String>(
+         tooltip: 'Update ticket status',
+         onSelected: (v) async {
+           if (v == status) return;
+           final isClosing = v == 'Closed' || v == 'Resolved';
+           final confirmed = await showDialog<bool>(
+             context: context,
+             builder: (dialogContext) => AlertDialog(
+               title: Row(children: [
+                 Icon(isClosing ? Icons.task_alt_outlined : Icons.edit_note_outlined,
+                   color: isClosing ? const Color(0xFF15803D) : const Color(0xFF175CD3)),
+                 const SizedBox(width: 10),
+                 const Expanded(child: Text('Update ticket status')),
+               ]),
+               content: Column(mainAxisSize: MainAxisSize.min,
+                 crossAxisAlignment: CrossAxisAlignment.start, children: [
+                 Text('Change this ticket from $status to $v?'),
+                 if (isClosing) ...[
+                   const SizedBox(height: 12),
+                   const Text('The employee will not be able to send more messages while this ticket is resolved or closed.',
+                     style: TextStyle(color: Color(0xFF64748B))),
+                 ],
+               ]),
+               actions: [
+                 TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+                 FilledButton.icon(
+                   onPressed: () => Navigator.pop(dialogContext, true),
+                   icon: const Icon(Icons.check, size: 18),
+                   label: const Text('Update status'),
+                 ),
+               ],
+             ),
+           );
+           if (confirmed != true || !mounted) return;
+           try {
+             await db.rpc('helpdesk_status', params: {'p_id': widget.ticket['id'], 'p_status': v});
+             if (mounted) setState(() => status = v);
+           } catch (e) { notice('Unable to update status.'); }
+         },
+         itemBuilder: (_) => _HelpdeskPageState.statuses.map((s)=>PopupMenuItem(value:s,child:Text(s))).toList(),
+       )],
+     ),
+     body: Container(
+       decoration: const BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFFF2F6FF), Color(0xFFD8E8FF), Color(0xFFEAF1FF)])),
+       child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 960), child: Column(children: [
+       Container(margin: const EdgeInsets.fromLTRB(14,14,14,8), padding: const EdgeInsets.symmetric(horizontal:16,vertical:16), decoration: BoxDecoration(color: Colors.white.withValues(alpha:0.90), borderRadius: BorderRadius.circular(22), boxShadow: const [BoxShadow(color: Color(0x180E3984), blurRadius: 20, offset: Offset(0,7))]), child: Row(children:[
+         const CircleAvatar(radius: 25, backgroundColor: Color(0xFFD7E7FF), child: Icon(Icons.support_agent,color:Color(0xFF0867CC),size:27)),
+         const SizedBox(width:12),
+         Expanded(child: Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+           Text('${widget.ticket['category'] ?? 'Support'}',style:const TextStyle(fontWeight:FontWeight.w600)),
+           Text('Ticket #${widget.ticket['id'].toString().substring(0,8)}',style:const TextStyle(fontSize:12,color:Colors.blueGrey)),
+         ])),
+         Chip(avatar: Icon(Icons.circle,size:10,color:closed?const Color(0xFF15803D):const Color(0xFF0BA56D)),label:Text(status,style:const TextStyle(fontWeight:FontWeight.w600)),side:BorderSide.none,backgroundColor:closed?const Color(0xFFDCFCE7):const Color(0xFFD0F5E5)),
+       ])),
+       Expanded(child: StreamBuilder<List<Map<String,dynamic>>>(stream:messages,builder:(ctx,s){
+         if(s.hasError)return const Center(child:Text('Unable to load messages.'));
+         if(!s.hasData)return const Center(child:CircularProgressIndicator());
+         final rows=s.data!;
+         if(rows.isEmpty)return const Center(child:Text('Start your conversation.'));
+         return ListView.builder(reverse:true,padding:const EdgeInsets.symmetric(horizontal:18,vertical:20),itemCount:rows.length,itemBuilder:(ctx,i){
+           final m=rows[rows.length-1-i];
+           final mine=m['sender_id']==db.auth.currentUser?.id;
+           final fg=mine?Colors.white:const Color(0xFF172B4D);
+           return Align(alignment:mine?Alignment.centerRight:Alignment.centerLeft,child:Container(
+             constraints:BoxConstraints(maxWidth:MediaQuery.sizeOf(context).width < 600 ? MediaQuery.sizeOf(context).width*0.78 : 540),
+             margin:const EdgeInsets.only(bottom:18),padding:const EdgeInsets.symmetric(horizontal:18,vertical:16),
+             decoration:BoxDecoration(gradient:mine?const LinearGradient(colors:[Color(0xFF0786ED),Color(0xFF1248B9)]):null,color:mine?null:Colors.white,borderRadius:BorderRadius.only(topLeft:const Radius.circular(22),topRight:const Radius.circular(22),bottomLeft:Radius.circular(mine?22:6),bottomRight:Radius.circular(mine?6:22)),border:Border.all(color:mine?const Color(0xFF0868CF):const Color(0xFFE2E8F8)),boxShadow:const [BoxShadow(color:Color(0x130B3D87),blurRadius:14,offset:Offset(0,5))]),
+             child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
+               Text(mine?'You':m['sender_id']==widget.ticket['employee_id']?'Employee':'HR Support',style:TextStyle(color:fg,fontWeight:FontWeight.w600,fontSize:12)),
+               const SizedBox(height:6),
+               SelectableText('${m['body']}',style:TextStyle(color:fg,fontSize:15,height:1.4)),
+               if(m['attachment_path']!=null) TextButton.icon(style:TextButton.styleFrom(foregroundColor:fg),onPressed:()async{try{final u=await db.storage.from('helpdesk').createSignedUrl(m['attachment_path'].toString(),120);await launchUrl(Uri.parse(u));}catch(e){notice('Unable to open attachment.');}},icon:const Icon(Icons.attach_file,color:Color(0xFF0A62BD)),label:const Text('View attachment')),
+               const SizedBox(height:6),
+               Text(stamp(m['created_at']),style:TextStyle(color:fg.withValues(alpha:0.75),fontSize:11)),
+             ]),
+           ));
+         });
+       })),
+       if(closed) const Padding(padding:EdgeInsets.all(16),child:Text('This conversation is closed.')) else
+       SafeArea(top:false,child:Container(decoration:const BoxDecoration(color:Colors.white,borderRadius:BorderRadius.vertical(top:Radius.circular(26)),boxShadow:[BoxShadow(color:Color(0x180B3D87),blurRadius:16,offset:Offset(0,-3))]),padding:const EdgeInsets.fromLTRB(14,14,14,16),child:Column(mainAxisSize:MainAxisSize.min,children:[
+         if(file!=null) Row(children:[Expanded(child:Text(file!.name,overflow:TextOverflow.ellipsis)),IconButton(onPressed:sending?null:()=>setState(()=>file=null),icon:const Icon(Icons.close))]),
+         Row(crossAxisAlignment:CrossAxisAlignment.end,children:[
+           IconButton(tooltip:'Attach file',onPressed:sending?null:()async{final r=await FilePicker.platform.pickFiles(type:FileType.custom,allowedExtensions:['pdf','png','jpg','jpeg'],withData:true);if(r!=null&&mounted){if(r.files.single.size>10485760){notice('Maximum attachment size is 10 MB.');return;}setState(()=>file=r.files.single);}},icon:const Icon(Icons.attach_file,color:Color(0xFF0A62BD))),
+           Expanded(child:TextField(controller:text,enabled:!sending,minLines:1,maxLines:5,decoration:InputDecoration(hintText:'Type a message…',filled:true,fillColor:const Color(0xFFF0F4FC),contentPadding:const EdgeInsets.symmetric(horizontal:20,vertical:14),border:OutlineInputBorder(borderRadius:BorderRadius.circular(28),borderSide:const BorderSide(color:Color(0xFFD9E4F6))),enabledBorder:OutlineInputBorder(borderRadius:BorderRadius.circular(28),borderSide:const BorderSide(color:Color(0xFFD9E4F6)))))),
+           const SizedBox(width:8),
+           FilledButton(onPressed:sending?null:send,style:FilledButton.styleFrom(backgroundColor:const Color(0xFF075BC2),shape:const CircleBorder(),padding:const EdgeInsets.all(16)),child:sending?const SizedBox(width:20,height:20,child:CircularProgressIndicator(strokeWidth:2,color:Colors.white)):const Icon(Icons.send_rounded)),
+         ]),
+       ]))),
+     ])))),
+   );
+ }
+}

@@ -1,0 +1,877 @@
+import 'attendance_page.dart';
+import 'smarthr_keyboard_field.dart';
+import 'smarthr_help_note.dart';
+import 'smarthr_error_messages.dart';
+import 'smarthr_theme.dart';
+import 'package:flutter/material.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+/// Employee self-service profile. Sensitive details are read-only until
+/// a validated, audited employee-edit RPC is available.
+class EmployeeProfilePage extends StatefulWidget {
+  const EmployeeProfilePage({super.key});
+  @override
+  State<EmployeeProfilePage> createState() => _EmployeeProfilePageState();
+}
+
+class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
+  int profileTab = 0;
+  int? monthlyPresentDays;
+  int? monthlyApprovedLeaveDays;
+  bool summaryLoading = false;
+  int? monthlyCompletedDays, monthlyOpenDays;
+  int? monthlyWorkMinutes;
+  final currentPassword = TextEditingController();
+  final newPassword = TextEditingController();
+  final confirmPassword = TextEditingController();
+  bool changingPassword = false;
+  bool showPasswords = false;
+  String? passwordMessage;
+  bool passwordSuccess = false;
+
+  Future<void> changePassword() async {
+    if (changingPassword) return;
+    final old = currentPassword.text;
+    final next = newPassword.text;
+    String? validation;
+    if (old.isEmpty) { validation = 'Enter your current password.'; }
+    else if (next.length < 8) { validation = 'Use at least 8 characters.'; }
+    else if (next != confirmPassword.text) { validation = 'New passwords do not match.'; }
+    else if (old == next) { validation = 'Choose a different password.'; }
+    if (validation != null) {
+      setState(() { passwordMessage = validation; passwordSuccess = false; });
+      return;
+    }
+    final auth = Supabase.instance.client.auth;
+    final user = auth.currentUser;
+    final email = user?.email;
+    if (email == null) {
+      setState(() { passwordMessage = 'Password change requires an email account.'; passwordSuccess = false; });
+      return;
+    }
+    setState(() { changingPassword = true; passwordMessage = null; passwordSuccess = false; });
+    try {
+      final verified = await auth.signInWithPassword(email: email, password: old);
+      if (verified.user?.id != user?.id || auth.currentUser?.id != user?.id) {
+        throw StateError('Account verification failed');
+      }
+      await auth.updateUser(UserAttributes(password: next));
+      if (!mounted) return;
+      currentPassword.clear(); newPassword.clear(); confirmPassword.clear();
+      setState(() { passwordMessage = 'Password updated successfully.'; passwordSuccess = true; });
+    } on AuthException catch (e) {
+      if (mounted) setState(() { passwordMessage = smartHrErrorMessage(e); });
+    } catch (_) {
+      if (mounted) setState(() { passwordMessage = 'Unable to update password. Please try again.'; });
+    } finally {
+      if (mounted) setState(() => changingPassword = false);
+    }
+  }
+
+  Widget _securityPanel() => _detailsPanel('Change Password', Icons.lock_outline, [
+    const Text('Use your current password to confirm your identity.'),
+    const SizedBox(height: 12),
+    for (final entry in <String, TextEditingController>{'Current password': currentPassword, 'New password': newPassword, 'Confirm new password': confirmPassword}.entries) ...[
+      TextField(controller: entry.value, obscureText: !showPasswords, enabled: !changingPassword,
+        autocorrect: false, enableSuggestions: false,
+        textInputAction: entry.value == confirmPassword ? TextInputAction.done : TextInputAction.next,
+        onSubmitted: (_) { if (entry.value == confirmPassword) { changePassword(); } else { FocusScope.of(context).nextFocus(); } },
+        decoration: InputDecoration(labelText: entry.key, prefixIcon: const Icon(Icons.lock_outline))),
+      const SizedBox(height: 10),
+    ],
+    CheckboxListTile(contentPadding: EdgeInsets.zero, title: const Text('Show passwords'), value: showPasswords,
+      onChanged: changingPassword ? null : (value) => setState(() => showPasswords = value ?? false)),
+    if (passwordMessage != null) Padding(padding: const EdgeInsets.only(bottom: 10), child: Text(passwordMessage!,
+      style: TextStyle(color: passwordSuccess ? Colors.green.shade700 : Colors.red.shade700))),
+    Align(alignment: Alignment.centerRight, child: FilledButton.icon(onPressed: changingPassword ? null : changePassword,
+      icon: changingPassword ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.lock_reset),
+      label: Text(changingPassword ? 'Updating...' : 'Update Password'))),
+  ]);
+
+  Widget _attendanceTile(String title, String value, IconData icon, Color color, double width) => SizedBox(
+    width: width, child: Container(padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFDCE6F4))),
+      child: Row(children: [Container(padding: const EdgeInsets.all(9), decoration: BoxDecoration(color: color.withValues(alpha: .10), borderRadius: BorderRadius.circular(10)), child: Icon(icon, color: color)),
+        const SizedBox(width: 10), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(value, style: TextStyle(color: color, fontSize: 22, fontWeight: FontWeight.w800)),
+          Text(title, style: const TextStyle(fontSize: 12, color: Color(0xFF637395))),
+        ]))]),
+    ));
+
+  Widget _attendanceOverview() => LayoutBuilder(builder: (context, constraints) {
+    final width = constraints.maxWidth;
+    final tileWidth = width >= 950 ? (width - 40) / 5 : width >= 440 ? (width - 10) / 2 : width;
+    String count(int? value) => summaryLoading ? '…' : value?.toString() ?? '—';
+    final minutes = monthlyWorkMinutes;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [const Expanded(child: Text('Monthly Attendance', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
+        TextButton(onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AttendancePage())), child: const Text('View attendance'))]),
+      Text('${DateTime.now().year}-${DateTime.now().month.toString().padLeft(2, '0')} • Month to date', style: const TextStyle(color: Color(0xFF637395))),
+      const SizedBox(height: 10),
+      Wrap(spacing: 10, runSpacing: 10, children: [
+        _attendanceTile('Days with punch', count(monthlyPresentDays), Icons.calendar_today, const Color(0xFF0867D6), tileWidth),
+        _attendanceTile('Completed punch days', count(monthlyCompletedDays), Icons.check_circle_outline, const Color(0xFF00865A), tileWidth),
+        _attendanceTile('Open punch days', count(monthlyOpenDays), Icons.pending_outlined, const Color(0xFFD97706), tileWidth),
+        _attendanceTile('Approved leave days', count(monthlyApprovedLeaveDays), Icons.event_available, const Color(0xFF7C3AED), tileWidth),
+        _attendanceTile('Recorded work time', summaryLoading ? '…' : minutes == null ? '—' : '${minutes ~/ 60}h ${minutes % 60}m', Icons.schedule, const Color(0xFF087F8C), tileWidth),
+      ]),
+    ]);
+  });
+
+  Future<void> loadMonthlySummary(String uid) async {
+    if (mounted) setState(() => summaryLoading = true);
+    try {
+      final now = DateTime.now();
+      final first = DateTime(now.year, now.month, 1);
+      final next = DateTime(now.year, now.month + 1, 1);
+      String date(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+      final client = Supabase.instance.client;
+      final sessions = await client.from('attendance_sessions')
+          .select('clock_in,clock_out').eq('user_id', uid)
+          .gte('clock_in', first.toUtc().toIso8601String())
+          .lt('clock_in', next.toUtc().toIso8601String());
+      final leaves = await client.from('leave_requests')
+          .select('start_date,end_date').eq('employee_id', uid)
+          .eq('status', 'approved')
+          .lte('start_date', date(now)).gte('end_date', date(first));
+      final punched = <String>{};
+      final openDays = <String>{};
+      int workMinutes = 0;
+      for (final row in sessions) {
+        final time = DateTime.tryParse(row['clock_in']?.toString() ?? '');
+        if (time != null && !time.isAfter(now)) {
+          final key = date(time.toLocal());
+          punched.add(key);
+          final out = DateTime.tryParse(row['clock_out']?.toString() ?? '');
+          if (out == null) { openDays.add(key); }
+          else if (out.isAfter(time)) { workMinutes += out.difference(time).inMinutes; }
+        }
+      }
+      final approvedDays = <String>{};
+      for (final row in leaves) {
+        final start = DateTime.tryParse(row['start_date']?.toString() ?? '');
+        final end = DateTime.tryParse(row['end_date']?.toString() ?? '');
+        if (start == null || end == null) continue;
+        var day = start.isBefore(first) ? first : start;
+        final last = end.isAfter(now) ? now : end;
+        while (!day.isAfter(last)) {
+          approvedDays.add(date(day));
+          day = day.add(const Duration(days: 1));
+        }
+      }
+      if (mounted) {
+        setState(() {
+        monthlyPresentDays = punched.length;
+        monthlyOpenDays = openDays.length;
+        monthlyCompletedDays = punched.difference(openDays).length;
+        monthlyWorkMinutes = workMinutes;
+        monthlyApprovedLeaveDays = approvedDays.length;
+        summaryLoading = false;
+      });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+        monthlyPresentDays = null;
+        monthlyOpenDays = null; monthlyCompletedDays = null; monthlyWorkMinutes = null;
+        monthlyApprovedLeaveDays = null;
+        summaryLoading = false;
+      });
+      }
+    }
+  }
+
+  bool loading = true;
+  String? error;
+  Map<String, dynamic>? profile;
+  Map<String, dynamic>? record;
+  List<Map<String, dynamic>> documents = [];
+  bool saving = false;
+  String? branchName;
+  String? departmentName;
+  String? designationName;
+
+  Future<String?> _lookupName(String table, Object? id) async {
+    final key = id?.toString().trim() ?? '';
+    if (key.isEmpty) return null;
+    try {
+      final row = await Supabase.instance.client.from(table)
+          .select('name').eq('id', key).maybeSingle();
+      final name = row?['name']?.toString().trim();
+      return name == null || name.isEmpty ? null : name;
+    } catch (_) { return null; }
+  }
+
+  bool identitySaving = false;
+  Map<String, dynamic> identity = {};
+  final aadhaar = TextEditingController();
+  final pan = TextEditingController();
+  final pf = TextEditingController();
+  final esi = TextEditingController();
+  final insurance = TextEditingController();
+  final phone = TextEditingController();
+  final address = TextEditingController();
+  DateTime? dob;
+  bool profileSubmitted = false;
+  bool get canSubmitProfile => !profileSubmitted && !saving && !identitySaving;
+
+  @override
+  void dispose() { currentPassword.dispose(); newPassword.dispose(); confirmPassword.dispose(); phone.dispose(); address.dispose(); aadhaar.dispose(); pan.dispose(); pf.dispose(); esi.dispose(); insurance.dispose(); super.dispose(); }
+
+  Future<void> saveContact() async {
+    if (!canSubmitProfile) return;
+    if (phone.text.trim().isEmpty || address.text.trim().isEmpty || dob == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Enter mobile, address and date of birth before submitting')));
+      return;
+    }
+    setState(() => saving = true);
+    try {
+      await Supabase.instance.client.rpc('employee_submit_my_profile', params: {
+        'p_phone': phone.text.trim(), 'p_address': address.text.trim(),
+        'p_dob': dob!.toIso8601String().substring(0, 10),
+      });
+      await refresh();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Profile submitted. Only HR/Admin can make corrections.')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Submit failed: ${smartHrErrorMessage(e)}')));
+      }
+    } finally { if (mounted) setState(() => saving = false); }
+  }
+
+  bool locked(String key) => (identity[key]?.toString().trim().isNotEmpty ?? false);
+
+  Future<void> saveIdentity() async {
+    if (identitySaving || profileSubmitted) return;
+    final values = <String, String>{
+      'p_aadhaar': aadhaar.text.trim(), 'p_pan': pan.text.trim().toUpperCase(),
+      'p_pf_number': pf.text.trim(), 'p_esi_number': esi.text.trim(),
+      'p_insurance_number': insurance.text.trim(),
+    };
+    // Submit only fields that have not already been locked. Re-sending an
+    // existing value causes the server's one-time-write RPC to reject the batch.
+    final fieldKeys = <String, String>{
+      'p_aadhaar': 'aadhaar', 'p_pan': 'pan',
+      'p_pf_number': 'pf_number', 'p_esi_number': 'esi_number',
+      'p_insurance_number': 'insurance_number',
+    };
+    values.removeWhere((key, value) => locked(fieldKeys[key]!));
+    if (values.values.every((v) => v.isEmpty)) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('No new details to submit. Submitted fields are locked.')));
+      }
+      return;
+    }
+    if ((values['p_aadhaar']?.isNotEmpty ?? false) && !RegExp(r'^\d{12}$').hasMatch(values['p_aadhaar']!)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Aadhaar must contain 12 digits'))); return;
+    }
+    if ((values['p_pan']?.isNotEmpty ?? false) && !RegExp(r'^[A-Z]{5}[0-9]{4}[A-Z]$').hasMatch(values['p_pan']!)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enter a valid PAN number'))); return;
+    }
+    // Confirm one-time identity submission before invoking the existing RPC.
+    final submitted = values.entries.where((e) => e.value.isNotEmpty).toList();
+    final labels = <String, String>{
+      'p_aadhaar': 'Aadhaar', 'p_pan': 'PAN',
+      'p_pf_number': 'PF / UAN', 'p_esi_number': 'ESI',
+      'p_insurance_number': 'Insurance',
+    };
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        bool verified = false;
+        return StatefulBuilder(builder: (context, setDialogState) => AlertDialog(
+          title: const Row(children: [
+            Icon(Icons.verified_user_outlined), SizedBox(width: 10),
+            Expanded(child: Text('Review identity & benefits')),
+          ]),
+          content: SingleChildScrollView(child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('These details can only be submitted once. '
+                  'After submission, contact HR to request corrections.'),
+              const SizedBox(height: 12),
+              ...submitted.map((e) {
+                final value = e.value;
+                final masked = (e.key == 'p_aadhaar' || e.key == 'p_pan') && value.length > 4
+                    ? '${'*' * (value.length - 4)}${value.substring(value.length - 4)}'
+                    : value;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Text('${labels[e.key]}: $masked'),
+                );
+              }),
+              const SizedBox(height: 8),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: verified,
+                onChanged: (value) => setDialogState(() => verified = value ?? false),
+                title: const Text('I verified these details and understand they will be locked.'),
+              ),
+            ],
+          )),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Review again'),
+            ),
+            FilledButton.icon(
+              onPressed: verified ? () => Navigator.pop(dialogContext, true) : null,
+              icon: const Icon(Icons.lock_outline),
+              label: const Text('Submit & lock'),
+            ),
+          ],
+        ));
+      },
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => identitySaving = true);
+    try {
+      await Supabase.instance.client.rpc('employee_submit_my_identity', params: {
+        for (final e in values.entries) if (e.value.isNotEmpty) e.key: e.value,
+      });
+      await refresh();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Details submitted and locked. Contact HR for corrections.')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Submit failed: ${smartHrErrorMessage(e)}')));
+    } finally { if (mounted) setState(() => identitySaving = false); }
+  }
+
+  Future<void> uploadProfilePhoto() async {
+    if (locked('photo_path') || identitySaving) return;
+    final uid = Supabase.instance.client.auth.currentUser?.id;
+    if (uid == null) return;
+    String? uploaded;
+    setState(() => identitySaving = true);
+    try {
+      final selection = await FilePicker.platform.pickFiles(type: FileType.custom,
+        allowedExtensions: ['jpg','jpeg','png'], withData: true);
+      if (selection == null || selection.files.isEmpty) return;
+      final file = selection.files.single;
+      final ext = file.extension?.toLowerCase();
+      if (file.bytes == null || file.bytes!.isEmpty || file.bytes!.length > 2097152 ||
+          !['jpg','jpeg','png'].contains(ext)) {
+        throw Exception('Select JPG/PNG up to 2 MB');
+      }
+      final path = '$uid/profile/${DateTime.now().microsecondsSinceEpoch}_profile.$ext';
+      final api = Supabase.instance.client;
+      await api.storage.from('employee-private-documents').uploadBinary(path, file.bytes!,
+        fileOptions: FileOptions(contentType: ext == 'png' ? 'image/png' : 'image/jpeg', upsert: false));
+      uploaded = path; // Only clean up after Storage confirms the upload.
+      try {
+        await api.rpc('employee_submit_my_identity', params: {'p_photo_path': path});
+      } on PostgrestException catch (e) {
+        throw Exception('Photo stored, but profile update was rejected: ${e.message}. ' 
+          'Check employee_submit_my_identity permissions and photo_path rules.');
+      }
+      uploaded = null;
+      await refresh();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Profile photo saved successfully')));
+    } catch (e) {
+      if (uploaded != null) {
+        try { await Supabase.instance.client.storage.from('employee-private-documents').remove([uploaded]); } catch (_) {}
+      }
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Photo upload failed: ${smartHrErrorMessage(e)}')));
+    } finally { if (mounted) setState(() => identitySaving = false); }
+  }
+
+  Widget profilePhoto({double size = 96}) {
+    final path = identity['photo_path']?.toString().trim() ?? '';
+    if (path.isEmpty) {
+      return Icon(Icons.person_rounded, size: size * .62, color: SmartHrTheme.primary);
+    }
+    return FutureBuilder<String>(
+      key: ValueKey(path),
+      future: Supabase.instance.client.storage
+          .from('employee-private-documents').createSignedUrl(path, 600),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Tooltip(message: 'Photo unavailable: ${snapshot.error}',
+            child: Icon(Icons.broken_image_outlined, size: size * .55,
+              color: Colors.redAccent));
+        }
+        if (!snapshot.hasData) {
+          return SizedBox(width: 24, height: 24,
+            child: CircularProgressIndicator(strokeWidth: 2));
+        }
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(size / 2),
+          child: Image.network(snapshot.data!, width: size, height: size,
+            fit: BoxFit.cover,
+            errorBuilder: (context, error, stackTrace) => Tooltip(
+              message: 'Unable to display photo. Please try again.',
+              child: Icon(Icons.broken_image_outlined, size: size * .55,
+                color: Colors.redAccent)),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget identityInput(String title, String key, TextEditingController controller, {int? maxLength}) {
+    final isLocked = locked(key);
+    return Padding(padding: const EdgeInsets.only(bottom: 12), child: SmartHrKeyboardField(
+      controller: controller, readOnly: isLocked || identitySaving || profileSubmitted, maxLength: maxLength,
+      decoration: InputDecoration(labelText: title,
+        helperText: isLocked || profileSubmitted ? 'Locked · contact HR to change' : 'First submission only · cannot edit later',
+        suffixIcon: Icon(isLocked || profileSubmitted ? Icons.lock_outline : Icons.edit_outlined)),
+    ));
+  }
+
+  Future<void> uploadDocument() async {
+    final uid = Supabase.instance.client.auth.currentUser?.id;
+    if (uid == null) return;
+    try {
+      final selection = await FilePicker.platform.pickFiles(type: FileType.custom,
+        allowedExtensions: ['pdf','png','jpg','jpeg'], withData: true);
+      if (selection == null || selection.files.isEmpty) return;
+      final file = selection.files.single;
+      final bytes = file.bytes;
+      final ext = file.extension?.toLowerCase();
+      if (bytes == null || bytes.isEmpty || bytes.length > 5242880 || !['pdf','png','jpg','jpeg'].contains(ext)) {
+        throw Exception('Select a PDF/JPG/PNG file up to 5 MB');
+      }
+      final mime = ext == 'pdf' ? 'application/pdf' : ext == 'png' ? 'image/png' : 'image/jpeg';
+      final path = '$uid/${DateTime.now().microsecondsSinceEpoch}.$ext';
+      final api = Supabase.instance.client;
+      await api.storage.from('employee-private-documents').uploadBinary(path, bytes,
+        fileOptions: FileOptions(contentType: mime, upsert: false));
+      try {
+        await api.rpc('employee_register_my_document', params: {
+          'p_storage_path': path, 'p_file_name': file.name,
+          'p_mime_type': mime, 'p_file_size': bytes.length,
+        });
+      } catch (_) {
+        await api.storage.from('employee-private-documents').remove([path]);
+        rethrow;
+      }
+      await refresh();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Document uploaded')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Upload failed: ${smartHrErrorMessage(e)}')));
+    }
+  }
+
+  Future<void> viewDocument(String path) async {
+    try {
+      final url = await Supabase.instance.client.storage.from('employee-private-documents').createSignedUrl(path, 60);
+      if (!await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication)) throw Exception('Unable to open document');
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Open failed: ${smartHrErrorMessage(e)}')));
+    }
+  }
+
+  @override
+  void initState() { super.initState(); refresh(); }
+
+  Future<void> refresh() async {
+    final uid = Supabase.instance.client.auth.currentUser?.id;
+    if (uid == null) { setState(() { error = 'Please sign in'; loading = false; }); return; }
+    setState(() { loading = true; error = null; });
+    loadMonthlySummary(uid);
+    try {
+      final client = Supabase.instance.client;
+      final results = await Future.wait([
+        client.from('profiles').select('*').eq('id', uid).maybeSingle(),
+        client.from('employee_records').select('*').eq('user_id', uid).maybeSingle(),
+        client.from('employee_document_uploads').select('file_name,storage_path,uploaded_at').eq('user_id',uid).order('uploaded_at', ascending:false),
+        client.from('employee_self_service_details').select('*').eq('user_id',uid).maybeSingle(),
+      ]);
+      final employee = results[1] as Map<String, dynamic>?;
+      final names = await Future.wait([
+        _lookupName('branches', employee?['branch_id']),
+        _lookupName('departments', employee?['department_id']),
+        _lookupName('designations', employee?['designation_id']),
+      ]);
+      if (!mounted) return;
+      setState(() { branchName = names[0]; departmentName = names[1]; designationName = names[2]; profile = results[0] as Map<String, dynamic>?; record = results[1] as Map<String, dynamic>?; documents = List<Map<String,dynamic>>.from(results[2] as List); identity = (results[3] as Map<String,dynamic>?) ?? {}; profileSubmitted = identity['profile_submitted_at'] != null; dob = DateTime.tryParse(record?['date_of_birth']?.toString() ?? ''); aadhaar.text = (identity['aadhaar'] ?? '').toString(); pan.text = (identity['pan'] ?? '').toString(); pf.text = (identity['pf_number'] ?? '').toString(); esi.text = (identity['esi_number'] ?? '').toString(); insurance.text = (identity['insurance_number'] ?? '').toString(); loading = false; phone.text = (record?['phone'] ?? '').toString(); address.text = (record?['address'] ?? '').toString(); });
+    } catch (e) {
+      if (mounted) setState(() { error = 'Profile unavailable: ${smartHrErrorMessage(e)}'; loading = false; });
+    }
+  }
+
+  String display(Object? value) {
+    final v = value?.toString().trim() ?? '';
+    return v.isEmpty ? 'Not provided' : v;
+  }
+
+  Widget infoCard(IconData icon, Color accent, String title, Object? value) {
+    return Container(
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: const [BoxShadow(color: Color(0x0D243E70), blurRadius: 16, offset: Offset(0, 5))]),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Container(padding: const EdgeInsets.all(9), decoration: BoxDecoration(
+          color: accent.withValues(alpha: .10), borderRadius: BorderRadius.circular(12)),
+          child: Icon(icon, color: accent, size: 21)),
+        const SizedBox(height: 10),
+        Text(title, style: const TextStyle(fontSize: 12, color: Color(0xFF637395))),
+        const SizedBox(height: 4),
+        Text(display(value), maxLines: 2, overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Color(0xFF1D315C))),
+      ]),
+    );
+  }
+
+  Widget sectionTitle(String title, IconData icon) => Padding(
+    padding: const EdgeInsets.fromLTRB(2, 18, 2, 10),
+    child: Row(children: [Icon(icon, color: SmartHrTheme.primary, size: 21),
+      const SizedBox(width: 9), Text(title, style: const TextStyle(fontSize: 17,
+        fontWeight: FontWeight.w800, color: Color(0xFF1D315C)))]),
+  );
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('My Profile'), actions: [
+      IconButton(onPressed: loading ? null : refresh,
+        icon: const Icon(Icons.refresh_rounded), tooltip: 'Refresh'),
+    ]),
+    body: loading ? const Center(child: CircularProgressIndicator())
+      : error != null ? Center(child: Padding(padding: const EdgeInsets.all(16), child: Text(error!)))
+      : ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: [
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(colors: [Color(0xFF0867D6), Color(0xFF07347E)],
+              begin: Alignment.topLeft, end: Alignment.bottomRight),
+            borderRadius: BorderRadius.circular(22),
+            boxShadow: const [BoxShadow(color: Color(0x200C55AE), blurRadius: 22, offset: Offset(0, 9))],
+          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Wrap(spacing: 14, runSpacing: 15, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Container(width: 84, height: 84,
+                decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.white),
+                child: Center(child: profilePhoto(size: 80))),
+              SizedBox(width: 230, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(display(profile?['full_name']), style: const TextStyle(color: Colors.white,
+                  fontSize: 23, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 8),
+                Wrap(spacing: 9, runSpacing: 6, children: [
+                  _heroPill(display(record?['employee_code'])),
+                  _heroPill(display(profile?['status']).toUpperCase()),
+                ]),
+                const SizedBox(height: 10),
+                Text('${display(profile?['role'])} • ${departmentName ?? 'Not assigned'}',
+                  style: const TextStyle(color: Colors.white, fontSize: 14)),
+              ])),
+              OutlinedButton.icon(onPressed: locked('photo_path') || identitySaving ? null : uploadProfilePhoto,
+                icon: const Icon(Icons.photo_camera_outlined), label: const Text('Update Photo'),
+                style: OutlinedButton.styleFrom(foregroundColor: Colors.white,
+                  side: const BorderSide(color: Colors.white70))),
+              if (!profileSubmitted) OutlinedButton.icon(
+                onPressed: () => setState(() => profileTab = 1),
+                icon: const Icon(Icons.edit_outlined), label: const Text('Edit Profile'),
+                style: OutlinedButton.styleFrom(foregroundColor: Colors.white,
+                  side: const BorderSide(color: Colors.white70))),
+            ]),
+            const Divider(color: Colors.white30, height: 22),
+            LayoutBuilder(builder: (context, constraints) => Wrap(
+              spacing: 20, runSpacing: 15, children: [
+                _heroFact(Icons.work_outline, 'Department', departmentName),
+                _heroFact(Icons.badge_outlined, 'Designation', designationName),
+                _heroFact(Icons.apartment_outlined, 'Branch', branchName),
+                _heroFact(Icons.event_outlined, 'Joining Date', record?['joining_date']),
+              ],
+            )),
+          ]),
+        ),
+        const SizedBox(height: 12),
+        SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
+          _profileTab('Profile Overview', Icons.person_outline, 0),
+          _profileTab('Personal Details', Icons.badge_outlined, 1),
+          _profileTab('Employment', Icons.work_outline, 2),
+          _profileTab('Documents', Icons.description_outlined, 3),
+          _profileTab('Bank & Statutory', Icons.account_balance_outlined, 4),
+          _profileTab('Security', Icons.lock_outline, 5),
+        ])),
+        const SizedBox(height: 12),
+        if (profileTab == 5) _securityPanel(),
+        if (profileTab == 0) ...[
+          _attendanceOverview(),
+          const SizedBox(height: 12),
+          LayoutBuilder(builder: (context, constraints) => Wrap(
+            spacing: 14, runSpacing: 14,
+            children: [
+              _summaryCard('Basic Information', Icons.person, [
+                _detail('Full Name', profile?['full_name']),
+                _detail('Employee Code', record?['employee_code']),
+                _detail('Role', profile?['role']),
+                _detail('Account Status', profile?['status']),
+              ], constraints.maxWidth),
+              _summaryCard('Work Details', Icons.work_outline, [
+                _detail('Department', departmentName),
+                _detail('Designation', designationName),
+                _detail('Branch', branchName),
+                _detail('Reporting Manager', record?['reporting_manager_name']),
+              ], constraints.maxWidth),
+              _summaryCard('Contact Information', Icons.phone_outlined, [
+                _detail('Mobile', record?['phone']),
+                _detail('Email', Supabase.instance.client.auth.currentUser?.email ?? profile?['email']),
+                _detail('Address', record?['address']),
+              ], constraints.maxWidth),
+              _summaryCard('Key Dates', Icons.event_outlined, [
+                _detail('Joining Date', record?['joining_date']),
+                _detail('Date of Birth', record?['date_of_birth']),
+                _detail('Probation End', record?['probation_end_date']),
+                _detail('Confirmation', record?['confirmation_date']),
+                _detail('Exit Date', record?['exit_date']),
+              ], constraints.maxWidth),
+            ],
+          )),
+
+        ],
+        if (profileTab == 2) ...[
+          _detailsPanel('Employment Details', Icons.work_outline, [
+            _detail('Employee Code', record?['employee_code']),
+            _detail('Department', departmentName),
+            _detail('Designation', designationName),
+            _detail('Branch', branchName),
+            _detail('Joining Date', record?['joining_date']),
+          ]),
+        ],
+        if (profileTab == 1 && profileSubmitted) ...[
+          _detailsPanel('Personal & Contact Details', Icons.person_outline, [
+            _detail('Phone', record?['phone']),
+            _detail('Address', record?['address']),
+            _detail('Date of birth', record?['date_of_birth']),
+          ]),
+        ],
+        if (profileTab == 4 && profileSubmitted) ...[
+          _detailsPanel('Identity & Benefits', Icons.verified_user_outlined, [
+            _detail('PAN', _masked(identity['pan'], 4)),
+            _detail('Aadhaar', _masked(identity['aadhaar'], 4)),
+            _detail('PF / UAN', identity['pf_number']),
+            _detail('ESI', identity['esi_number']),
+            _detail('Insurance', identity['insurance_number']),
+            const SmartHrHelpNote('To correct submitted details, contact HR or your administrator.'),
+          ]),
+        ],
+        if (!profileSubmitted && profileTab == 1) ...[
+        sectionTitle('My contact details & DOB', Icons.edit_note_rounded),
+        Card(child: Padding(padding: const EdgeInsets.all(18), child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            SmartHrKeyboardField(controller: phone, readOnly: profileSubmitted, maxLength: 25,
+              decoration: const InputDecoration(labelText: 'Phone number', prefixIcon: Icon(Icons.phone_outlined))),
+            const SizedBox(height: 8),
+            SmartHrKeyboardField(controller: address, readOnly: profileSubmitted, maxLength: 500, maxLines: 2,
+              decoration: const InputDecoration(labelText: 'Address', prefixIcon: Icon(Icons.location_on_outlined))),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: profileSubmitted ? null : () async {
+                final now = DateTime.now();
+                final picked = await showDatePicker(context: context,
+                  initialDate: dob ?? DateTime(now.year - 25, 1, 1),
+                  firstDate: DateTime(1900), lastDate: now);
+                if (picked != null && mounted) setState(() => dob = picked);
+              },
+              icon: const Icon(Icons.cake_outlined),
+              label: Text(dob == null ? 'Select date of birth' :
+                'DOB: ${dob!.toIso8601String().substring(0, 10)}'),
+            ),
+            if (profileSubmitted) const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text('Profile submitted and locked. HR/Admin can update your details.')),
+            FilledButton.icon(onPressed: canSubmitProfile ? () async {
+              if (phone.text.trim().isEmpty || address.text.trim().isEmpty || dob == null) {
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                  content: Text('Enter phone, address and DOB before final submission')));
+                return;
+              }
+              final confirmed = await showDialog<bool>(
+                context: context,
+                builder: (dialogContext) {
+                  bool verified = false;
+                  return StatefulBuilder(builder: (context, setDialogState) => AlertDialog(
+                    title: const Row(children: [
+                      Icon(Icons.lock_person_outlined),
+                      SizedBox(width: 10),
+                      Expanded(child: Text('Review & lock profile')),
+                    ]),
+                    content: SingleChildScrollView(child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Please verify your information before final submission. '
+                          'After submission, only HR/Admin can make corrections.'),
+                        const SizedBox(height: 12),
+                        Text('Phone: ${phone.text.trim()}'),
+                        const SizedBox(height: 4),
+                        Text('Date of birth: ${dob!.toIso8601String().substring(0, 10)}'),
+                        const SizedBox(height: 4),
+                        Text('Address: ${address.text.trim()}'),
+                        const SizedBox(height: 12),
+                        CheckboxListTile(
+                          contentPadding: EdgeInsets.zero,
+                          controlAffinity: ListTileControlAffinity.leading,
+                          value: verified,
+                          onChanged: (value) => setDialogState(() => verified = value ?? false),
+                          title: const Text('I have checked my details and understand that my profile will be locked.'),
+                        ),
+                      ],
+                    )),
+                    actions: [
+                      TextButton(onPressed: () => Navigator.pop(dialogContext, false),
+                        child: const Text('Review again')),
+                      FilledButton.icon(
+                        onPressed: verified ? () => Navigator.pop(dialogContext, true) : null,
+                        icon: const Icon(Icons.lock_outline),
+                        label: const Text('Submit & lock'),
+                      ),
+                    ],
+                  ));
+                },
+              );
+              if (confirmed == true && mounted) await saveContact();
+            } : null,
+              icon: const Icon(Icons.lock_outline),
+              label: Text(profileSubmitted ? 'Submitted · locked' : 'Final submit & lock profile')),
+          ]))),
+        ],
+        if (!profileSubmitted && profileTab == 4) ...[
+        sectionTitle('Identity & benefits', Icons.verified_user_outlined),
+        Card(child: Padding(padding: const EdgeInsets.all(18), child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const Text('Enter each detail once. After submission, only authorized HR can correct it.',
+              style: TextStyle(color: Color(0xFF637395))),
+            const SizedBox(height: 16),
+            identityInput('Aadhaar number', 'aadhaar', aadhaar, maxLength: 12),
+            identityInput('PAN number', 'pan', pan, maxLength: 10),
+            identityInput('PF / UAN number', 'pf_number', pf),
+            identityInput('ESI number', 'esi_number', esi),
+            identityInput('Insurance number', 'insurance_number', insurance),
+            FilledButton.icon(onPressed: identitySaving || profileSubmitted ? null : saveIdentity,
+              icon: const Icon(Icons.lock_outline), label: const Text('Submit and lock details')),
+          ]))),
+        ],
+        if (profileTab == 1) ...[
+        sectionTitle('Profile photo', Icons.account_circle_outlined),
+        Card(child: Padding(padding: const EdgeInsets.all(18), child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Center(child: profilePhoto(size: 96)),
+            const SizedBox(height: 8),
+            Text(locked('photo_path') ? 'Photo saved · visible above. Contact HR to change it.' : 'Upload your photo once (JPG/PNG, max 2 MB). Saved photos appear above.'),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(onPressed: locked('photo_path') || identitySaving ? null : uploadProfilePhoto,
+              icon: Icon(locked('photo_path') ? Icons.lock_outline : Icons.add_a_photo_outlined),
+              label: Text(locked('photo_path') ? 'Photo locked' : 'Upload profile photo')),
+          ]))),
+        ],
+        if (profileTab == 3) ...[
+        sectionTitle('My private documents', Icons.folder_copy_outlined),
+        Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const Text('PDF, JPG or PNG · Up to 5 MB', style: TextStyle(color: Color(0xFF637395))),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(onPressed: uploadDocument, icon: const Icon(Icons.upload_file_rounded),
+              label: const Text('Upload document')),
+            if (documents.isEmpty) const ListTile(title: Text('No documents uploaded')),
+            for (final doc in documents) ListTile(
+              leading: const Icon(Icons.description_outlined),
+              title: Text((doc['file_name'] ?? 'Document').toString()),
+              subtitle: Text((doc['uploaded_at'] ?? '').toString()),
+              trailing: IconButton(icon: const Icon(Icons.open_in_new),
+                onPressed: () => viewDocument(doc['storage_path'].toString())),
+            ),
+          ]))),
+        ],
+        if (profileTab == 4) const Padding(padding: EdgeInsets.all(14), child: Text(
+          'Bank and statutory details are managed by authorized HR staff.',
+          style: TextStyle(fontSize: 12, color: Color(0xFF637395)))),
+      ]),
+  );
+
+  Widget _heroPill(String value) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+    decoration: BoxDecoration(color: const Color(0xFFD9EAFF), borderRadius: BorderRadius.circular(20)),
+    child: Text(value, style: const TextStyle(color: Color(0xFF07347E), fontWeight: FontWeight.w800)),
+  );
+
+  Widget _heroFact(IconData icon, String label, Object? value) => SizedBox(
+    width: 220,
+    child: Row(children: [
+      Icon(icon, color: Colors.white, size: 27), const SizedBox(width: 12),
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(label, style: const TextStyle(color: Color(0xFFD6E7FF), fontSize: 12)),
+        const SizedBox(height: 4),
+        Text(display(value), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+      ])),
+    ]),
+  );
+
+  Widget _profileTab(String label, IconData icon, int tab) => Padding(
+    padding: const EdgeInsets.only(right: 10),
+    child: ChoiceChip(
+      selected: profileTab == tab,
+      onSelected: (_) => setState(() => profileTab = tab),
+      avatar: Icon(icon, size: 20, color: profileTab == tab ? Colors.white : const Color(0xFF07347E)),
+      label: Text(label),
+      selectedColor: const Color(0xFF0867F5),
+      backgroundColor: Colors.white,
+      labelStyle: TextStyle(color: profileTab == tab ? Colors.white : const Color(0xFF07347E),
+        fontWeight: FontWeight.w700),
+      showCheckmark: false,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      side: BorderSide.none,
+    ),
+  );
+
+  Widget _summaryCard(String title, IconData icon, List<Widget> rows, double maxWidth) => SizedBox(
+    width: maxWidth >= 1100 ? (maxWidth - 42) / 4 : maxWidth >= 640 ? (maxWidth - 14) / 2 : maxWidth,
+    child: Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20),
+        boxShadow: const [BoxShadow(color: Color(0x16265DA8), blurRadius: 16, offset: Offset(0, 6))]),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [Icon(icon, color: const Color(0xFF0867F5)), const SizedBox(width: 10),
+          Expanded(child: Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800,
+            color: Color(0xFF071B51))))]),
+        const Divider(height: 24),
+        ...rows,
+      ]),
+    ),
+  );
+
+  String _masked(Object? value, int tail) {
+    final v = value?.toString().trim() ?? '';
+    if (v.isEmpty) return 'Not provided';
+    if (v.length <= tail) return '••••';
+    return '${'•' * (v.length - tail)}${v.substring(v.length - tail)}';
+  }
+
+  Widget _detail(String label, Object? value) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 5),
+    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Expanded(flex: 2, child: Text(label,
+        style: const TextStyle(color: Color(0xFF637395), fontSize: 13))),
+      Expanded(flex: 3, child: SelectableText(display(value),
+        style: const TextStyle(fontWeight: FontWeight.w600,
+          color: Color(0xFF1D315C), fontSize: 13))),
+    ]),
+  );
+
+  Widget _detailsPanel(String title, IconData icon, List<Widget> rows) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.all(18),
+    decoration: BoxDecoration(color: Colors.white,
+      borderRadius: BorderRadius.circular(20),
+      boxShadow: const [BoxShadow(color: Color(0x0D243E70), blurRadius: 16)]),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [Icon(icon, color: SmartHrTheme.primary),
+        const SizedBox(width: 9), Text(title,
+          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16))]),
+      const Divider(height: 24),
+      ...rows,
+    ]),
+  );
+
+}

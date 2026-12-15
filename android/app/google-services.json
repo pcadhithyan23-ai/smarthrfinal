@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1045962198481",
+    "project_id": "smarthr-f2e1b",
+    "storage_bucket": "smarthr-f2e1b.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1045962198481:android:738ed0566d49d0abcda4f0",
+        "android_client_info": {
+          "package_name": "com.smarthr.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDDOfy_gsQWxMmujnVvDqEBfxBdDuqg3qo"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

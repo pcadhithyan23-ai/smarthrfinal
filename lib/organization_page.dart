@@ -1,0 +1,285 @@
+import 'smarthr_dialog_utils.dart';
+import 'smarthr_keyboard_field.dart';
+import 'smarthr_error_messages.dart';
+import 'smarthr_theme.dart';
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+class OrganizationPage extends StatefulWidget {
+  const OrganizationPage({super.key});
+  @override
+  State<OrganizationPage> createState() => _OrganizationPageState();
+}
+
+class _OrganizationPageState extends State<OrganizationPage> {
+  final db = Supabase.instance.client;
+  final tables = const {'Branches': 'branches', 'Departments': 'departments', 'Designations': 'designations'};
+  String section = 'Branches';
+  List<Map<String, dynamic>> rows = [];
+  bool loading = false;
+  String? error;
+  String search = '';
+  String statusFilter = 'All';
+  String sortOrder = 'Name A–Z';
+  int _requestId = 0;
+
+  @override
+  void initState() { super.initState(); refresh(); }
+
+  Future<void> refresh() async {
+    final table = tables[section]!;
+    final requestId = ++_requestId;
+    setState(() { loading = true; error = null; });
+    try {
+      final columns = table == 'branches'
+          ? 'id,name,active,latitude,longitude,geofence_radius_m'
+          : 'id,name,active';
+      final result = await db.from(table).select(columns).order('name');
+      if (mounted && requestId == _requestId && tables[section] == table) setState(() => rows = List<Map<String, dynamic>>.from(result));
+    } catch (e) { if (mounted && requestId == _requestId) setState(() => error = smartHrErrorMessage(e)); }
+    finally { if (mounted && requestId == _requestId) setState(() => loading = false); }
+  }
+
+  Future<void> edit([Map<String, dynamic>? row]) async {
+    final editingSection = section;
+    final editingTable = tables[editingSection]!;
+    final controller = TextEditingController(text: row?['name']?.toString() ?? '');
+    final latitudeController = TextEditingController(text: row?['latitude']?.toString() ?? '');
+    final longitudeController = TextEditingController(text: row?['longitude']?.toString() ?? '');
+    final radiusController = TextEditingController(text: row?['geofence_radius_m']?.toString() ?? '');
+    bool active = row?['active'] != false;
+    bool saving = false;
+    await showDialog<void>(context: context, builder: (ctx) => StatefulBuilder(
+      builder: (context, update) => AlertDialog(
+        title: Row(children: [
+          const Icon(Icons.account_tree_outlined, color: Color(0xFF175CD3)),
+          const SizedBox(width: 10),
+          Expanded(child: Text(row == null ? 'Add $editingSection' : 'Edit $editingSection')),
+        ]),
+        content: SizedBox(width: 420, child: Column(mainAxisSize: MainAxisSize.min, children: [
+          SmartHrKeyboardField(controller: controller, maxLength: 100,
+            decoration: const InputDecoration(labelText: 'Name', border: OutlineInputBorder())),
+          if (editingTable == 'branches') ...[
+            const Divider(height: 20),
+            const Align(alignment: Alignment.centerLeft, child: Text('GPS Geofence Settings', style: TextStyle(fontWeight: FontWeight.w700))),
+            const SizedBox(height: 8),
+            Row(children: [
+              Expanded(child: SmartHrKeyboardField(controller: latitudeController, decoration: const InputDecoration(labelText: 'Latitude', hintText: 'e.g. 9.9312', border: OutlineInputBorder()), keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true))),
+              const SizedBox(width: 8),
+              Expanded(child: SmartHrKeyboardField(controller: longitudeController, decoration: const InputDecoration(labelText: 'Longitude', hintText: 'e.g. 76.2673', border: OutlineInputBorder()), keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true))),
+            ]),
+            const SizedBox(height: 8),
+            SmartHrKeyboardField(controller: radiusController, decoration: const InputDecoration(labelText: 'Geofence Radius (meters)', border: OutlineInputBorder()), keyboardType: TextInputType.number),
+            const SizedBox(height: 6),
+            const Text('Leave both coordinates empty to allow employee punches from anywhere. If configured, both coordinates and a positive radius are required.', style: TextStyle(fontSize: 12, color: Colors.black54)),
+          ],
+          SwitchListTile(title: const Text('Active'), value: active,
+            onChanged: saving ? null : (v) => update(() => active = v)),
+        ])),
+        actions: [
+          TextButton(onPressed: saving ? null : () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(onPressed: saving ? null : () async {
+            final name = controller.text.trim();
+            final latitudeText = latitudeController.text.trim();
+            final longitudeText = longitudeController.text.trim();
+            final radiusText = radiusController.text.trim();
+            double? latitude;
+            double? longitude;
+            int? radius;
+            if (editingTable == 'branches') {
+              if (latitudeText.isNotEmpty) latitude = double.tryParse(latitudeText);
+              if (longitudeText.isNotEmpty) longitude = double.tryParse(longitudeText);
+              if (radiusText.isNotEmpty) radius = int.tryParse(radiusText);
+              if ((latitudeText.isEmpty) != (longitudeText.isEmpty) ||
+                  (latitudeText.isNotEmpty && (latitude == null || latitude < -90 || latitude > 90)) ||
+                  (longitudeText.isNotEmpty && (longitude == null || longitude < -180 || longitude > 180)) ||
+                  (latitudeText.isNotEmpty && (radius == null || radius <= 0)) ||
+                  (latitudeText.isEmpty && radiusText.isNotEmpty && (radius == null || radius <= 0))) {
+                ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Enter valid latitude and longitude together, and a positive radius when GPS is configured.')));
+                return;
+              }
+            }
+            if (name.isEmpty) {
+              ScaffoldMessenger.of(ctx).showSnackBar(
+                const SnackBar(content: Text('Enter a unit name.')));
+              return;
+            }
+            final duplicate = rows.any((unit) =>
+              unit['id'] != row?['id'] &&
+              '${unit['name'] ?? ''}'.trim().toLowerCase() == name.toLowerCase());
+            if (duplicate) {
+              ScaffoldMessenger.of(ctx).showSnackBar(
+                const SnackBar(content: Text('A unit with this name already exists.')));
+              return;
+            }
+            // Deactivation can affect employee assignment workflows.
+            // Ask for confirmation before changing an active unit to inactive.
+            if (row != null && row['active'] != false && !active) {
+              final confirmed = await showDialog<bool>(
+                context: ctx,
+                builder: (confirmCtx) => AlertDialog(
+                  title: const Row(children: [Icon(Icons.warning_amber_rounded, color: Colors.deepOrange), SizedBox(width: 8), Expanded(child: Text('Deactivate organization unit?'))]),
+                  content: Text('Deactivate "$name"? Existing employee records '
+                      'will be retained, but this unit will be marked inactive.'),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(confirmCtx, false),
+                      child: const Text('Cancel'),
+                    ),
+                    FilledButton(
+                      style: FilledButton.styleFrom(backgroundColor: Colors.deepOrange),
+                      onPressed: () => Navigator.pop(confirmCtx, true),
+                      child: const Text('Deactivate'),
+                    ),
+                  ],
+                ),
+              );
+              if (confirmed != true || !ctx.mounted) return;
+            }
+            if (!ctx.mounted) return;
+            update(() => saving = true);
+            try {
+              final saved = await db.rpc('hr_save_organization_unit', params: {
+                'p_kind': editingTable, 'p_id': row?['id'],
+                'p_name': name, 'p_active': active,
+              });
+              if (editingTable == 'branches') {
+                dynamic branchId = row?['id'];
+                if (branchId == null && saved is String && saved.isNotEmpty) branchId = saved;
+                if (branchId == null || branchId is! String || branchId.toString().isEmpty) {
+                  final matches = await db.from('branches').select('id').eq('name', name).limit(1);
+                  if (matches.isNotEmpty) branchId = matches.first['id'];
+                }
+                if (branchId == null) {
+                  throw StateError('Branch was saved, but its ID could not be resolved for GPS settings. Re-open the branch and save GPS settings.');
+                }
+                await db.rpc('hr_save_branch_geofence', params: {
+                  'p_id': branchId, 'p_latitude': latitude,
+                  'p_longitude': longitude, 'p_radius_m': radius,
+                });
+              }
+              if (!ctx.mounted) return;
+              Navigator.pop(ctx);
+              await refresh();
+            } catch (e) {
+              if (ctx.mounted) {
+                ScaffoldMessenger.of(ctx).showSnackBar(
+                SnackBar(content: Text('Save failed: ${smartHrErrorMessage(e)}')));
+              }
+              if (ctx.mounted) update(() => saving = false);
+            }
+          }, child: Text(saving ? 'Saving...' : 'Save')),
+        ],
+      ),
+    ));
+    // Dialog TextField owns this controller until the dialog is dismissed.
+    smarthrDisposeLater([controller, latitudeController, longitudeController, radiusController]);
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Organization Management')),
+    body: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      SmartHrReveal(delayMs: 70, child: const SmartHrSectionHeader(title: 'Organization', subtitle: 'Manage branches, departments and designations', icon: Icons.account_tree_outlined)),
+      const SizedBox(height: 12),
+      Wrap(spacing: 8, runSpacing: 8, children: tables.keys.map((name) => ChoiceChip(
+        label: Text(name), selected: section == name, onSelected: (_) {
+          setState(() { section = name; rows = []; search = ''; statusFilter = 'All'; sortOrder = 'Name A–Z'; loading = true; }); refresh();
+        })).toList()),
+      const SizedBox(height: 12),
+      SmartHrKeyboardField(
+        decoration: const InputDecoration(
+          prefixIcon: Icon(Icons.search),
+          labelText: 'Search organization units',
+          border: OutlineInputBorder(),
+        ),
+        onChanged: (value) => setState(() => search = value.trim().toLowerCase()),
+      ),
+      const SizedBox(height: 8),
+      Wrap(spacing: 8, runSpacing: 8, children: ['All', 'Active', 'Inactive'].map((status) =>
+        ChoiceChip(
+          label: Text(status),
+          selected: statusFilter == status,
+          onSelected: (_) => setState(() => statusFilter = status),
+        ),
+      ).toList()),
+      Row(children: [
+        const Icon(Icons.sort, size: 20),
+        const SizedBox(width: 8),
+        Expanded(child: DropdownButton<String>(
+          isExpanded: true,
+          value: sortOrder,
+          items: ['Name A–Z', 'Name Z–A', 'Active first', 'Inactive first']
+              .map((value) => DropdownMenuItem(value: value, child: Text(value)))
+              .toList(),
+          onChanged: (value) { if (value != null) setState(() => sortOrder = value); },
+        )),
+      ]),
+      Row(children: [
+        Expanded(child: Text(
+          '$section (${rows.where((unit) => unit['active'] != false).length} active / ${rows.length} total)',
+          style: Theme.of(context).textTheme.titleMedium)),
+        IconButton(tooltip: 'Refresh organization units', onPressed: loading ? null : refresh, icon: const Icon(Icons.refresh)),
+        FilledButton.icon(onPressed: () => edit(), icon: const Icon(Icons.add), label: const Text('Add')),
+      ]),
+      if (error != null) Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: SelectableText(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+      ),
+      Expanded(child: loading ? const Center(child: CircularProgressIndicator()) :
+        Builder(builder: (context) {
+          final visible = rows.where((row) =>
+            (statusFilter == 'All' || (statusFilter == 'Active' ? row['active'] != false : row['active'] == false)) &&
+            (search.isEmpty || '${row['name'] ?? ''}'.toLowerCase().contains(search))
+          ).toList();
+          visible.sort((a, b) {
+            final aName = '${a['name'] ?? ''}'.toLowerCase();
+            final bName = '${b['name'] ?? ''}'.toLowerCase();
+            final nameComparison = aName.compareTo(bName);
+            switch (sortOrder) {
+              case 'Name Z–A': return -nameComparison;
+              case 'Active first':
+                final activeComparison = (a['active'] == false ? 1 : 0)
+                    .compareTo(b['active'] == false ? 1 : 0);
+                return activeComparison != 0 ? activeComparison : nameComparison;
+              case 'Inactive first':
+                final inactiveComparison = (a['active'] == false ? 0 : 1)
+                    .compareTo(b['active'] == false ? 0 : 1);
+                return inactiveComparison != 0 ? inactiveComparison : nameComparison;
+              default: return nameComparison;
+            }
+          });
+          if (visible.isEmpty) {
+            return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.search_off, size: 36),
+              const SizedBox(height: 8),
+              const Text('No matching organization units'),
+            ]));
+          }
+          return ListView.builder(itemCount: visible.length, itemBuilder: (context, i) {
+          final row = visible[i];
+          return Card(child: ListTile(
+            dense: true, leading: CircleAvatar(radius: 18, backgroundColor: const Color(0xFFE3EDFF), child: Icon(section == 'Branches' ? Icons.business_outlined : Icons.account_tree_outlined, size: 19, color: const Color(0xFF0756B8))),
+            title: Text('${row['name']}', style: const TextStyle(fontWeight: FontWeight.w700)),
+            subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(row['active'] == false ? Icons.pause_circle_outline : Icons.check_circle_outline,
+                  size: 16, color: row['active'] == false ? Colors.orange : Colors.green),
+                const SizedBox(width: 6),
+                Text(row['active'] == false ? 'Inactive' : 'Active'),
+              ]),
+              if (section == 'Branches') Text(
+                row['latitude'] != null && row['longitude'] != null
+                    ? 'GPS geofence: ${row['geofence_radius_m'] ?? 'Radius not set'} m'
+                    : 'GPS geofence not configured',
+                style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+            ]),
+            trailing: const Tooltip(message: 'Open and edit organization unit', child: Icon(Icons.edit_outlined)),
+            onTap: () => edit(row),
+          ));
+        });
+        }),
+      ),
+    ])),
+  );
+}

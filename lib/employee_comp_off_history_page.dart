@@ -1,0 +1,124 @@
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+class EmployeeCompOffHistoryPage extends StatefulWidget {
+  const EmployeeCompOffHistoryPage({super.key});
+
+  @override
+  State<EmployeeCompOffHistoryPage> createState() => _EmployeeCompOffHistoryPageState();
+}
+
+class _EmployeeCompOffHistoryPageState extends State<EmployeeCompOffHistoryPage> {
+  final client = Supabase.instance.client;
+  bool loading = false;
+  String? error;
+  double balance = 0;
+  List<Map<String, dynamic>> entries = [];
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    setState(() { loading = true; error = null; });
+    try {
+      final user = client.auth.currentUser;
+      if (user == null) throw Exception('Please sign in again.');
+      final values = await Future.wait([
+        client.rpc('smarthr_comp_off_balance', params: {'p_employee_id': user.id}),
+        client.rpc('smarthr_my_comp_off_ledger'),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        balance = (values[0] as num).toDouble();
+        entries = List<Map<String, dynamic>>.from(values[1] as List);
+      });
+    } catch (e) {
+      if (mounted) setState(() => error = e.toString());
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  double get credits => entries.where((e) => (e['days'] as num).toDouble() > 0)
+      .fold<double>(0, (sum, e) => sum + (e['days'] as num).toDouble());
+  double get used => entries.where((e) => e['event_type'] == 'Used')
+      .fold<double>(0, (sum, e) => sum + (e['days'] as num).toDouble().abs());
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('My Comp Off History'),
+        actions: [IconButton(tooltip: 'Refresh', onPressed: loading ? null : load,
+          icon: const Icon(Icons.refresh_rounded))],
+      ),
+      body: RefreshIndicator(
+        onRefresh: load,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(colors: [Color(0xFF203B78), Color(0xFF426AC0)]),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Text('Available Comp Off Balance', style: TextStyle(color: Colors.white70)),
+                const SizedBox(height: 8),
+                Text('${balance.toStringAsFixed(2)} days',
+                  style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 14),
+                Row(children: [
+                  Expanded(child: _summary('Total credited', credits, Icons.add_circle_outline)),
+                  Expanded(child: _summary('Total used', used, Icons.remove_circle_outline)),
+                ]),
+              ]),
+            ),
+            const SizedBox(height: 18),
+            const Text('Transaction history', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 8),
+            if (loading) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
+            if (error != null) Card(child: Padding(padding: const EdgeInsets.all(14), child: Text('Unable to load history: $error'))),
+            if (!loading && error == null && entries.isEmpty)
+              const Card(child: Padding(padding: EdgeInsets.all(18), child: Text('No Comp Off transactions found yet.'))),
+            ...entries.map(_entryCard),
+            const SizedBox(height: 20),
+            const Center(child: Text('Developed by Vignesh', style: TextStyle(fontSize: 11, color: Colors.grey))),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _summary(String label, double value, IconData icon) => Row(children: [
+    Icon(icon, color: Colors.white, size: 18),
+    const SizedBox(width: 7),
+    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(value.toStringAsFixed(2), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
+      Text(label, style: const TextStyle(color: Colors.white70, fontSize: 11)),
+    ])),
+  ]);
+
+  Widget _entryCard(Map<String, dynamic> entry) {
+    final days = (entry['days'] as num).toDouble();
+    final positive = days >= 0;
+    final color = positive ? const Color(0xFF0F9D83) : const Color(0xFFE05267);
+    return Card(
+      margin: const EdgeInsets.only(bottom: 9),
+      child: ListTile(
+        leading: CircleAvatar(backgroundColor: color.withValues(alpha: .12),
+          child: Icon(positive ? Icons.add_rounded : Icons.remove_rounded, color: color)),
+        title: Text('${entry['event_type'] ?? 'Transaction'}', style: const TextStyle(fontWeight: FontWeight.w700)),
+        subtitle: Text('${entry['event_date'] ?? ''}  •  ${entry['reason'] ?? ''}\nRecorded by ${entry['actor_name'] ?? 'HR'}',
+          maxLines: 3, overflow: TextOverflow.ellipsis),
+        isThreeLine: true,
+        trailing: Text('${days > 0 ? '+' : ''}${days.toStringAsFixed(2)} d',
+          style: TextStyle(color: color, fontWeight: FontWeight.w800)),
+      ),
+    );
+  }
+}

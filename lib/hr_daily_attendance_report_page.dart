@@ -1,0 +1,270 @@
+import 'employee_code_lookup.dart';
+import 'smarthr_shift_resolver.dart';
+import 'smarthr_excel_style.dart';
+import 'smarthr_keyboard_field.dart';
+import 'smarthr_error_messages.dart';
+import 'smarthr_pdf_style.dart';
+import 'package:pdf/pdf.dart';
+import 'dart:convert';
+import 'dart:typed_data';
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:excel/excel.dart' as xl;
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
+import 'csv_export.dart';
+import 'xlsx_export.dart' as xlsx_export;
+import 'hr_attendance_report_page.dart';
+
+/// Read-only, shift-aware daily attendance report. No database writes.
+class HrDailyAttendanceReportPage extends StatefulWidget {
+  const HrDailyAttendanceReportPage({super.key});
+  @override
+  State<HrDailyAttendanceReportPage> createState() => _HrDailyAttendanceReportPageState();
+}
+
+class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPage> {
+  final db = Supabase.instance.client;
+  DateTime day = DateTime.now();
+  bool loading = false;
+  String? error;
+  String branch = 'all', department = 'all', shift = 'all', status = 'All', search = '';
+  final searchInput = TextEditingController();
+  int pageIndex = 0;
+  int pageSize = 50;
+  final Set<String> selectedEmployeeIds = {};
+  bool get hasSelection => selectedEmployeeIds.isNotEmpty;
+  List<Map<String, dynamic>> branches = [], departments = [], rows = [];
+  @override
+  void initState() { super.initState(); load(); }
+  @override
+  void dispose() { searchInput.dispose(); super.dispose(); }
+  String get dateKey => '${day.year}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
+  String label(List<Map<String,dynamic>> options, Object? id) {
+    for (final r in options) { if (r['id']?.toString() == id?.toString()) return r['name']?.toString() ?? 'Unassigned'; }
+    return 'Unassigned';
+  }
+  String time(Object? value) {
+    final dt = DateTime.tryParse(value?.toString() ?? '')?.toLocal();
+    if (dt == null) return '--';
+    final h = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+    return '$h:${dt.minute.toString().padLeft(2,'0')} ${dt.hour >= 12 ? 'PM' : 'AM'}';
+  }
+  String shiftTime(Object? value) {
+    final parts = (value?.toString() ?? '').split(':');
+    if (parts.length < 2) return '--';
+    final h = int.tryParse(parts[0]); final m = int.tryParse(parts[1]);
+    if (h == null || m == null) return '--';
+    return '${h % 12 == 0 ? 12 : h % 12}:${m.toString().padLeft(2,'0')} ${h >= 12 ? 'PM' : 'AM'}';
+  }
+  Future<List<Map<String,dynamic>>> allRows(String table, String fields) async {
+    final result = <Map<String,dynamic>>[];
+    for (var offset = 0; ; offset += 500) {
+      final batch = await db.from(table).select(fields).range(offset, offset + 499);
+      result.addAll(List<Map<String,dynamic>>.from(batch));
+      if (batch.length < 500) break;
+    }
+    return result;
+  }
+  Future<void> load() async {
+    if (!mounted) return;
+    setState(() { loading = true; error = null; });
+    try {
+      final profiles = await allRows('profiles', 'id,full_name,status');
+      final records = await allRows('employee_records', 'user_id,employee_code,branch_id,department_id');
+      final units = await Future.wait([allRows('branches', 'id,name'), allRows('departments', 'id,name')]);
+      final assignments = <String,Map<String,dynamic>>{for (final r in records) r['user_id'].toString(): r};
+      final start = DateTime(day.year,day.month,day.day).toUtc();
+      final end = DateTime(day.year,day.month,day.day + 1).toUtc();
+      final punches = <Map<String,dynamic>>[];
+      for (var offset = 0; ; offset += 500) {
+        final batch = await db.from('attendance_sessions').select('user_id,clock_in,clock_out')
+            .gte('clock_in',start.toIso8601String()).lt('clock_in',end.toIso8601String())
+            .order('clock_in').range(offset,offset+499);
+        punches.addAll(List<Map<String,dynamic>>.from(batch));
+        if (batch.length < 500) break;
+      }
+      final previousDay = DateTime(day.year, day.month, day.day - 1);
+      final previousKey = smarthrDateKey(previousDay);
+      final allShifts = <Map<String,dynamic>>[];
+      for (var offset = 0; ; offset += 500) {
+        final batch = await db.from('shift_assignments')
+            .select('employee_id,work_date,shift_templates(start_time,end_time,grace_minutes)')
+            .gte('work_date',previousKey).lte('work_date',dateKey)
+            .order('work_date').order('employee_id').range(offset,offset+499);
+        allShifts.addAll(List<Map<String,dynamic>>.from(batch));
+        if (batch.length < 500) break;
+      }
+      // Recurring shifts (employee_default_shifts) use the same effective-shift
+      // resolution as every other attendance/payroll screen. Weekly offs and
+      // holidays get no shift row and are labelled below.
+      final schedule = await smarthrFillRecurringShifts(db, allShifts, from: previousDay, to: day);
+      final shifts = allShifts.where((s) => (s['work_date']?.toString() ?? '').startsWith(dateKey)).toList();
+      final previousShifts = allShifts.where((s) => (s['work_date']?.toString() ?? '').startsWith(previousKey)).toList();
+      // Only HR-approved leave requests affect the daily attendance status.
+      // Paid leave is shown as On Leave; approved unpaid leave remains an
+      // absence on an assigned working day (LOP), not On Leave.
+      final leave = <Map<String,dynamic>>[];
+      for (var offset = 0; ; offset += 500) {
+        final batch = await db.from('leave_requests').select('employee_id,leave_type,start_date,end_date')
+            .eq('status','approved').lte('start_date',dateKey).gte('end_date',dateKey)
+            .range(offset,offset+499);
+        leave.addAll(List<Map<String,dynamic>>.from(batch));
+        if (batch.length < 500) break;
+      }
+      final leavePolicies = await allRows('leave_type_policy', 'leave_type,is_paid');
+      final paidLeaveTypes = leavePolicies
+          .where((r) => r['is_paid'] == true)
+          .map((r) => r['leave_type'].toString())
+          .toSet();
+      final byPunch = <String,List<Map<String,dynamic>>>{};
+      for (final p in punches) { byPunch.putIfAbsent(p['user_id'].toString(), () => []).add(p); }
+      final byShift = <String,Map<String,dynamic>>{for (final s in shifts) s['employee_id'].toString(): s};
+      final byPreviousShift = <String,Map<String,dynamic>>{for (final s in previousShifts) s['employee_id'].toString(): s};
+      final onPaidLeave = leave
+          .where((r) => paidLeaveTypes.contains(r['leave_type']?.toString()))
+          .map((r) => r['employee_id'].toString())
+          .toSet();
+      final result = <Map<String,dynamic>>[];
+      for (final p in profiles) {
+        if (p['status']?.toString() != 'active') continue;
+        final id = p['id'].toString();
+        // A punch on this date that is still part of yesterday's overnight shift
+        // (e.g. 22:00-06:00) belongs to yesterday, not to today.
+        final previousTemplate = byPreviousShift[id]?['shift_templates'];
+        DateTime? previousShiftEnd;
+        if (previousTemplate is Map && smarthrIsOvernight(previousTemplate['start_time'], previousTemplate['end_time'])) {
+          previousShiftEnd = smarthrShiftEnd(DateTime(day.year, day.month, day.day - 1), previousTemplate['start_time'], previousTemplate['end_time']);
+        }
+        final sessions = (byPunch[id] ?? []).where((s) {
+          if (previousShiftEnd == null) return true;
+          final clockIn = DateTime.tryParse(s['clock_in']?.toString() ?? '')?.toLocal();
+          return clockIn == null || !clockIn.isBefore(previousShiftEnd);
+        }).toList();
+        final assigned = byShift[id];
+        final template = assigned?['shift_templates'];
+        final shiftData = template is Map ? template : <String,dynamic>{};
+        final startTime = shiftData['start_time']; final endTime = shiftData['end_time'];
+        final shiftLabel = assigned == null ? 'Unassigned' : '${shiftTime(startTime)} – ${shiftTime(endTime)}${smarthrIsOvernight(startTime, endTime) ? ' (overnight)' : ''}';
+        final first = sessions.isEmpty ? null : sessions.first['clock_in'];
+        final last = sessions.isEmpty ? null : sessions.last['clock_out'];
+        var minutes = 0;
+        for (final s in sessions) {
+          final a = DateTime.tryParse(s['clock_in']?.toString() ?? '');
+          final b = DateTime.tryParse(s['clock_out']?.toString() ?? '');
+          if (a != null && b != null && !b.isBefore(a)) minutes += b.difference(a).inMinutes;
+        }
+        String state;
+        if (sessions.isNotEmpty) {
+          state = 'Present';
+          final parts = (startTime?.toString() ?? '').split(':');
+          final inTime = DateTime.tryParse(first?.toString() ?? '')?.toLocal();
+          if (parts.length >= 2 && inTime != null) {
+            final h = int.tryParse(parts[0]); final m = int.tryParse(parts[1]);
+            if (h != null && m != null) {
+              final shiftStart = DateTime(day.year,day.month,day.day,h,m);
+              final grace = (shiftData['grace_minutes'] as num?)?.toInt() ?? 15;
+              if (inTime.isAfter(shiftStart.add(Duration(minutes: grace)))) state = 'Late';
+            }
+          }
+        } else if (onPaidLeave.contains(id)) { state = 'On Leave'; }
+        else if (assigned != null) { state = 'Absent'; }
+        else if (schedule.isWeeklyOff(id, day)) { state = 'Weekly Off'; }
+        else if (schedule.isHoliday(id, day)) { state = 'Holiday'; }
+        else { state = 'Not Scheduled'; }
+        result.add({
+          'id':id, 'employee_code': assignments[id]?['employee_code']?.toString() ?? '', 'name':p['full_name']?.toString() ?? 'Unnamed employee',
+          'branch_id':assignments[id]?['branch_id'], 'department_id':assignments[id]?['department_id'],
+          'shift':shiftLabel, 'status':state, 'in':time(first), 'out':time(last), 'minutes':minutes,
+        });
+      }
+      result.sort((a,b) => a['name'].toString().compareTo(b['name'].toString()));
+      if (mounted) setState(() { rows=result; branches=units[0]; departments=units[1]; });
+    } catch (e) { if (mounted) setState(() => error=smartHrErrorMessage(e)); }
+    finally { if (mounted) setState(() => loading=false); }
+  }
+  List<Map<String,dynamic>> get filtered => rows.where((r) =>
+    (branch=='all' || r['branch_id']?.toString()==branch) &&
+    (department=='all' || r['department_id']?.toString()==department) &&
+    (shift=='all' || r['shift']==shift) &&
+    (status=='All' || r['status']==status) &&
+    '${r['name']} ${r['employee_code']}'.toLowerCase().contains(search.toLowerCase())).toList();
+  String duration(int minutes) => minutes == 0 ? '--' : '${(minutes~/60).toString().padLeft(2,'0')}:${(minutes%60).toString().padLeft(2,'0')}';
+  List<Map<String,dynamic>> get exportSelection => hasSelection ? filtered.where((r) => selectedEmployeeIds.contains(r['id'].toString())).toList() : filtered;
+  List<List<String>> get exportRows => [
+    ['Employee Code','Employee Name','Department','Branch','Shift','Status','In Time','Out Time','Worked (HH:MM)'],
+    for (final r in exportSelection) [r['employee_code'].toString().isEmpty ? 'Not assigned' : r['employee_code'].toString(),r['name'].toString(),label(departments,r['department_id']),label(branches,r['branch_id']),r['shift'].toString(),r['status'].toString(),r['in'].toString(),r['out'].toString(),duration(r['minutes'] as int)],
+  ];
+  Future<void> export(String type) async {
+    if (exportSelection.isEmpty) return;
+    try {
+      final codes = await loadAssignedEmployeeCodes(Supabase.instance.client,
+          exportSelection.map((r) => r['id'].toString()));
+      for (final row in exportSelection) {
+        final assigned = requiredAssignedEmployeeCode(codes, row['id']);
+        if (row['employee_code'].toString().trim() != assigned) {
+          throw StateError('Employee ID changed. Refresh the report before exporting.');
+        }
+      }
+      final name='smarthr_daily_attendance_$dateKey';
+      if (type=='CSV') {
+        String cell(String s) { final safe=RegExp(r'^[=+@\-\t\r]').hasMatch(s) ? "'$s" : s; return '"${safe.replaceAll('"','""')}"'; }
+        final csv='\uFEFF${exportRows.map((r)=>r.map(cell).join(',')).join('\r\n')}\r\n';
+        await saveCsv(Uint8List.fromList(utf8.encode(csv)),'$name.csv');
+      } else if (type=='Excel') {
+        final book=xl.Excel.createExcel(); final sheet=book['Daily Attendance']; book.delete('Sheet1');
+        for (final row in exportRows) { sheet.appendRow(row.map((s)=>xl.TextCellValue(s)).toList()); }
+        SmartHrExcelStyle.apply(sheet, columns: exportRows.first.length, rows: exportRows.length);
+        final bytes=book.encode(); if (bytes==null) throw StateError('Excel encoding failed');
+        await xlsx_export.saveXlsx(Uint8List.fromList(bytes),'$name.xlsx');
+      } else {
+        final pdf=pw.Document();
+        pdf.addPage(pw.MultiPage(pageFormat: PdfPageFormat.a4.landscape, footer: SmartHrPdfStyle.footer, build: (_) => [SmartHrPdfStyle.header('Daily Attendance Report', subtitle: dateKey),pw.SizedBox(height:12),SmartHrPdfStyle.listTable(headers:exportRows.first,rows:exportRows.skip(1).toList())]));
+        await Printing.layoutPdf(onLayout: (_) async => pdf.save());
+      }
+    } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Export failed: ${smartHrErrorMessage(e)}'))); }
+  }
+  Widget dropdown(String title,String selected,List<String> choices,ValueChanged<String?> changed) => DropdownButtonFormField<String>(
+    key: ValueKey('$title-$selected'), initialValue:selected, isExpanded:true,
+    decoration:InputDecoration(labelText:title,filled:true,fillColor:Colors.white,border:OutlineInputBorder(borderRadius:BorderRadius.circular(12))),
+    items:choices.map((s)=>DropdownMenuItem(value:s,child:Text(s=='all'?'All Shifts':s,overflow:TextOverflow.ellipsis))).toList(),onChanged:changed);
+  Widget unitDropdown(String title,String value,List<Map<String,dynamic>> options,ValueChanged<String?> changed) => DropdownButtonFormField<String>(
+    key:ValueKey('$title-$value'),initialValue:value,isExpanded:true,
+    decoration:InputDecoration(labelText:title,filled:true,fillColor:Colors.white,border:OutlineInputBorder(borderRadius:BorderRadius.circular(12))),
+    items:[DropdownMenuItem(value:'all',child:Text('All $title')), ...options.map((r)=>DropdownMenuItem(value:r['id'].toString(),child:Text(r['name']?.toString() ?? 'Unnamed',overflow:TextOverflow.ellipsis)))],onChanged:changed);
+  Widget statCard(String name,int count,IconData icon,Color color) => Container(
+    padding:const EdgeInsets.all(15),decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(16),border:Border.all(color:const Color(0xFFE1E9F5))),
+    child:Row(children:[Container(padding:const EdgeInsets.all(11),decoration:BoxDecoration(color:color.withValues(alpha:0.11),borderRadius:BorderRadius.circular(12)),child:Icon(icon,color:color)),const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(name,style:const TextStyle(fontSize:12,fontWeight:FontWeight.w600)),Text('$count',style:const TextStyle(fontSize:24,fontWeight:FontWeight.bold,color:Color(0xFF10294B)))]))]));
+  @override
+  Widget build(BuildContext context) {
+    const navy=Color(0xFF10294B), blue=Color(0xFF0862E7);
+    final selected=filtered;
+    final pages = selected.isEmpty ? 1 : (selected.length + pageSize - 1) ~/ pageSize;
+    final safePage = pageIndex.clamp(0, pages - 1);
+    final visibleRows = selected.skip(safePage * pageSize).take(pageSize).toList();
+    final shiftNames=rows.map((r)=>r['shift'].toString()).toSet().toList()..sort();
+    return Scaffold(backgroundColor:const Color(0xFFF2F6FD),appBar:AppBar(title:const Text('Attendance Report'),actions:[IconButton(tooltip:'Refresh',onPressed:loading?null:load,icon:const Icon(Icons.refresh))]),
+      body:ListView(padding:const EdgeInsets.all(16),children:[
+        Row(children:[const Icon(Icons.calendar_month,color:blue,size:29),const SizedBox(width:10),const Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('Attendance Report',style:TextStyle(fontSize:24,fontWeight:FontWeight.bold,color:navy)),Text('View, filter and download employees’ attendance.',style:TextStyle(color:Color(0xFF627694)))])),PopupMenuButton<String>(tooltip:'Export',onSelected:export,itemBuilder:(_)=>[const PopupMenuItem(value:'Excel',child:ListTile(leading:Icon(Icons.table_view,color:Colors.green),title:Text('Download Excel (.xlsx)'))),const PopupMenuItem(value:'CSV',child:ListTile(leading:Icon(Icons.description,color:Colors.green),title:Text('Download CSV (.csv)'))),const PopupMenuItem(value:'PDF',child:ListTile(leading:Icon(Icons.picture_as_pdf,color:Colors.red),title:Text('Download PDF')))],child:Container(padding:const EdgeInsets.symmetric(horizontal:16,vertical:12),decoration:BoxDecoration(color:const Color(0xFFE5F8EA),borderRadius:BorderRadius.circular(10),border:Border.all(color:Colors.green)),child:const Row(children:[Icon(Icons.download,color:Colors.green),SizedBox(width:7),Text('Export',style:TextStyle(color:Colors.green,fontWeight:FontWeight.bold)),Icon(Icons.arrow_drop_down,color:Colors.green)])))]),
+        const SizedBox(height:18),Wrap(spacing:10,runSpacing:8,children:[FilledButton.icon(onPressed:(){},icon:const Icon(Icons.today),label:const Text('Daily Attendance')),OutlinedButton.icon(onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const HrAttendanceReportPage())),icon:const Icon(Icons.calendar_view_month),label:const Text('Monthly Attendance')),OutlinedButton.icon(onPressed:()=>setState(()=>shift=shift=='all' && shiftNames.isNotEmpty?shiftNames.first:'all'),icon:const Icon(Icons.layers_outlined),label:const Text('Shift Attendance'))]),
+        const SizedBox(height:16),Container(padding:const EdgeInsets.all(16),decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(16)),child:Column(children:[
+          LayoutBuilder(builder:(context,constraints){final narrow=constraints.maxWidth<750; final width=narrow?constraints.maxWidth:(constraints.maxWidth-36)/4;return Wrap(spacing:12,runSpacing:12,children:[
+            SizedBox(width:width,child:InkWell(onTap:() async {final d=await showDatePicker(context:context,initialDate:day,firstDate:DateTime(2020),lastDate:DateTime.now().add(const Duration(days:365)));if(d!=null){setState(()=>day=d);load();}},child:InputDecorator(decoration:InputDecoration(labelText:'Date',prefixIcon:const Icon(Icons.calendar_today),border:OutlineInputBorder(borderRadius:BorderRadius.circular(12))),child:Text(dateKey)))),
+            SizedBox(width:width,child:unitDropdown('Branches',branch,branches,(v)=>setState(()=>branch=v??'all'))),
+            SizedBox(width:width,child:unitDropdown('Departments',department,departments,(v)=>setState(()=>department=v??'all'))),
+            SizedBox(width:width,child:dropdown('Shift',shift,['all',...shiftNames],(v)=>setState(()=>shift=v??'all'))),
+          ]);}),const SizedBox(height:14),Align(alignment:Alignment.centerLeft,child:Text('Attendance Status',style:TextStyle(fontWeight:FontWeight.bold,color:navy))),const SizedBox(height:8),Wrap(spacing:8,runSpacing:8,children:[for(final s in ['All','Present','Absent','Late','On Leave','On Duty','Weekly Off','Holiday','Not Scheduled'])ChoiceChip(label:Text(s),selected:status==s,onSelected:(_)=>setState((){status=s;pageIndex=0;selectedEmployeeIds.clear();}),selectedColor:const Color(0xFFD7E9FF))]),const SizedBox(height:12),Row(children:[Expanded(child:SmartHrKeyboardField(controller:searchInput,onChanged:(s)=>setState((){search=s;pageIndex=0;selectedEmployeeIds.clear();}),decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Search employee name or ID',border:OutlineInputBorder()))),const SizedBox(width:8),TextButton.icon(onPressed:(){searchInput.clear();setState((){branch='all';department='all';shift='all';status='All';search='';pageIndex=0;selectedEmployeeIds.clear();});},icon:const Icon(Icons.restart_alt),label:const Text('Reset'))])])),
+        const SizedBox(height:16),LayoutBuilder(builder:(context,c)=>Wrap(spacing:10,runSpacing:10,children:[
+          for(final entry in <(String,int,IconData,Color)>[('Present',rows.where((r)=>r['status']=='Present').length,Icons.person,Colors.green),('Absent',rows.where((r)=>r['status']=='Absent').length,Icons.person_off,Colors.red),('Late',rows.where((r)=>r['status']=='Late').length,Icons.schedule,Colors.orange),('On Leave',rows.where((r)=>r['status']=='On Leave').length,Icons.event_available,Colors.purple),('On Duty',rows.where((r)=>r['status']=='On Duty').length,Icons.flight_takeoff,Colors.lightBlue),('Total Employees',rows.length,Icons.groups,blue)])
+            SizedBox(width:c.maxWidth<700?(c.maxWidth-10)/2:(c.maxWidth-50)/6,child:statCard(entry.$1,entry.$2,entry.$3,entry.$4))])),
+        const SizedBox(height:16),if(loading)const LinearProgressIndicator(),if(error!=null)Padding(padding:const EdgeInsets.all(12),child:Text('Report unavailable: $error',style:const TextStyle(color:Colors.red))),
+        Container(decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(16),border:Border.all(color:const Color(0xFFE1E9F5))),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Padding(padding:const EdgeInsets.all(14),child:Text('Employee attendance  •  ${selected.length} employees${hasSelection ? '  •  ${selectedEmployeeIds.length} selected' : ''}',style:const TextStyle(fontWeight:FontWeight.bold,color:navy))),
+          SingleChildScrollView(scrollDirection:Axis.horizontal,child:DataTable(headingRowColor:WidgetStateProperty.all(const Color(0xFFDCEAFF)),columns:[DataColumn(label:Checkbox(value:visibleRows.isNotEmpty && visibleRows.every((r)=>selectedEmployeeIds.contains(r['id'].toString())),onChanged:(checked)=>setState((){for(final r in visibleRows){if(checked==true){selectedEmployeeIds.add(r['id'].toString());}else{selectedEmployeeIds.remove(r['id'].toString());}}}))),const DataColumn(label:Text('Employee Code')),const DataColumn(label:Text('Employee Name')),DataColumn(label:Text('Department')),DataColumn(label:Text('Branch')),DataColumn(label:Text('Shift')),DataColumn(label:Text('Status')),DataColumn(label:Text('In Time')),DataColumn(label:Text('Out Time')),DataColumn(label:Text('Work Duration'))],rows:[for(final r in visibleRows)DataRow(cells:[DataCell(Checkbox(value:selectedEmployeeIds.contains(r['id'].toString()),onChanged:(checked)=>setState((){if(checked==true){selectedEmployeeIds.add(r['id'].toString());}else{selectedEmployeeIds.remove(r['id'].toString());}}))),DataCell(Text(r['employee_code'].toString().isEmpty ? 'Not assigned' : r['employee_code'].toString())),DataCell(Column(mainAxisAlignment:MainAxisAlignment.center,crossAxisAlignment:CrossAxisAlignment.start,children:[Text(r['name'].toString(),style:const TextStyle(fontWeight:FontWeight.w600)),Text(r['employee_code'].toString().isEmpty ? 'Code not assigned' : r['employee_code'].toString(),style:const TextStyle(fontSize:10,color:Colors.grey))])),DataCell(Text(label(departments,r['department_id']))),DataCell(Text(label(branches,r['branch_id']))),DataCell(Text(r['shift'].toString())),DataCell(Chip(label:Text(r['status'].toString()),backgroundColor:r['status']=='Absent'?const Color(0xFFFFE6E6):r['status']=='Present'?const Color(0xFFE0F8E8):const Color(0xFFFFF1D8))),DataCell(Text(r['in'].toString())),DataCell(Text(r['out'].toString())),DataCell(Text(duration(r['minutes'] as int)))])])),
+          Padding(padding:const EdgeInsets.symmetric(horizontal:14,vertical:10),child:Wrap(spacing:12,runSpacing:8,crossAxisAlignment:WrapCrossAlignment.center,children:[Text(selected.isEmpty ? 'Showing 0 employees' : 'Showing ${safePage*pageSize+1}–${safePage*pageSize+visibleRows.length} of ${selected.length} employees'),const SizedBox(width:12),const Text('Rows per page:'),DropdownButton<int>(value:pageSize,items:[10,25,50,100].map((n)=>DropdownMenuItem(value:n,child:Text('$n'))).toList(),onChanged:(n)=>setState((){pageSize=n??50;pageIndex=0;})),IconButton(tooltip:'Previous page',onPressed:safePage>0?()=>setState(()=>pageIndex=safePage-1):null,icon:const Icon(Icons.chevron_left)),Text('${safePage+1} / $pages'),IconButton(tooltip:'Next page',onPressed:safePage<pages-1?()=>setState(()=>pageIndex=safePage+1):null,icon:const Icon(Icons.chevron_right))])),
+          if(selected.isEmpty && !loading)const Padding(padding:EdgeInsets.all(20),child:Text('No employees match the selected filters.')),
+          const SizedBox(height:4)
+        ])),
+      ]));
+  }
+}

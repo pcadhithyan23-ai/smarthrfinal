@@ -1,0 +1,32 @@
+begin;
+create or replace function public.hr_letters_admin() returns boolean language sql stable security definer set search_path='' as $$ select exists(select 1 from public.profiles where id=auth.uid() and status='active' and role in ('hr','super_admin')); $$;
+create or replace function public.hr_letters_active() returns boolean language sql stable security definer set search_path='' as $$ select exists(select 1 from public.profiles where id=auth.uid() and status='active'); $$;
+revoke all on function public.hr_letters_admin(), public.hr_letters_active() from public;
+grant execute on function public.hr_letters_admin(), public.hr_letters_active() to authenticated;
+create table if not exists public.hr_letters(id uuid primary key default gen_random_uuid(), employee_id uuid not null references public.profiles(id), issued_by uuid not null default auth.uid() references public.profiles(id), letter_type text not null check(letter_type in ('Warning Letter','Appreciation Letter','Show Cause Notice','Suspension Letter','Other Letter')), subject text not null check(length(trim(subject))>0), reason text not null, issue_date date not null, pdf_path text not null unique, created_at timestamptz not null default now(), acknowledged_at timestamptz, reply text, replied_at timestamptz, withdrawn_at timestamptz, withdrawn_by uuid references public.profiles(id));
+alter table public.hr_letters enable row level security;
+revoke all on public.hr_letters from anon, authenticated;
+grant select, insert on public.hr_letters to authenticated;
+drop policy if exists hr_letters_read on public.hr_letters;
+create policy hr_letters_read on public.hr_letters for select to authenticated using (public.hr_letters_admin() or (public.hr_letters_active() and employee_id=auth.uid()));
+drop policy if exists hr_letters_issue on public.hr_letters;
+create policy hr_letters_issue on public.hr_letters for insert to authenticated with check (public.hr_letters_admin() and issued_by=auth.uid() and acknowledged_at is null and reply is null and replied_at is null and withdrawn_at is null and withdrawn_by is null and split_part(pdf_path,'/',1)=employee_id::text and split_part(pdf_path,'/',2)=auth.uid()::text);
+insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types) values ('hr-letters','hr-letters',false,10485760,array['application/pdf']) on conflict(id) do nothing;
+drop policy if exists hr_letters_upload on storage.objects;
+create policy hr_letters_upload on storage.objects for insert to authenticated with check(bucket_id='hr-letters' and public.hr_letters_admin() and (storage.foldername(name))[2]=auth.uid()::text);
+drop policy if exists hr_letters_download on storage.objects;
+create policy hr_letters_download on storage.objects for select to authenticated using(bucket_id='hr-letters' and (public.hr_letters_admin() or (public.hr_letters_active() and exists(select 1 from public.hr_letters l where l.pdf_path=name and l.employee_id=auth.uid() and l.withdrawn_at is null))));
+create or replace function public.hr_letter_action(p_id uuid,p_action text,p_reply text default null) returns void language plpgsql security definer set search_path='' as $$ begin
+ if p_action='withdraw' and public.hr_letters_admin() then update public.hr_letters set withdrawn_at=now(),withdrawn_by=auth.uid() where id=p_id and withdrawn_at is null;
+ elsif p_action='acknowledge' and public.hr_letters_active() then update public.hr_letters set acknowledged_at=now() where id=p_id and employee_id=auth.uid() and withdrawn_at is null and acknowledged_at is null;
+ elsif p_action='reply' and public.hr_letters_active() and length(trim(p_reply)) between 1 and 10000 then update public.hr_letters set reply=trim(p_reply),replied_at=now() where id=p_id and employee_id=auth.uid() and letter_type='Show Cause Notice' and withdrawn_at is null and replied_at is null;
+ else raise exception 'Action not allowed'; end if;
+ if not found then raise exception 'Letter unavailable or already processed'; end if;
+end; $$;
+revoke all on function public.hr_letter_action(uuid,text,text) from public;
+grant execute on function public.hr_letter_action(uuid,text,text) to authenticated;
+create or replace function public.hr_letter_notify() returns trigger language plpgsql security definer set search_path='' as $$ begin
+ insert into public.smarthr_notifications(recipient_id,title,body,event_type) values(new.employee_id,'New HR letter','You have received a new HR letter. Open My HR Letters to review it.','hr_letter'); return new; end; $$;
+drop trigger if exists hr_letter_notify on public.hr_letters;
+create trigger hr_letter_notify after insert on public.hr_letters for each row execute function public.hr_letter_notify();
+commit;

@@ -1,0 +1,22 @@
+SmartHr v0.5 consolidated update status
+
+Source changes in this package:
+1. Salary Structure bulk workflow with employee filters, common basic salary, per-employee fields, individual Save and Save All.
+2. Bonus/Incentive/Arrears bulk + individual workflow with common amount, employee search, branch/department filters, individual Save and Save All.
+3. Draft payroll adjustments include Bonus, Incentive, Arrears, OT Pay and Total Deductions, with common-value application, filtered selection, individual Save and Save All.
+4. Attendance Proration, Salary Advance recovery and Employee Loan + employee-wise EMI have branch/department filters, individual Save and Save All.
+5. Weekly Off has branch/department filters, Select All Filtered, per-employee weekdays and individual Save + Save All.
+6. Shift Assignment has per-employee shift selection, individual Save + Save All, effective date and recurring/default option.
+7. Payroll run/employee initial queries and shift base queries use concurrent loading where independent.
+8. Extra-payment cancellation is removed from the UI and from the fresh-install extra_action SQL definition; migration 109 remains the upgrade path.
+
+Not complete / not verified:
+- Effective-dated salary increments and salary history versioning require a reviewed database design and RPC changes; current salary RPCs remain current-value updates.
+- Historical shift resolution and recurring shift changes require Supabase function/table validation.
+- A distinct Other Earnings and standalone Deductions workflow needs supported payroll schema/RPC fields; current draft adjustments cover OT Pay and Total Deductions.
+- Statutory PF/ESI eligibility, wage bases, ceilings, rounding, employer contribution treatment and bonus/OT/arrears treatment are not audited/certified.
+- App-wide loading/caching/pagination and error-colour consistency are not complete across all modules.
+- Flutter/Dart SDK is unavailable here; analyze/build not run.
+- Supabase live/staging migrations, RPCs, RLS and payroll regression tests not run.
+
+Do not label this archive as production-ready until these items are completed and verified.

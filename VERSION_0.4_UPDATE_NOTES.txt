@@ -1,0 +1,45 @@
+SmartHr App version 0.4 - Update notes
+
+UI PRESERVATION
+- Existing Blue & White UI, navigation, page layouts and theme are retained.
+- Existing attendance, leave, payroll approval, payslip, reports, HR letters,
+  helpdesk, notifications and comp-off modules are retained.
+
+SOURCE UPDATES IN THIS PACKAGE
+- Branch Add/Edit includes Latitude, Longitude and Geofence Radius fields.
+- Missing Punch In and Missing Punch Out request/review workflow is included.
+- Salary Structure includes individual PF, ESI and fixed/percentage Tax/TDS.
+- Bulk Salary Structure dialog supports employee search, branch/department
+  filters, per-employee salary/deduction values and Save All.
+- Bonus, Incentive and Arrears include per-employee amount/remarks entry,
+  branch/department filters and Save All.
+- Bulk payroll adjustments include per-employee Bonus, Incentive, Arrears, OT Pay
+  and Total Deductions for the selected draft payroll run.
+- Shift Assignment includes per-employee shift selection, employee search,
+  branch/department filters and Save All.
+- Cancel Selected is removed from the extra-payment UI; Phase 109 removes the
+  cancel action from the database RPC while preserving historical rows.
+- Salary Register adds HRA, Other Allowances, OT Earnings and Tax columns.
+- Payslip breakdown hides zero-value lines.
+
+SUPABASE MIGRATIONS / SQL TO REVIEW AND APPLY
+1. PHASE104_PF_ESI_SALARY_STRUCTURE_AUTO_DEDUCTION.sql (if not already applied)
+2. PHASE106_BRANCH_GEOFENCE_SETTINGS.sql
+3. PHASE107_ATTENDANCE_MISSING_PUNCH_CORRECTIONS.sql
+4. PHASE108_TAX_TDS_SALARY_STRUCTURE.sql
+5. PHASE109_REMOVE_EXTRA_PAYMENT_CANCEL_ACTION.sql
+6. BRANCH_WISE_GPS_ROLE_UPDATE.sql (root SQL file; GPS punch enforcement)
+
+IMPORTANT
+- Apply migrations in a backed-up staging Supabase project first, then production.
+- The app code was source-edited only. Supabase migrations were not executed
+  against the user's live database in this environment.
+- Flutter/Dart SDK was not available here; flutter analyze and Android AAB build
+  could not be run. User-side testing is required before rollout.
+- A separate standalone Other Earnings component and separate detailed Other
+  Deductions bulk editor were not implemented. Bulk payroll adjustments support
+  Total Deductions, while existing statutory deduction breakdown remains in its
+  current workflow. Existing OT request/review workflow remains unchanged; bulk
+  OT Pay can be adjusted on a selected draft payroll run.
+- Salary Register does not yet expose every requested leave, insurance,
+  advance/loan and payment-status detail as separate columns.

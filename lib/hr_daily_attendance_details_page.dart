@@ -1,0 +1,281 @@
+import 'smarthr_shift_resolver.dart';
+import 'employee_code_lookup.dart';
+import 'smarthr_keyboard_field.dart';
+import 'smarthr_error_messages.dart';
+import 'dart:convert';
+import 'dart:typed_data';
+import 'csv_export.dart';
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+/// HR daily snapshot. "Punched in" is not a payroll-approved present decision.
+class HrDailyAttendanceDetailsPage extends StatefulWidget {
+  const HrDailyAttendanceDetailsPage({super.key});
+  @override
+  State<HrDailyAttendanceDetailsPage> createState() => _HrDailyAttendanceDetailsPageState();
+}
+
+class _HrDailyAttendanceDetailsPageState extends State<HrDailyAttendanceDetailsPage> {
+  final db = Supabase.instance.client;
+  DateTime date = DateTime.now();
+  String filter = 'all';
+  String search = '';
+  String branchFilter = 'all';
+  String departmentFilter = 'all';
+  Map<String, String> branchNames = {};
+  Map<String, String> departmentNames = {};
+  bool loading = false;
+  String? error;
+  List<Map<String, String>> rows = [];
+
+  @override
+  void initState() { super.initState(); load(); }
+
+  String ymd(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  Future<List<Map<String, dynamic>>> pages(String table, String columns,
+      PostgrestFilterBuilder<List<Map<String, dynamic>>> Function(
+          PostgrestFilterBuilder<List<Map<String, dynamic>>>) apply,
+      String orderColumn) async {
+    final result = <Map<String, dynamic>>[];
+    for (var offset = 0; ; offset += 500) {
+      final batch = await apply(db.from(table).select(columns))
+          .order(orderColumn).range(offset, offset + 499);
+      result.addAll(List<Map<String, dynamic>>.from(batch));
+      if (batch.length < 500) break;
+    }
+    return result;
+  }
+
+  Future<void> load() async {
+    if (!mounted) return;
+    setState(() { loading = true; error = null; });
+    try {
+      final selected = DateTime(date.year, date.month, date.day);
+      final day = ymd(selected);
+      final next = selected.add(const Duration(days: 1));
+      final profiles = await pages('profiles', 'id,full_name,status',
+          (q) => q.eq('status', 'active'), 'id');
+      final sessions = await pages('attendance_sessions', 'user_id,clock_in',
+          (q) => q.gte('clock_in', selected.toUtc().toIso8601String())
+              .lt('clock_in', next.toUtc().toIso8601String()), 'clock_in');
+      final leaves = await pages('leave_requests', 'employee_id',
+          (q) => q.eq('status', 'approved').lte('start_date', day)
+              .gte('end_date', day), 'employee_id');
+      final shifts = <Map<String, dynamic>>[
+        ...await pages('shift_assignments',
+          'employee_id,work_date,shift_templates(start_time,end_time)',
+          (q) => q.eq('work_date', day), 'employee_id'),
+      ];
+      // Recurring shifts (no expiry) use the shared effective-shift resolution.
+      await smarthrFillRecurringShifts(db, shifts, from: selected, to: selected);
+      final weekly = await pages('employee_weekly_off', 'employee_id,weekdays',
+          (q) => q, 'employee_id');
+      final records = await pages('employee_records', 'user_id,employee_code,branch_id,department_id',
+          (q) => q, 'user_id');
+      final branchRows = await pages('branches', 'id,name', (q) => q, 'id');
+      final deptRows = await pages('departments', 'id,name', (q) => q, 'id');
+      final branchLabels = {for (final r in branchRows) r['id'].toString(): (r['name'] ?? 'Unnamed').toString()};
+      final deptLabels = {for (final r in deptRows) r['id'].toString(): (r['name'] ?? 'Unnamed').toString()};
+      final departments = {for (final r in records) r['user_id'].toString(): r['department_id']?.toString()};
+      final assignedCodes = {for (final r in records) r['user_id'].toString(): (r['employee_code']?.toString().trim() ?? '')};
+      final holidays = await db.from('holidays')
+          .select('branch_id,is_optional').eq('holiday_date', day);
+      final punched = sessions.map((r) => r['user_id']?.toString()).whereType<String>().toSet();
+      final onLeave = leaves.map((r) => r['employee_id']?.toString()).whereType<String>().toSet();
+      final weeklyMap = <String, Set<int>>{
+        for (final r in weekly)
+          r['employee_id'].toString():
+            (r['weekdays'] as List? ?? []).whereType<num>().map((n) => n.toInt()).toSet(),
+      };
+      final branches = <String, String?>{
+        for (final r in records) r['user_id'].toString(): r['branch_id']?.toString(),
+      };
+      final eligible = <String>{};
+      final now = DateTime.now();
+      for (final shift in shifts) {
+        final id = shift['employee_id']?.toString();
+        if (id == null || (weeklyMap[id]?.contains(selected.weekday) ?? false)) continue;
+        if (onLeave.contains(id)) continue;
+        final branch = branches[id];
+        if (holidays.any((h) => h['is_optional'] != true &&
+            (h['branch_id'] == null ||
+             (branch != null && h['branch_id'].toString() == branch)))) {
+          continue;
+        }
+        final template = shift['shift_templates'];
+        if (template is! Map) continue;
+        final startParts = template['start_time']?.toString().split(':') ?? [];
+        final endParts = template['end_time']?.toString().split(':') ?? [];
+        if (startParts.length < 2 || endParts.length < 2) continue;
+        final sh = int.tryParse(startParts[0]); final sm = int.tryParse(startParts[1]);
+        final eh = int.tryParse(endParts[0]); final em = int.tryParse(endParts[1]);
+        if (sh == null || sm == null || eh == null || em == null ||
+            sh < 0 || sh > 23 || eh < 0 || eh > 23 ||
+            sm < 0 || sm > 59 || em < 0 || em > 59) {
+          continue;
+        }
+        final startAt = DateTime(selected.year, selected.month, selected.day, sh, sm);
+        var endAt = DateTime(selected.year, selected.month, selected.day, eh, em);
+        if (!endAt.isAfter(startAt)) endAt = endAt.add(const Duration(days: 1));
+        if (!now.isBefore(endAt)) eligible.add(id);
+      }
+      final items = profiles.map((p) {
+        final id = p['id'].toString();
+        final status = punched.contains(id) ? 'punched' :
+            onLeave.contains(id) ? 'leave' :
+            eligible.contains(id) ? 'absent' : 'unassessed';
+        return <String, String>{
+          'id': id,
+          'employee_code': assignedCodes[id] ?? '',
+          'name': p['full_name']?.toString() ?? 'Unnamed employee',
+          'status': status,
+          'branch': branches[id] ?? '',
+          'department': departments[id] ?? '',
+        };
+      }).toList()..sort((a, b) => a['name']!.compareTo(b['name']!));
+      if (mounted) {
+        setState(() {
+        rows = items;
+        branchNames = branchLabels;
+        departmentNames = deptLabels;
+      });
+      }
+    } catch (e) {
+      if (mounted) setState(() => error = 'Daily report unavailable: ${smartHrErrorMessage(e)}');
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  String csvCell(String value) => '"${value.replaceAll('"', '""')}"';
+
+  String exportCsv(List<Map<String, String>> items, Map<String, String> verifiedCodes) {
+    final lines = <String>['Date,Employee,Employee ID,Branch,Department,Status'];
+    for (final r in items) {
+      lines.add([
+        ymd(date), r['name'] ?? '', requiredAssignedEmployeeCode(verifiedCodes, r['id']),
+        branchNames[r['branch']] ?? 'Unassigned',
+        departmentNames[r['department']] ?? 'Unassigned',
+        r['status'] ?? '',
+      ].map(csvCell).join(','));
+    }
+    return '\uFEFF${lines.join('\r\n')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final visible = rows.where((r) =>
+        (filter == 'all' || r['status'] == filter) &&
+        (branchFilter == 'all' || r['branch'] == branchFilter) &&
+        (departmentFilter == 'all' || r['department'] == departmentFilter) &&
+        '${r['name']} ${r['employee_code']}'.toLowerCase().contains(search.toLowerCase())).toList();
+    final counts = <String, int>{
+      for (final status in ['punched', 'leave', 'absent', 'unassessed'])
+        status: rows.where((r) => r['status'] == status).length,
+    };
+    return Scaffold(
+      appBar: AppBar(title: const Text('Daily Attendance Details'), actions: [
+        IconButton(
+          tooltip: 'Download filtered CSV',
+          icon: const Icon(Icons.file_download_outlined),
+          onPressed: () async {
+            try {
+              final verifiedCodes = await loadAssignedEmployeeCodes(
+                db, visible.map((r) => r['id'] ?? ''));
+              for (final row in visible) {
+                final verified = requiredAssignedEmployeeCode(verifiedCodes, row['id']);
+                if (verified != row['employee_code']) {
+                  throw StateError('Employee ID changed. Refresh the report before exporting.');
+                }
+              }
+              await saveCsv(Uint8List.fromList(utf8.encode(exportCsv(visible, verifiedCodes))), 'smarthr_daily_attendance_${ymd(date)}.csv');
+            } catch (e) {
+              if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('CSV download failed: ${smartHrErrorMessage(e)}')));
+            }
+          },
+        ),
+        IconButton(tooltip: 'Refresh', onPressed: loading ? null : load,
+            icon: const Icon(Icons.refresh)),
+      ]),
+      body: Padding(padding: const EdgeInsets.all(16), child: Column(children: [
+        Row(children: [
+          OutlinedButton.icon(onPressed: loading ? null : () async {
+            final picked = await showDatePicker(context: context,
+              initialDate: date, firstDate: DateTime(2020), lastDate: DateTime.now());
+            if (picked != null && mounted) { setState(() => date = picked); await load(); }
+          }, icon: const Icon(Icons.date_range), label: Text(ymd(date))),
+          const SizedBox(width: 12),
+          if (loading) const Expanded(child: LinearProgressIndicator()),
+        ]),
+        const SizedBox(height: 12),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final entry in <String, String>{
+            'all': 'All (${rows.length})',
+            'punched': 'Punched in (${counts['punched']})',
+            'leave': 'Approved leave (${counts['leave']})',
+            'absent': 'Absent (${counts['absent']})',
+            'unassessed': 'Not assessed (${counts['unassessed']})',
+          }.entries)
+            ChoiceChip(label: Text(entry.value), selected: filter == entry.key,
+              onSelected: (_) => setState(() => filter = entry.key)),
+        ]),
+        const SizedBox(height: 12),
+        Wrap(spacing: 12, runSpacing: 8, children: [
+          DropdownButton<String>(
+            value: branchFilter,
+            hint: const Text('Branch'),
+            items: [
+              const DropdownMenuItem(value: 'all', child: Text('All branches')),
+              const DropdownMenuItem(value: '', child: Text('Unassigned branch')),
+              for (final e in branchNames.entries)
+                DropdownMenuItem(value: e.key, child: Text(e.value)),
+            ],
+            onChanged: (v) => setState(() => branchFilter = v ?? 'all'),
+          ),
+          DropdownButton<String>(
+            value: departmentFilter,
+            hint: const Text('Department'),
+            items: [
+              const DropdownMenuItem(value: 'all', child: Text('All departments')),
+              const DropdownMenuItem(value: '', child: Text('Unassigned department')),
+              for (final e in departmentNames.entries)
+                DropdownMenuItem(value: e.key, child: Text(e.value)),
+            ],
+            onChanged: (v) => setState(() => departmentFilter = v ?? 'all'),
+          ),
+        ]),
+        const SizedBox(height: 12),
+        SmartHrKeyboardField(decoration: const InputDecoration(labelText: 'Search employee',
+            prefixIcon: Icon(Icons.search), border: OutlineInputBorder()),
+            onChanged: (v) => setState(() => search = v)),
+        const SizedBox(height: 8),
+        const Text('Punched in = at least one clock-in on this date; not payroll-approved present. '
+            'Absent = active employee with a completed assigned shift and no punch, '
+            'excluding approved leave, weekly off and mandatory holidays. '
+            'Not assessed includes unassigned and ongoing shifts.',
+            style: TextStyle(fontSize: 12)),
+        if (error != null) SelectableText(error!),
+        const SizedBox(height: 8),
+        Expanded(child: ListView.builder(itemCount: visible.length,
+          itemBuilder: (_, i) {
+            final row = visible[i];
+            final status = row['status']!;
+            return Card(child: ListTile(
+              leading: Icon(status == 'punched' ? Icons.login :
+                  status == 'leave' ? Icons.event_available :
+                  status == 'absent' ? Icons.event_busy : Icons.help_outline),
+              title: Text(row['name']!),
+              subtitle: Text('${row['id']} • ${branchNames[row['branch']] ?? 'Unassigned branch'}'
+                ' • ${departmentNames[row['department']] ?? 'Unassigned department'}'),
+              trailing: Text({
+                'punched': 'Punched in', 'leave': 'Approved leave',
+                'absent': 'Absent', 'unassessed': 'Not assessed',
+              }[status]!),
+            ));
+          })),
+      ])),
+    );
+  }
+}

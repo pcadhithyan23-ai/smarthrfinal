@@ -1,0 +1,25 @@
+begin;
+-- Run HR_LETTERS.sql first (shared active-user and HR authorization helpers).
+create table if not exists public.helpdesk_tickets(id uuid primary key default gen_random_uuid(), employee_id uuid not null references public.profiles(id), created_by uuid not null default auth.uid() references public.profiles(id), subject text not null check(length(trim(subject)) between 1 and 200), category text not null check(category in ('Attendance','Payroll','Leave','Workplace Complaint','HR Query','Technical','Other','Direct Message')), priority text not null default 'Medium' check(priority in ('Low','Medium','High','Urgent')), status text not null default 'Open' check(status in ('Open','In Progress','Resolved','Closed')), created_at timestamptz not null default now());
+create table if not exists public.helpdesk_messages(id uuid primary key default gen_random_uuid(), ticket_id uuid not null references public.helpdesk_tickets(id), sender_id uuid not null default auth.uid() references public.profiles(id), body text not null check(length(trim(body)) between 1 and 10000), attachment_path text, created_at timestamptz not null default now());
+alter table public.helpdesk_tickets enable row level security;
+alter table public.helpdesk_messages enable row level security;
+revoke all on public.helpdesk_tickets,public.helpdesk_messages from anon,authenticated;
+grant select,insert on public.helpdesk_tickets,public.helpdesk_messages to authenticated;
+create or replace function public.helpdesk_access(p_id uuid) returns boolean language sql stable security definer set search_path='' as $$ select public.hr_letters_active() and exists(select 1 from public.helpdesk_tickets where id=p_id and (employee_id=auth.uid() or public.hr_letters_admin())); $$;
+revoke all on function public.helpdesk_access(uuid) from public;
+grant execute on function public.helpdesk_access(uuid) to authenticated;
+create policy hd_ticket_read on public.helpdesk_tickets for select to authenticated using(public.hr_letters_active() and (employee_id=auth.uid() or public.hr_letters_admin()));
+create policy hd_ticket_create on public.helpdesk_tickets for insert to authenticated with check(public.hr_letters_active() and created_by=auth.uid() and status='Open' and (employee_id=auth.uid() or public.hr_letters_admin()));
+create policy hd_message_read on public.helpdesk_messages for select to authenticated using(public.helpdesk_access(ticket_id));
+create policy hd_message_create on public.helpdesk_messages for insert to authenticated with check(public.helpdesk_access(ticket_id) and sender_id=auth.uid() and exists(select 1 from public.helpdesk_tickets t where t.id=ticket_id and t.status not in ('Closed','Resolved')) and (attachment_path is null or (split_part(attachment_path,'/',1)=ticket_id::text and split_part(attachment_path,'/',2)=auth.uid()::text)));
+create or replace function public.helpdesk_status(p_id uuid,p_status text) returns void language plpgsql security definer set search_path='' as $$ begin if not public.hr_letters_admin() then raise exception 'Not allowed'; end if; update public.helpdesk_tickets set status=p_status where id=p_id; end; $$;
+revoke all on function public.helpdesk_status(uuid,text) from public;
+grant execute on function public.helpdesk_status(uuid,text) to authenticated;
+insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types) values('helpdesk','helpdesk',false,10485760,array['application/pdf','image/jpeg','image/png']) on conflict(id) do nothing;
+create policy hd_file_upload on storage.objects for insert to authenticated with check(bucket_id='helpdesk' and public.helpdesk_access((storage.foldername(name))[1]::uuid) and (storage.foldername(name))[2]=auth.uid()::text);
+create policy hd_file_read on storage.objects for select to authenticated using(bucket_id='helpdesk' and public.helpdesk_access((storage.foldername(name))[1]::uuid));
+create or replace function public.helpdesk_notify() returns trigger language plpgsql security definer set search_path='' as $$ declare e uuid; begin select employee_id into e from public.helpdesk_tickets where id=new.ticket_id; if new.sender_id=e then insert into public.smarthr_notifications(recipient_id,title,body,event_type) select id,'Helpdesk message','A new employee support message is available.','helpdesk' from public.profiles where status='active' and role in ('hr','super_admin') and id<>new.sender_id; else insert into public.smarthr_notifications(recipient_id,title,body,event_type) values(e,'Helpdesk reply','You have a new HR support message.','helpdesk'); end if; return new; end; $$;
+create trigger hd_notify after insert on public.helpdesk_messages for each row execute function public.helpdesk_notify();
+do $$ begin if not exists(select 1 from pg_publication_tables where pubname='supabase_realtime' and schemaname='public' and tablename='helpdesk_messages') then alter publication supabase_realtime add table public.helpdesk_messages; end if; end $$;
+commit;

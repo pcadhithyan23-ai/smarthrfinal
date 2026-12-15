@@ -1,0 +1,945 @@
+import 'smarthr_dialog_utils.dart';
+import 'smarthr_shift_resolver.dart';
+import 'smarthr_excel_style.dart';
+import 'employee_code_lookup.dart';
+import 'smarthr_keyboard_field.dart';
+import 'smarthr_error_messages.dart';
+import 'smarthr_pdf_style.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
+import 'dart:convert';
+import 'dart:typed_data';
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'csv_export.dart';
+import 'package:excel/excel.dart' as xl;
+import 'xlsx_export.dart' as xlsx_export;
+import 'hr_exception_dashboard_page.dart';
+
+class HrAttendanceReportPage extends StatefulWidget {
+  const HrAttendanceReportPage({super.key});
+  @override
+  State<HrAttendanceReportPage> createState() => _HrAttendanceReportPageState();
+}
+
+class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
+  final client = Supabase.instance.client;
+  DateTime month = DateTime(DateTime.now().year, DateTime.now().month);
+  DateTimeRange? customRange;
+  final Map<String, List<Map<String,dynamic>>> employeeSessions = {};
+  final Map<String, List<Map<String,dynamic>>> employeeShifts = {};
+  SmartHrScheduleContext? scheduleContext;
+  // Approved leave per employee: {start, end, paid}. Paid leave keeps its own status.
+  final Map<String, List<Map<String,dynamic>>> employeeLeaves = {};
+  bool loading = false;
+  bool exporting = false;
+  String? error;
+  String search = '';
+  String dayStatusFilter = 'all';
+  DateTime? selectedReportDate;
+  final searchController = TextEditingController();
+
+  @override
+  void dispose() {
+    searchController.dispose();
+    super.dispose();
+  }
+
+  void resetFilters() {
+    searchController.clear();
+    setState(() {
+      search = '';
+      dayStatusFilter = 'all';
+      selectedReportDate = null;
+      branchFilter = 'all';
+      departmentFilter = 'all';
+    });
+  }
+  String branchFilter = 'all';
+  String departmentFilter = 'all';
+  List<Map<String,dynamic>> branches = [];
+  List<Map<String,dynamic>> departments = [];
+  List<Map<String, dynamic>> report = [];
+  @override
+  void initState() { super.initState(); load(); }
+
+  // Sum completed punch sessions only; open/invalid sessions are excluded.
+  Duration completedWorkTime(List<Map<String, dynamic>> sessions) {
+    var seconds = 0;
+    for (final r in sessions) {
+      final start = DateTime.tryParse(r['clock_in']?.toString() ?? '');
+      final end = DateTime.tryParse(r['clock_out']?.toString() ?? '');
+      if (start != null && end != null && !end.isBefore(start)) {
+        seconds += end.difference(start).inSeconds;
+      }
+    }
+    return Duration(seconds: seconds);
+  }
+
+  String formatWorkTime(Duration duration) {
+    final hours = duration.inMinutes ~/ 60;
+    final minutes = duration.inMinutes % 60;
+    return '${hours}h ${minutes.toString().padLeft(2, '0')}m';
+  }
+
+  DateTime? shiftDateTime(DateTime date, Object? time) {
+    final parts = (time?.toString() ?? '').split(':');
+    if (parts.length < 2) return null;
+    final hour = int.tryParse(parts[0]);
+    final minute = int.tryParse(parts[1]);
+    if (hour == null || minute == null || hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+    return DateTime(date.year, date.month, date.day, hour, minute);
+  }
+
+  Map<String, int> punctuality(String id) {
+    final sessions = employeeSessions[id] ?? [];
+    final assignments = employeeShifts[id] ?? [];
+    var late = 0, early = 0, assessed = 0;
+    for (final shift in assignments) {
+      final date = DateTime.tryParse(shift['work_date']?.toString() ?? '');
+      final template = shift['shift_templates'];
+      if (date == null || template is! Map) continue;
+      final start = shiftDateTime(date, template['start_time']);
+      var end = shiftDateTime(date, template['end_time']);
+      if (start == null || end == null) continue;
+      if (!end.isAfter(start)) end = end.add(const Duration(days: 1));
+      final grace = (template['grace_minutes'] as num?)?.toInt() ?? 0;
+      final matched = sessions.where((r) {
+        final t = DateTime.tryParse(r['clock_in']?.toString() ?? '')?.toLocal();
+        return t != null && !t.isBefore(start.subtract(const Duration(hours: 6)))
+            && t.isBefore(end!);
+      }).toList();
+      if (matched.isEmpty) continue;
+      final starts = matched.map((r) => DateTime.tryParse(r['clock_in'].toString())?.toLocal())
+          .whereType<DateTime>().toList()..sort();
+      final ends = matched.map((r) => DateTime.tryParse(r['clock_out']?.toString() ?? '')?.toLocal())
+          .whereType<DateTime>().toList()..sort();
+      if (starts.isEmpty) continue;
+      assessed++;
+      if (starts.first.isAfter(start.add(Duration(minutes: grace)))) late++;
+      // An open session is not counted as early-out.
+      if (matched.every((r) => r['clock_out'] != null) && ends.isNotEmpty && ends.last.isBefore(end)) early++;
+    }
+    return {'late': late, 'early': early, 'assessed': assessed};
+  }
+
+  Future<void> load() async {
+    if (!mounted) return;
+    setState(() { loading = true; error = null; report = []; });
+    try {
+      final start = customRange == null
+          ? DateTime(month.year, month.month, 1).toUtc()
+          : DateTime(customRange!.start.year, customRange!.start.month, customRange!.start.day).toUtc();
+      final end = customRange == null
+          ? DateTime(month.year, month.month + 1, 1).toUtc()
+          : DateTime(customRange!.end.year, customRange!.end.month, customRange!.end.day + 1).toUtc();
+      final sessionDetails = <String, List<Map<String,dynamic>>>{};
+      final employees = <Map<String, dynamic>>[];
+      for (var offset = 0; ; offset += 500) {
+        final batch = await client.from('profiles').select('id,full_name,status')
+          .order('id').range(offset, offset + 499);
+        employees.addAll(List<Map<String, dynamic>>.from(batch));
+        if (batch.length < 500) break;
+      }
+      final units = await Future.wait([
+        client.from('branches').select('id,name').order('name'),
+        client.from('departments').select('id,name').order('name'),
+      ]);
+      final assignments = <String, Map<String,dynamic>>{};
+      for (var offset = 0; ; offset += 500) {
+        final batch = await client.from('employee_records')
+            .select('user_id,branch_id,department_id')
+            .order('user_id').range(offset, offset + 499);
+        for (final record in batch) {
+          assignments[record['user_id'].toString()] = Map<String,dynamic>.from(record);
+        }
+        if (batch.length < 500) break;
+      }
+      // Employee code is optional in older deployments; do not fail the report if absent.
+      final employeeCodes = <String, String>{};
+      try {
+        for (var offset = 0; ; offset += 500) {
+          final batch = await client.from('employee_records')
+              .select('user_id,employee_code').order('user_id')
+              .range(offset, offset + 499);
+          for (final row in batch) {
+            final code = row['employee_code']?.toString().trim() ?? '';
+            if (code.isNotEmpty) employeeCodes[row['user_id'].toString()] = code;
+          }
+          if (batch.length < 500) break;
+        }
+      } catch (_) { /* Older schemas may not have employee_code. */ }
+      final counts = <String, Map<String, dynamic>>{};
+      for (var offset = 0; ; offset += 500) {
+        final batch = await client.from('attendance_sessions')
+          .select('user_id,clock_in,clock_out')
+          .gte('clock_in', start.toIso8601String())
+          .lt('clock_in', end.toIso8601String())
+          .order('clock_in').order('id').range(offset, offset + 499);
+        for (final session in batch) {
+          final id = session['user_id'].toString();
+          sessionDetails.putIfAbsent(id, () => []).add(Map<String,dynamic>.from(session));
+          final entry = counts.putIfAbsent(id, () => <String,dynamic>{
+            'days': <String>{}, 'sessions': 0, 'open': 0,
+          });
+          final dt = DateTime.tryParse(session['clock_in'].toString())?.toLocal();
+          if (dt != null) {
+            (entry['days'] as Set<String>).add('${dt.year}-${dt.month}-${dt.day}');
+          }
+          entry['sessions'] = (entry['sessions'] as int) + 1;
+          if (session['clock_out'] == null) entry['open'] = (entry['open'] as int) + 1;
+        }
+        if (batch.length < 500) break;
+      }
+      final shiftDetails = <String, List<Map<String,dynamic>>>{};
+      for (var offset = 0; ; offset += 500) {
+        final batch = await client.from('shift_assignments')
+            .select('employee_id,work_date,shift_templates(start_time,end_time,grace_minutes)')
+            .gte('work_date', '${start.toLocal().year}-${start.toLocal().month.toString().padLeft(2,'0')}-${start.toLocal().day.toString().padLeft(2,'0')}')
+            .lt('work_date', '${end.toLocal().year}-${end.toLocal().month.toString().padLeft(2,'0')}-${end.toLocal().day.toString().padLeft(2,'0')}')
+            .order('work_date').range(offset, offset + 499);
+        for (final item in batch) {
+          shiftDetails.putIfAbsent(item['employee_id'].toString(), () => []).add(Map<String,dynamic>.from(item));
+        }
+        if (batch.length < 500) break;
+      }
+      // Recurring shifts use the shared effective-shift resolution (same as the
+      // Daily Attendance report, exception dashboard and payroll readiness).
+      final firstDay = DateTime(start.toLocal().year, start.toLocal().month, start.toLocal().day);
+      final lastDay = DateTime(end.toLocal().year, end.toLocal().month, end.toLocal().day - 1);
+      final flatShifts = <Map<String,dynamic>>[for (final list in shiftDetails.values) ...list];
+      final knownRows = flatShifts.length;
+      final schedule = await smarthrFillRecurringShifts(client, flatShifts, from: firstDay, to: lastDay);
+      for (final extra in flatShifts.skip(knownRows)) {
+        shiftDetails.putIfAbsent(extra['employee_id'].toString(), () => []).add(extra);
+      }
+      final leaveDetails = <String, List<Map<String,dynamic>>>{};
+      try {
+        final paidTypes = <String>{};
+        final policies = await client.from('leave_type_policy').select('leave_type,is_paid');
+        for (final p in policies) { if (p['is_paid'] == true) paidTypes.add(p['leave_type'].toString()); }
+        for (var offset = 0; ; offset += 500) {
+          final batch = await client.from('leave_requests').select('employee_id,leave_type,start_date,end_date')
+              .eq('status', 'approved').lte('start_date', dateKey(lastDay)).gte('end_date', dateKey(firstDay))
+              .order('start_date').range(offset, offset + 499);
+          for (final r in batch) {
+            final a = DateTime.tryParse('${r['start_date']}'); final b = DateTime.tryParse('${r['end_date']}');
+            if (a == null || b == null) continue;
+            leaveDetails.putIfAbsent(r['employee_id'].toString(), () => []).add({'start': a, 'end': b, 'paid': paidTypes.contains(r['leave_type']?.toString())});
+          }
+          if (batch.length < 500) break;
+        }
+      } catch (_) { /* Leave overlay is optional; the report still works without it. */ }
+      final rows = employees.map((person) {
+        final data = counts[person['id'].toString()];
+        return <String,dynamic>{
+          'name': person['full_name']?.toString() ?? '',
+          'id': person['id'].toString(),
+          'employee_code': employeeCodes[person['id'].toString()] ?? 'Not assigned',
+          'status': person['status']?.toString() ?? '',
+          'branch_id': assignments[person['id'].toString()]?['branch_id']?.toString(),
+          'department_id': assignments[person['id'].toString()]?['department_id']?.toString(),
+          'days': (data?['days'] as Set<String>?)?.length ?? 0,
+          'sessions': data?['sessions'] ?? 0,
+          'open': data?['open'] ?? 0,
+          'work_time': completedWorkTime(sessionDetails[person['id'].toString()] ?? []),
+        };
+      }).toList()..sort((a,b) => (a['name'] as String).compareTo(b['name'] as String));
+      if (mounted) {
+        setState(() {
+        employeeSessions..clear()..addAll(sessionDetails);
+        employeeShifts..clear()..addAll(shiftDetails);
+        employeeLeaves..clear()..addAll(leaveDetails);
+        scheduleContext = schedule;
+        report = rows;
+        branches = List<Map<String,dynamic>>.from(units[0]);
+        departments = List<Map<String,dynamic>>.from(units[1]);
+      });
+      }
+    } catch (e) {
+      if (mounted) setState(() => error = smartHrErrorMessage(e));
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  // Day-wise attendance is assessed only for assigned shifts. Without a shift,
+  // a missing punch is not sufficient evidence that an employee was absent.
+  String dateKey(DateTime date) =>
+      '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+
+  DateTime get periodStart => customRange?.start ?? DateTime(month.year, month.month, 1);
+  DateTime get periodEnd => customRange?.end ?? DateTime(month.year, month.month + 1, 0);
+
+  String attendanceStatus(Map<String,dynamic> employee, DateTime date) {
+    if (date.isAfter(DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day))) return 'Future';
+    final id = employee['id'].toString();
+    final key = dateKey(date);
+    final shifts = employeeShifts[id] ?? const <Map<String,dynamic>>[];
+    final assigned = shifts.any((r) => (r['work_date']?.toString() ?? '').startsWith(key));
+    final punched = (employeeSessions[id] ?? const <Map<String,dynamic>>[]).any((r) {
+      final time = DateTime.tryParse(r['clock_in']?.toString() ?? '')?.toLocal();
+      return time != null && dateKey(time) == key;
+    });
+    if (punched) return 'Present';
+    final onPaidLeave = (employeeLeaves[id] ?? const <Map<String,dynamic>>[]).any((l) =>
+        l['paid'] == true && !date.isBefore(l['start'] as DateTime) && !date.isAfter(l['end'] as DateTime));
+    if (onPaidLeave) return 'On leave';
+    if (assigned) return 'Absent'; // approved unpaid leave stays an absence (LOP)
+    if (scheduleContext?.isWeeklyOff(id, date) ?? false) return 'Weekly off';
+    if (scheduleContext?.isHoliday(id, date) ?? false) return 'Holiday';
+    return 'Not scheduled';
+  }
+
+  List<Map<String,dynamic>> get dateFilteredEmployees {
+    final rows = report.where((r) =>
+      '${r['name']} ${r['employee_code']}'.toLowerCase().contains(search.toLowerCase()) &&
+      (branchFilter == 'all' || (branchFilter == 'unassigned' ? r['branch_id'] == null : r['branch_id'] == branchFilter)) &&
+      (departmentFilter == 'all' || (departmentFilter == 'unassigned' ? r['department_id'] == null : r['department_id'] == departmentFilter)));
+    if (selectedReportDate == null || dayStatusFilter == 'all') return rows.toList();
+    return rows.where((r) => attendanceStatus(r, selectedReportDate!) == dayStatusFilter).toList();
+  }
+
+  List<List<String>> get dayWiseRows {
+    final employees = dateFilteredEmployees;
+    final first = selectedReportDate ?? periodStart;
+    final last = selectedReportDate ?? periodEnd;
+    final output = <List<String>>[];
+    for (var day = DateTime(first.year, first.month, first.day);
+        !day.isAfter(last);
+        day = day.add(const Duration(days: 1))) {
+      for (final employee in employees) {
+        final status = attendanceStatus(employee, day);
+        if (dayStatusFilter != 'all' && status != dayStatusFilter) continue;
+        output.add([
+          dateKey(day), employee['name'].toString(), employee['employee_code'].toString(),
+          unitName(branches, employee['branch_id']),
+          unitName(departments, employee['department_id']), status,
+        ]);
+      }
+    }
+    return output;
+  }
+
+  Future<void> chooseReportDate() async {
+    final picked = await showDatePicker(
+      context: context, initialDate: selectedReportDate ?? periodStart,
+      firstDate: periodStart, lastDate: periodEnd);
+    if (picked != null && mounted) setState(() => selectedReportDate = picked);
+  }
+
+  Future<void> exportDayWisePdf() async {
+    final rows = dayWiseRows;
+    if (rows.isEmpty) throw StateError('No attendance rows match the selected filters.');
+    final codes = await assignedCodesForExport(dateFilteredEmployees);
+    for (final row in dateFilteredEmployees) {
+      final assigned = requiredAssignedEmployeeCode(codes, row['id']);
+      if (row['employee_code'] != assigned) {
+        throw StateError('Employee ID changed. Refresh the report before exporting.');
+      }
+    }
+    final document = pw.Document();
+    document.addPage(pw.MultiPage(
+      pageFormat: PdfPageFormat.a4.landscape,
+      margin: const pw.EdgeInsets.all(24),
+      header: (_) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+        SmartHrPdfStyle.header('Date-wise Attendance Report'),
+        pw.Text('Period: ${dateKey(selectedReportDate ?? periodStart)} to ${dateKey(selectedReportDate ?? periodEnd)} | Status: $dayStatusFilter'),
+        pw.SizedBox(height: 8),
+      ]),
+      footer: SmartHrPdfStyle.footer,
+      build: (_) => [SmartHrPdfStyle.listTable(
+        headers: const ['Date', 'Employee', 'Employee ID', 'Branch', 'Department', 'Status'], rows: rows)],
+    ));
+    await Printing.layoutPdf(onLayout: (_) async => document.save(),
+      name: 'smarthr_datewise_attendance_${dateKey(selectedReportDate ?? periodStart)}.pdf');
+  }
+
+  Future<void> exportDayWiseExcel() async {
+    final rows = dayWiseRows;
+    if (rows.isEmpty) throw StateError('No attendance rows match the selected filters.');
+    final codes = await assignedCodesForExport(dateFilteredEmployees);
+    for (final row in dateFilteredEmployees) {
+      final assigned = requiredAssignedEmployeeCode(codes, row['id']);
+      if (row['employee_code'] != assigned) {
+        throw StateError('Employee ID changed. Refresh the report before exporting.');
+      }
+    }
+    final workbook = xl.Excel.createExcel();
+    final sheet = workbook['Date-wise Attendance'];
+    workbook.delete('Sheet1');
+    const headers = ['Date', 'Employee', 'Employee ID', 'Branch', 'Department', 'Status'];
+    sheet.appendRow(headers.map((h) => xl.TextCellValue(h)).toList());
+    for (final row in rows) {
+      sheet.appendRow(row.map((cell) => xl.TextCellValue(cell)).toList());
+    }
+    final notes = workbook['Notes'];
+    notes.appendRow([xl.TextCellValue('Present: recorded punch on the date')]);
+    notes.appendRow([xl.TextCellValue('Absent: assigned shift but no recorded punch')]);
+    notes.appendRow([xl.TextCellValue('Not scheduled: no assigned shift and no punch')]);
+    notes.appendRow([xl.TextCellValue('Approved leave and holidays must be reviewed separately before payroll')]);
+    SmartHrExcelStyle.apply(sheet, columns: headers.length, rows: rows.length + 1);
+    SmartHrExcelStyle.apply(notes, columns: 1, rows: 4);
+    final bytes = workbook.encode();
+    if (bytes == null) throw StateError('Excel workbook encoding failed.');
+    await xlsx_export.saveXlsx(Uint8List.fromList(bytes),
+      'smarthr_datewise_attendance_${dateKey(selectedReportDate ?? periodStart)}.xlsx');
+  }
+
+  List<Map<String,dynamic>> get visible => dateFilteredEmployees;
+
+  String unitName(List<Map<String,dynamic>> units, Object? id) {
+    if (id == null) return 'Unassigned';
+    for (final unit in units) {
+      if (unit['id'].toString() == id.toString()) return unit['name']?.toString() ?? 'Unnamed';
+    }
+    return 'Unknown';
+  }
+
+  Widget unitFilter(String title, List<Map<String,dynamic>> units,
+      String value, ValueChanged<String?> onChanged) => DropdownButtonFormField<String>(
+    initialValue: value,
+    isExpanded: true,
+    decoration: InputDecoration(labelText: title, border: const OutlineInputBorder(), isDense: true),
+    items: [
+      const DropdownMenuItem(value: 'all', child: Text('All')),
+      const DropdownMenuItem(value: 'unassigned', child: Text('Unassigned')),
+      ...units.map((u) => DropdownMenuItem(value: u['id'].toString(),
+        child: Text(u['name']?.toString() ?? 'Unnamed', overflow: TextOverflow.ellipsis))),
+    ],
+    onChanged: onChanged,
+  );
+
+  Future<Map<String,String>> assignedCodesForExport(List<Map<String,dynamic>> selected) async {
+    final codes = await loadAssignedEmployeeCodes(client, selected.map((r) => r['id'].toString()));
+    for (final row in selected) {
+      requiredAssignedEmployeeCode(codes, row['id']);
+    }
+    return codes;
+  }
+
+  Future<void> exportPdf() async {
+    final selected = visible;
+    if (selected.isEmpty) {
+      throw StateError('No employees in the current report filters');
+    }
+    final codes = await assignedCodesForExport(selected);
+    final document = pw.Document();
+    final rangeLabel = customRange == null
+        ? '${month.year}-${month.month.toString().padLeft(2, '0')}'
+        : '${customRange!.start.toIso8601String().substring(0, 10)} to ${customRange!.end.toIso8601String().substring(0, 10)}';
+    final data = <List<String>>[
+      ['Employee', 'ID', 'Branch', 'Department', 'Days', 'Sessions', 'Work time', 'Late', 'Early'],
+      for (final r in selected)
+        [
+          (r['name'] ?? '').toString(),
+          requiredAssignedEmployeeCode(codes, r['id']),
+          unitName(branches, r['branch_id']),
+          unitName(departments, r['department_id']),
+          (r['days'] ?? 0).toString(),
+          (r['sessions'] ?? 0).toString(),
+          formatWorkTime(r['work_time'] as Duration),
+          (punctuality(r['id'].toString())['late'] ?? 0).toString(),
+          (punctuality(r['id'].toString())['early'] ?? 0).toString(),
+        ]
+    ];
+    document.addPage(pw.MultiPage(
+      pageFormat: PdfPageFormat.a4.landscape,
+      margin: const pw.EdgeInsets.all(24),
+      header: (_) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+        SmartHrPdfStyle.header('Monthly Attendance Summary'),
+        pw.SizedBox(height: 4),
+        pw.Text('Period: $rangeLabel | Employees: ${selected.length}'),
+        pw.SizedBox(height: 10),
+      ]),
+      footer: SmartHrPdfStyle.footer,
+      build: (_) => [
+        SmartHrPdfStyle.listTable(
+          headers: data.first,
+          rows: data.skip(1).toList(),
+        )
+      ],
+    ));
+    await Printing.layoutPdf(
+      onLayout: (_) async => document.save(),
+      name: 'smarthr_attendance_summary_$rangeLabel.pdf',
+    );
+  }
+
+  Future<void> export() async {
+    String cell(Object? value) {
+      final raw = value?.toString() ?? '';
+      final safe = RegExp(r'^[=+@\-\t\r]').hasMatch(raw) ? "'$raw" : raw;
+      return '"${safe.replaceAll('"', '""')}"';
+    }
+    final codes = await assignedCodesForExport(visible);
+    final rows = <List<Object?>>[
+      ['Employee', 'Employee ID', 'Branch', 'Department', 'Account status', 'Days with punches', 'Sessions', 'Open sessions', 'Completed work time', 'Late in', 'Early out', 'Assessed shifts'],
+      for (final r in visible) [r['name'],requiredAssignedEmployeeCode(codes,r['id']),unitName(branches,r['branch_id']),unitName(departments,r['department_id']),r['status'],r['days'],r['sessions'],r['open'],formatWorkTime(r['work_time'] as Duration),punctuality(r['id'].toString())['late'],punctuality(r['id'].toString())['early'],punctuality(r['id'].toString())['assessed']],
+    ];
+    final csv = '\uFEFF${rows.map((r) => r.map(cell).join(',')).join('\r\n')}\r\n';
+    await saveCsv(Uint8List.fromList(utf8.encode(csv)),
+      'smarthr_hr_attendance_${customRange == null ? '${month.year}_${month.month.toString().padLeft(2,'0')}' : '${customRange!.start.year}-${customRange!.start.month}-${customRange!.start.day}_to_${customRange!.end.year}-${customRange!.end.month}-${customRange!.end.day}'}.csv');
+  }
+
+  /// Native Excel workbook with typed numeric columns, using the same
+  /// filtered report rows as the existing CSV and PDF exports.
+  Future<void> exportXlsx() async {
+    final selected = visible;
+    if (selected.isEmpty) throw StateError('No employees match the report filters.');
+    final codes = await assignedCodesForExport(selected);
+    final workbook = xl.Excel.createExcel();
+    final sheet = workbook['Attendance'];
+    workbook.delete('Sheet1');
+    const headers = [
+      'Employee', 'Employee ID', 'Branch', 'Department', 'Account status',
+      'Days with punches', 'Sessions', 'Open sessions',
+      'Completed work minutes', 'Late in', 'Early out', 'Assessed shifts'
+    ];
+    sheet.appendRow(headers.map((h) => xl.TextCellValue(h)).toList());
+    for (final r in selected) {
+      final status = punctuality(r['id'].toString());
+      final values = <dynamic>[
+        r['name'], requiredAssignedEmployeeCode(codes,r['id']),
+        unitName(branches, r['branch_id']),
+        unitName(departments, r['department_id']),
+        r['status'], r['days'], r['sessions'], r['open'],
+        (r['work_time'] as Duration).inMinutes,
+        status['late'], status['early'], status['assessed'],
+      ];
+      sheet.appendRow(values.map((v) {
+        if (v is num) return xl.IntCellValue(v.toInt());
+        // Always text, never formulas, for names and identifiers.
+        return xl.TextCellValue(v?.toString() ?? '');
+      }).toList());
+    }
+    final notes = workbook['Notes'];
+    notes.appendRow([xl.TextCellValue('SmartHr Attendance Report')]);
+    notes.appendRow([xl.TextCellValue('Period'),
+      xl.TextCellValue(customRange == null
+        ? '${month.year}-${month.month.toString().padLeft(2, '0')}'
+        : '${customRange!.start.toIso8601String().substring(0, 10)} to ${customRange!.end.toIso8601String().substring(0, 10)}')]);
+    notes.appendRow([xl.TextCellValue('Scope'),
+      xl.TextCellValue('Filtered employee rows only')]);
+    notes.appendRow([xl.TextCellValue('Work time'),
+      xl.TextCellValue('Completed punch sessions only; minutes')]);
+    notes.appendRow([xl.TextCellValue('Late / early'),
+      xl.TextCellValue('Provisional shift-based counts; HR review required')]);
+    notes.appendRow([xl.TextCellValue('Payroll'),
+      xl.TextCellValue('This report does not approve payroll')]);
+    SmartHrExcelStyle.apply(sheet, columns: headers.length, rows: selected.length + 1);
+    SmartHrExcelStyle.apply(notes, columns: 2, rows: 6);
+    final bytes = workbook.encode();
+    if (bytes == null) throw StateError('Excel workbook encoding failed.');
+    final period = customRange == null
+      ? '${month.year}_${month.month.toString().padLeft(2, '0')}'
+      : '${customRange!.start.toIso8601String().substring(0, 10)}_to_${customRange!.end.toIso8601String().substring(0, 10)}';
+    await xlsx_export.saveXlsx(
+      Uint8List.fromList(bytes), 'smarthr_attendance_$period.xlsx');
+  }
+
+  // HR review decisions are recorded separately; punch data is never modified.
+  Future<void> reviewException(String employeeId, String workDate, String decision) async {
+    final noteController = TextEditingController();
+    final note = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(decision == 'approved' ? 'Approve exception' : 'Reject exception'),
+        content: SmartHrKeyboardField(
+          controller: noteController,
+          autofocus: true,
+          maxLines: 3,
+          maxLength: 500,
+          decoration: const InputDecoration(
+            labelText: 'HR review note (required)',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+          FilledButton(onPressed: () {
+            if (noteController.text.trim().length < 5) return;
+            Navigator.pop(dialogContext, noteController.text.trim());
+          }, child: const Text('Confirm')),
+        ],
+      ),
+    );
+    smarthrDisposeLater([noteController]);
+    if (note == null || !mounted) return;
+    try {
+      await client.rpc('hr_review_attendance_exception', params: {
+        'p_employee_id': employeeId,
+        'p_work_date': workDate,
+        'p_decision': decision,
+        'p_note': note,
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Exception $decision. Punch records unchanged.')),
+      );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Review failed: ${smartHrErrorMessage(e)}')),
+      );
+      }
+    }
+  }
+
+  // Shift evidence and HR exception decisions (separate from attendance corrections).
+  Future<void> showExceptionHistory(Map<String, dynamic> employee) async {
+    final id = employee['id'].toString();
+    try {
+      final rows = List<Map<String, dynamic>>.from(await client
+          .from('attendance_exception_review_audit')
+          .select('work_date,decision,note,reviewed_by,reviewed_at,previous_decision')
+          .eq('employee_id', id)
+          .order('reviewed_at', ascending: false).limit(1000));
+      if (!mounted) return;
+      String decisionFilter = 'all';
+      DateTimeRange? range;
+      await showDialog<void>(context: context, builder: (dialogContext) =>
+        StatefulBuilder(builder: (dialogContext, update) {
+          final filtered = rows.where((r) {
+            if (decisionFilter != 'all' && r['decision'] != decisionFilter) return false;
+            if (range != null) {
+              final date = DateTime.tryParse(r['reviewed_at']?.toString() ?? '')?.toLocal();
+              if (date == null) return false;
+              final day = DateTime(date.year, date.month, date.day);
+              if (day.isBefore(range!.start) || day.isAfter(range!.end)) return false;
+            }
+            return true;
+          }).toList();
+          Future<void> exportAudit() async {
+            String cell(Object? value) {
+              final raw = value?.toString() ?? '';
+              final safe = RegExp(r'^[=+@\-\t\r]').hasMatch(raw) ? "'$raw" : raw;
+              return '"${safe.replaceAll('"', '""')}"';
+            }
+            // Resolve both employee and reviewer identifiers from current admin-assigned codes.
+            final auditIds = <String>{id, ...filtered.map((r) => r['reviewed_by']?.toString() ?? '').where((v) => v.isNotEmpty)};
+            final codes = await loadAssignedEmployeeCodes(client, auditIds);
+            final employeeCode = requiredAssignedEmployeeCode(codes, id);
+            final csvRows = <List<Object?>>[
+              ['Employee', 'Employee ID', 'Work date', 'Decision', 'Previous decision', 'Note', 'Reviewer Employee ID', 'Reviewed at'],
+              for (final r in filtered) [employee['name'],employeeCode,r['work_date'],r['decision'],r['previous_decision'],r['note'],
+                r['reviewed_by'] == null ? '' : requiredAssignedEmployeeCode(codes, r['reviewed_by']),r['reviewed_at']],
+            ];
+            final csv = '\uFEFF${csvRows.map((r) => r.map(cell).join(',')).join('\r\n')}\r\n';
+            await saveCsv(Uint8List.fromList(utf8.encode(csv)),
+                'smarthr_exception_audit_${safeEmployeeCodeFilename(employeeCode)}.csv');
+          }
+          return AlertDialog(
+            title: Text('Review audit history – ${employee['name']}'),
+            content: SizedBox(width: 650, height: 490, child: Column(children: [
+              Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                DropdownButton<String>(value: decisionFilter, items: const [
+                  DropdownMenuItem(value: 'all', child: Text('All decisions')),
+                  DropdownMenuItem(value: 'approved', child: Text('Approved')),
+                  DropdownMenuItem(value: 'rejected', child: Text('Rejected')),
+                ], onChanged: (value) => update(() => decisionFilter = value ?? 'all')),
+                OutlinedButton.icon(icon: const Icon(Icons.date_range),
+                  label: Text(range == null ? 'Review date range' : '${range!.start.year}-${range!.start.month}-${range!.start.day} to ${range!.end.year}-${range!.end.month}-${range!.end.day}'),
+                  onPressed: () async {
+                    final picked = await showDateRangePicker(
+                      context: dialogContext,
+                      firstDate: DateTime(2020), lastDate: DateTime.now(),
+                      initialDateRange: range,
+                    );
+                    if (picked != null) update(() => range = picked);
+                  }),
+                if (range != null) TextButton(onPressed: () => update(() => range = null), child: const Text('Clear dates')),
+              ]),
+              Align(alignment: Alignment.centerLeft, child: Text('Showing ${filtered.length} of ${rows.length} loaded audit entries')),
+              const SizedBox(height: 8),
+              Expanded(child: filtered.isEmpty
+                ? const Center(child: Text('No matching audit entries'))
+                : ListView.separated(itemCount: filtered.length,
+                    separatorBuilder: (_, __) => const Divider(),
+                    itemBuilder: (_, index) {
+                      final r = filtered[index];
+                      return ListTile(
+                        title: Text('${r['work_date']} • ${r['decision']}'),
+                        subtitle: Text('${r['note']}\nPrevious: ${r['previous_decision'] ?? 'none'} • Reviewed: ${r['reviewed_at']}\nReviewer: ${r['reviewed_by']}'),
+                        isThreeLine: true,
+                      );
+                    })),
+            ])),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Close')),
+              FilledButton.icon(icon: const Icon(Icons.download), label: const Text('Export filtered CSV'),
+                onPressed: filtered.isEmpty ? null : () async {
+                  try { await exportAudit(); }
+                  catch (e) {
+                    if (dialogContext.mounted) {
+                      ScaffoldMessenger.of(dialogContext).showSnackBar(
+                      SnackBar(content: Text('Export failed: ${smartHrErrorMessage(e)}')));
+                    }
+                  }
+                }),
+            ],
+          );
+        }));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Cannot load audit history: ${smartHrErrorMessage(e)}')));
+      }
+    }
+  }
+
+  Future<void> showShiftReview(Map<String, dynamic> employee) async {
+    final id = employee['id'].toString();
+    final sessions = employeeSessions[id] ?? [];
+    final shifts = employeeShifts[id] ?? [];
+    final reviews = <String, Map<String, dynamic>>{};
+    try {
+      final rows = await client.from('attendance_exception_reviews')
+          .select('work_date,decision,note,reviewed_at')
+          .eq('employee_id', id).limit(250);
+      for (final r in rows) { reviews[r['work_date'].toString()] = Map<String, dynamic>.from(r); }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Review status unavailable: ${smartHrErrorMessage(e)}')));
+      }
+    }
+    if (!mounted) return;
+    final details = <Widget>[];
+    for (final shift in shifts) {
+      final date = DateTime.tryParse(shift['work_date']?.toString() ?? '');
+      final template = shift['shift_templates'];
+      if (date == null || template is! Map) continue;
+      final start = shiftDateTime(date, template['start_time']);
+      var end = shiftDateTime(date, template['end_time']);
+      if (start == null || end == null) continue;
+      if (!end.isAfter(start)) end = end.add(const Duration(days: 1));
+      final grace = (template['grace_minutes'] as num?)?.toInt() ?? 0;
+      final matched = sessions.where((r) {
+        final t = DateTime.tryParse(r['clock_in']?.toString() ?? '')?.toLocal();
+        return t != null && !t.isBefore(start.subtract(const Duration(hours: 6)))
+            && t.isBefore(end!);
+      }).toList();
+      final starts = matched.map((r) => DateTime.tryParse(r['clock_in']?.toString() ?? '')?.toLocal())
+          .whereType<DateTime>().toList()..sort();
+      final ends = matched.map((r) => DateTime.tryParse(r['clock_out']?.toString() ?? '')?.toLocal())
+          .whereType<DateTime>().toList()..sort();
+      final late = starts.isNotEmpty && starts.first.isAfter(start.add(Duration(minutes: grace)));
+      final early = starts.isNotEmpty && matched.every((r) => r['clock_out'] != null)
+          && ends.isNotEmpty && ends.last.isBefore(end);
+      String fmt(DateTime? d) => d == null ? '—' : d.toString().substring(0, 16);
+      final workDate = shift['work_date']?.toString() ?? '';
+      final review = reviews[workDate];
+      details.add(ListTile(
+        isThreeLine: true,
+        leading: Icon(starts.isEmpty ? Icons.help_outline : late || early ? Icons.warning_amber_outlined : Icons.check_circle_outline),
+        title: Text('Shift: ${fmt(start)} – ${fmt(end)}'),
+        subtitle: Text('First in: ${starts.isEmpty ? 'No punch' : fmt(starts.first)}  |  Last out: ${ends.isEmpty ? '—' : fmt(ends.last)}\n'
+            'Grace: $grace min  •  ${starts.isEmpty ? 'Not assessed' : '${late ? 'Late' : 'On-time in'} / ${early ? 'Early out' : matched.any((r) => r['clock_out'] == null) ? 'Open session' : 'No early out'}'}'
+            '${review == null ? '' : '\nHR review: ${review['decision']} • ${review['note']}'}'),
+        trailing: (late || early) ? PopupMenuButton<String>(
+          tooltip: 'HR exception decision',
+          onSelected: (decision) async {
+            Navigator.pop(context);
+            await reviewException(id, workDate, decision);
+            if (mounted) await showShiftReview(employee);
+          },
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: 'approved', child: Text('Approve exception')),
+            PopupMenuItem(value: 'rejected', child: Text('Reject exception')),
+          ],
+        ) : null,
+      ));
+    }
+    showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
+      title: Text('Shift review – ${employee['name']}'),
+      content: SizedBox(width: 600, height: 440, child: details.isEmpty
+          ? const Center(child: Text('No assigned shifts with valid times in this period'))
+          : ListView(children: details)),
+      actions: [
+        TextButton.icon(onPressed: () {
+          Navigator.pop(dialogContext);
+          showExceptionHistory(employee);
+        }, icon: const Icon(Icons.history), label: const Text('Review history')),
+        TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Close')),
+      ],
+    ));
+  }
+
+  Future<void> selectDateRange() async {
+    final now = DateTime.now();
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(now.year + 2),
+      initialDateRange: customRange ?? DateTimeRange(
+        start: DateTime(month.year, month.month, 1),
+        end: DateTime(month.year, month.month + 1, 0),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() { customRange = picked; selectedReportDate = null; dayStatusFilter = 'all'; });
+    await load();
+  }
+
+  void showEmployeeDetails(Map<String,dynamic> employee) {
+    final sessions = employeeSessions[employee['id'].toString()] ?? [];
+    showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
+      title: Text('Attendance – ${employee['name']}'),
+      content: SizedBox(width: 480, height: 380, child: sessions.isEmpty
+          ? const Center(child: Text('No punch sessions in this date range'))
+          : ListView.builder(itemCount: sessions.length, itemBuilder: (_, i) {
+              final r = sessions[i];
+              final start = DateTime.tryParse('${r['clock_in']}')?.toLocal();
+              final end = r['clock_out'] == null ? null : DateTime.tryParse('${r['clock_out']}')?.toLocal();
+              return ListTile(
+                leading: const Icon(Icons.access_time),
+                title: Text(start?.toString().substring(0,16) ?? 'Unknown clock-in'),
+                subtitle: Text(end == null ? 'Open session (excluded from work time)' : 'Clock out: ${end.toString().substring(0,16)} • Worked: ${start == null || end.isBefore(start) ? 'Invalid time' : formatWorkTime(end.difference(start))}'),
+              );
+            })),
+      actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Close'))],
+    ));
+  }
+
+  Future<void> runExport(String format, Future<void> Function() operation) async {
+    if (loading || exporting || error != null || visible.isEmpty) return;
+    setState(() => exporting = true);
+    try {
+      await operation();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$format export completed.')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$format export failed: ${smartHrErrorMessage(e)}')));
+      }
+    } finally {
+      if (mounted) setState(() => exporting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('HR Monthly Attendance'), actions: [IconButton(tooltip: 'Exception dashboard', icon: const Icon(Icons.fact_check_outlined), onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HrExceptionDashboardPage())))]),
+    body: ListView(padding: const EdgeInsets.all(12), children: [
+      Wrap(spacing: 4, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+        IconButton(tooltip: 'Previous month', onPressed: loading ? null : () { setState(() { customRange = null; selectedReportDate = null; dayStatusFilter = 'all'; month = DateTime(month.year,month.month-1); }); load(); }, icon: const Icon(Icons.chevron_left)),
+        Text(customRange == null ? '${month.year}-${month.month.toString().padLeft(2,'0')}' : '${customRange!.start.day}/${customRange!.start.month}/${customRange!.start.year} – ${customRange!.end.day}/${customRange!.end.month}/${customRange!.end.year}'),
+        IconButton(tooltip: 'Select date range', onPressed: loading ? null : selectDateRange, icon: const Icon(Icons.date_range)),
+        IconButton(tooltip: 'Next month', onPressed: loading ? null : () { setState(() { customRange = null; selectedReportDate = null; dayStatusFilter = 'all'; month = DateTime(month.year,month.month+1); }); load(); }, icon: const Icon(Icons.chevron_right)),
+        IconButton(tooltip: 'Refresh report', onPressed: loading ? null : load, icon: const Icon(Icons.refresh)),
+        if (exporting) const SizedBox(width: 22, height: 22,
+          child: CircularProgressIndicator(strokeWidth: 2)),
+        IconButton(tooltip: 'Export PDF',
+          onPressed: loading || exporting || error != null || visible.isEmpty
+            ? null : () => runExport('PDF', exportPdf),
+          icon: const Icon(Icons.picture_as_pdf_outlined)),
+        IconButton(tooltip: 'Export CSV',
+          onPressed: loading || exporting || error != null || visible.isEmpty
+            ? null : () => runExport('CSV', export),
+          icon: const Icon(Icons.download)),
+        IconButton(tooltip: 'Export Excel XLSX',
+          onPressed: loading || exporting || error != null || visible.isEmpty
+            ? null : () => runExport('Excel', exportXlsx),
+          icon: const Icon(Icons.grid_on_outlined)),
+      ]),
+      SmartHrKeyboardField(controller: searchController, decoration: InputDecoration(labelText: 'Search employee',prefixIcon: const Icon(Icons.search), suffixIcon: search.isEmpty ? null : IconButton(tooltip: 'Clear search', onPressed: () { searchController.clear(); setState(() => search = ''); }, icon: const Icon(Icons.close))),
+        onChanged: (value) => setState(() => search = value)),
+      const SizedBox(height: 8),
+      Row(children: [
+        Expanded(child: unitFilter('Branch', branches, branchFilter,
+          (v) => setState(() => branchFilter = v ?? 'all'))),
+        const SizedBox(width: 8),
+        Expanded(child: unitFilter('Department', departments, departmentFilter,
+          (v) => setState(() => departmentFilter = v ?? 'all'))),
+      ]),
+      const SizedBox(height: 8),
+      Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        OutlinedButton.icon(
+          onPressed: loading ? null : chooseReportDate,
+          icon: const Icon(Icons.event),
+          label: Text(selectedReportDate == null ? 'All dates' : 'Date: ${dateKey(selectedReportDate!)}')),
+        if (selectedReportDate != null)
+          TextButton(onPressed: () => setState(() { selectedReportDate = null; dayStatusFilter = 'all'; }),
+            child: const Text('Clear date')),
+        SizedBox(width: 175, child: DropdownButtonFormField<String>(
+          initialValue: dayStatusFilter, isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Attendance status', isDense: true, border: OutlineInputBorder()),
+          items: const [
+            DropdownMenuItem(value: 'all', child: Text('All statuses')),
+            DropdownMenuItem(value: 'Present', child: Text('Present')),
+            DropdownMenuItem(value: 'Absent', child: Text('Absent')),
+            DropdownMenuItem(value: 'On leave', child: Text('On leave')),
+            DropdownMenuItem(value: 'Weekly off', child: Text('Weekly off')),
+            DropdownMenuItem(value: 'Holiday', child: Text('Holiday')),
+          ],
+          onChanged: (v) => setState(() => dayStatusFilter = v ?? 'all'))),
+        OutlinedButton.icon(onPressed: loading || exporting || error != null || dayWiseRows.isEmpty
+          ? null : () => runExport('Date-wise PDF', exportDayWisePdf),
+          icon: const Icon(Icons.picture_as_pdf_outlined), label: const Text('Date PDF')),
+        OutlinedButton.icon(onPressed: loading || exporting || error != null || dayWiseRows.isEmpty
+          ? null : () => runExport('Date-wise Excel', exportDayWiseExcel),
+          icon: const Icon(Icons.grid_on_outlined), label: const Text('Date Excel')),
+      ]),
+      const Padding(padding: EdgeInsets.only(top: 6), child: Text(
+        'Absent = assigned shift without a punch. Check approved leave and holidays before treating as payroll absence.',
+        style: TextStyle(fontSize: 11))),
+      const SizedBox(height: 8),
+      Row(children: [
+        Expanded(child: Text('Showing ${visible.length} of ${report.length} employees',
+          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600))),
+        if (search.isNotEmpty || branchFilter != 'all' || departmentFilter != 'all' || selectedReportDate != null || dayStatusFilter != 'all')
+          TextButton.icon(onPressed: resetFilters, icon: const Icon(Icons.filter_alt_off_outlined, size: 18), label: const Text('Clear filters')),
+      ]),
+      const SizedBox(height: 8),
+      if (loading) const LinearProgressIndicator(),
+      if (error != null) SelectableText('Report unavailable: $error'),
+      const SizedBox(height: 4),
+      if (!loading && error == null && visible.isEmpty)
+        const Padding(padding: EdgeInsets.all(16), child: Text(
+          'No employee records match the selected report filters.')),
+      const SizedBox(height: 8),
+      for (final r in visible)
+        Card(
+          margin: const EdgeInsets.only(bottom: 10),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                const CircleAvatar(child: Icon(Icons.person_outline)),
+                const SizedBox(width: 10),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(r['name'].toString(), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                  Text('Employee ID: ${r['employee_code']}', style: const TextStyle(fontSize: 12)),
+                  Text('${unitName(branches,r['branch_id'])} • ${unitName(departments,r['department_id'])}',
+                    style: const TextStyle(fontSize: 12)),
+                ])),
+                IconButton(tooltip: 'Review late/early details',
+                  icon: const Icon(Icons.fact_check_outlined),
+                  onPressed: () => showShiftReview(r)),
+              ]),
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, runSpacing: 6, children: [
+                if (selectedReportDate != null) Chip(label: Text('Status: ${attendanceStatus(r, selectedReportDate!)}')),
+                Chip(label: Text('Days: ${r['days']}')),
+                Chip(label: Text('Sessions: ${r['sessions']}')),
+                Chip(label: Text('Worked: ${formatWorkTime(r['work_time'] as Duration)}')),
+                Chip(label: Text('Late: ${punctuality(r['id'].toString())['late']}')),
+                Chip(label: Text('Early: ${punctuality(r['id'].toString())['early']}')),
+                if ((r['open'] as int) > 0) Chip(label: Text('Open: ${r['open']}')),
+              ]),
+              Align(alignment: Alignment.centerRight,
+                child: TextButton.icon(onPressed: () => showEmployeeDetails(r),
+                  icon: const Icon(Icons.visibility_outlined), label: const Text('View sessions'))),
+            ]),
+          ),
+        ),
+    ]),
+  );
+}

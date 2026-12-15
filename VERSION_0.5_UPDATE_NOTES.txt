@@ -1,0 +1,25 @@
+SmartHr App Version 0.5 - Consolidated Source Update
+
+This source package preserves the existing SmartHr Blue & White interface, navigation and established modules. It consolidates the v0.5 employee-wise payroll workflows and adds individual-save actions where supported.
+
+Implemented in this source:
+- Salary Structure: employee search, branch/department filters, select/apply common basic salary, per-employee editing, individual Save and Save All; PF, ESI and TDS settings remain configurable.
+- Bonus, Incentive and Arrears: bulk + individual employee entry, employee search, branch/department filters, common amount, individual Save and Save All.
+- Draft payroll adjustments: Bonus, Incentive, Arrears, OT Pay and Total Deductions support common values, filtered selection, individual Save and Save All; database RPC still limits edits to draft payroll.
+- Attendance Proration, Salary Advance recovery, Employee Loan and employee-wise EMI: search, branch/department filters, common values, per-employee editing, individual Save and Save All.
+- Weekly Off: branch/department filters, Select All Filtered, different weekday selections per employee, individual Save and Save All.
+- Shift Assignment: branch/department filters, individual shift selection, individual Save and Save All, effective-date selection and recurring/default shift option.
+- Payroll loading: payroll runs and active employee list load concurrently; shift base datasets load concurrently; dated shift history query limit raised to 1,000.
+- Extra-payment workflow: approval and Mark Paid flow retained; cancellation is not exposed in the UI and is also excluded from the fresh-install SQL function definition. Existing historical Cancelled rows are not deleted.
+- Employee-friendly error messages are retained in the updated workflows; raw backend exception text is not shown by the shared message helper.
+
+Important limitations - not production-verified:
+- Salary changes still use the existing current salary-structure RPCs. Effective-dated future salary changes and historical salary-structure versioning are NOT implemented; generated/locked payroll snapshot behaviour has not been validated against the live database.
+- Shift recurring/effective-date history behaviour depends on existing Supabase functions and tables. The source UI now supports per-employee and bulk assignment, but historical shift resolution and recurring updates have NOT been verified against the live database.
+- Other Earnings beyond existing Other Allowances, and a separate standalone bulk Deductions workflow, are not added as new database concepts. Draft payroll OT Pay and Total Deductions are editable through the existing typed adjustment RPC.
+- Statutory PF/ESI audit (eligibility, wage bases, ceilings, rounding, employee/employer shares, and treatment of bonus/OT/arrears) is not certified or changed. Do not treat this ZIP as a statutory compliance approval.
+- App-wide caching, pagination and loading/error-colour standardisation are not fully completed across every screen.
+- Flutter/Dart analyze and Android build were not run in this environment because Flutter and Dart SDK executables are unavailable.
+- Supabase migrations, RPCs, RLS policies and payroll calculations were not executed against the user's live or staging project.
+
+Before deployment: run `flutter pub get`, `flutter analyze`, build the target platform, apply/review required SQL migrations on staging, and test payroll/attendance/shift workflows with sample employees. This is a consolidated source update for user testing, not a certified production release.
