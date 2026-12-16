@@ -1,33 +1,42 @@
+import 'dart:async';
+import 'dart:convert';
 import 'smarthr_shift_resolver.dart';
-import 'helpdesk_page.dart';
-import 'announcements_events_page.dart';
-import 'hr_letters_page.dart';
+import 'smarthr_permissions.dart';
+import 'helpdesk_page.dart' deferred as helpdesk_page;
+import 'announcements_events_page.dart' deferred as announcements_page;
+import 'hr_letters_page.dart' deferred as hr_letters_page;
 import 'profile_avatar.dart';
 import 'smarthr_error_messages.dart';
 import 'dashboard_punch_card.dart';
-import 'smarthr_notification_page.dart';
-import 'attendance_management_page.dart';
-import 'admin_manual_correction_page.dart';
-import 'employee_profile_page.dart';
-import 'audit_logs_page.dart';
+import 'smarthr_notification_bell.dart';
+import 'smarthr_notification_page.dart' deferred as notif_page;
+import 'attendance_management_page.dart' deferred as attendance_mgmt_page;
+import 'admin_manual_correction_page.dart' deferred as manual_corr_page;
+import 'employee_profile_page.dart' deferred as profile_page;
+import 'audit_logs_page.dart' deferred as audit_logs_page;
 import 'smarthr_theme.dart';
-import 'hr_daily_attendance_details_page.dart';
-import 'hr_reports_hub_page.dart';
-import 'hr_approval_inbox_page.dart';
-import 'organization_page.dart';
-import 'payroll_page.dart';
-import 'holidays_page.dart';
-import 'attendance_corrections_page.dart';
-import 'timesheets_page.dart';
-import 'overtime_page.dart';
-import 'leave_page.dart';
-import 'shifts_page.dart';
-import 'admin_users_page.dart';
+import 'hr_daily_attendance_details_page.dart' deferred as daily_att_details_page;
+import 'hr_reports_hub_page.dart' deferred as hr_reports_hub_page;
+import 'hr_approval_inbox_page.dart' deferred as hr_approval_inbox_page;
+import 'organization_page.dart' deferred as organization_page;
+import 'payroll_page.dart' deferred as payroll_page;
+import 'holidays_page.dart' deferred as holidays_page;
+import 'attendance_corrections_page.dart' deferred as att_corr_page;
+import 'timesheets_page.dart' deferred as timesheets_page;
+import 'overtime_page.dart' deferred as overtime_page;
+import 'hr_comp_off_balance_overview_page.dart' deferred as comp_off_overview_page;
+import 'leave_page.dart' deferred as leave_page;
+import 'shifts_page.dart' deferred as shifts_page;
+import 'admin_users_page.dart' deferred as admin_users_page;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'attendance_page.dart';
-import 'smarthr_push.dart';
-import 'employees_page.dart';
+import 'attendance_page.dart' deferred as attendance_page;
+import 'smarthr_push.dart' deferred as push;
+import 'employees_page.dart' deferred as employees_page;
+
+final GlobalKey<ScaffoldMessengerState> _smarthrMessengerKey =
+    GlobalKey<ScaffoldMessengerState>();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -46,8 +55,20 @@ class SmartHrStartup extends StatefulWidget {
 
 class _SmartHrStartupState extends State<SmartHrStartup> {
   late Future<void> _startup;
+  static bool _isSecretSupabaseKey(String key) {
+    if (key.startsWith('sb_secret_')) return true;
+    final parts = key.split('.');
+    if (parts.length != 3) return false;
+    try {
+      final normalized = base64Url.normalize(parts[1]);
+      final payload = jsonDecode(utf8.decode(base64Url.decode(normalized)));
+      return payload is Map && payload['role'] == 'service_role';
+    } catch (_) {
+      return false;
+    }
+  }
   bool get _configured => widget.url.startsWith('https://') &&
-      widget.keyValue.isNotEmpty && !widget.keyValue.startsWith('sb_secret_');
+      widget.keyValue.isNotEmpty && !_isSecretSupabaseKey(widget.keyValue);
   @override
   void initState() {
     super.initState();
@@ -55,11 +76,10 @@ class _SmartHrStartupState extends State<SmartHrStartup> {
   }
   Future<void> _initialize() async {
     if (!_configured) throw StateError('Missing public configuration');
-    await Future.wait<void>([
-      Supabase.initialize(url: widget.url, publishableKey: widget.keyValue).then<void>((_) {}),
-      Future<void>.delayed(const Duration(milliseconds: 1600)),
-    ]);
-    SmartHrPush.start(); // push notifications; never blocks start-up
+    await Supabase.initialize(url: widget.url, publishableKey: widget.keyValue);
+    unawaited(
+      push.loadLibrary().then((_) => push.SmartHrPush.start(key: _smarthrMessengerKey)).catchError((_) {}),
+    );
   }
   @override
   Widget build(BuildContext context) => FutureBuilder<void>(
@@ -86,7 +106,7 @@ class _SmartHrStartupState extends State<SmartHrStartup> {
                     opacity: value,
                     child: Transform.scale(scale: .85 + .15 * value, child: child)),
                   child: Image.asset('assets/images/smarthr_logo.png',
-                    width: 250, fit: BoxFit.contain),
+                    width: 250, cacheWidth: 500, fit: BoxFit.contain),
                 ),
                 const SizedBox(height: 30),
                 if (failed) ...[
@@ -119,18 +139,35 @@ class _SmartHrStartupState extends State<SmartHrStartup> {
 
 final _employeeTheme = ValueNotifier<bool>(false);
 
-class SmartHrApp extends StatelessWidget {
+class SmartHrApp extends StatefulWidget {
   const SmartHrApp({super.key});
+  @override
+  State<SmartHrApp> createState() => _SmartHrAppState();
+}
+
+class _SmartHrAppState extends State<SmartHrApp> {
+  late final Stream<AuthState> _authStream = Supabase
+      .instance
+      .client
+      .auth
+      .onAuthStateChange
+      .distinct(
+        (prev, next) =>
+            prev.session?.user.id == next.session?.user.id &&
+            next.event != AuthChangeEvent.passwordRecovery,
+      );
+
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<bool>(
       valueListenable: _employeeTheme,
       builder: (context, employee, _) => MaterialApp(
         title: 'SmartHr',
+        scaffoldMessengerKey: _smarthrMessengerKey,
         debugShowCheckedModeBanner: false,
         theme: employee ? SmartHrTheme.employee : SmartHrTheme.light,
         builder: (context, child) => SmartHrWorkspaceBackground(employee: employee, child: child ?? const SizedBox.shrink()),
         home: StreamBuilder<AuthState>(
-          stream: Supabase.instance.client.auth.onAuthStateChange,
+          stream: _authStream,
           builder: (context, _) =>
               Supabase.instance.client.auth.currentUser == null
                   ? const LoginPage()
@@ -195,7 +232,7 @@ class SmartHrAuthShell extends StatelessWidget {
                 boxShadow: const [BoxShadow(color: Color(0x55031838), blurRadius: 48, offset: Offset(0, 18))]),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 Center(child: Image.asset('assets/images/smarthr_logo.png',
-                  width: 210, height: 74, fit: BoxFit.contain,
+                  width: 210, height: 74, cacheWidth: 480, fit: BoxFit.contain,
                   semanticLabel: 'SmartHr Attendance & Payroll logo')),
                 const SizedBox(height: 20),
                 Center(child: Container(width: 38, height: 4, decoration: BoxDecoration(
@@ -227,6 +264,7 @@ class _LoginPageState extends State<LoginPage> {
   final email = TextEditingController();
   final password = TextEditingController();
   bool busy = false;
+  bool hidePassword = true;
   String? error;
   @override
   void dispose() {
@@ -243,6 +281,7 @@ class _LoginPageState extends State<LoginPage> {
     try {
       await Supabase.instance.client.auth.signInWithPassword(
           email: email.text.trim(), password: password.text);
+      TextInput.finishAutofillContext();
     } catch (e) {
       if (mounted) {
         setState(() =>
@@ -257,14 +296,44 @@ class _LoginPageState extends State<LoginPage> {
   Widget build(BuildContext context) => SmartHrAuthShell(
     title: 'Welcome back', subtitle: 'Sign in to your SmartHr workspace',
     children: [
-      TextField(controller: email, keyboardType: TextInputType.emailAddress,
-        textInputAction: TextInputAction.next,
-        onSubmitted: (_) => FocusScope.of(context).nextFocus(),
-        decoration: const InputDecoration(labelText: 'Work email', prefixIcon: Icon(Icons.mail_outline_rounded), border: OutlineInputBorder())),
-      const SizedBox(height: 15),
-      TextField(controller: password, obscureText: true,
-        textInputAction: TextInputAction.done, onSubmitted: (_) { if (!busy) signIn(); },
-        decoration: const InputDecoration(labelText: 'Password', prefixIcon: Icon(Icons.lock_outline_rounded), border: OutlineInputBorder())),
+      AutofillGroup(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: email,
+              keyboardType: TextInputType.emailAddress,
+              autofillHints: const [AutofillHints.username, AutofillHints.email],
+              textInputAction: TextInputAction.next,
+              onSubmitted: (_) => FocusScope.of(context).nextFocus(),
+              decoration: const InputDecoration(
+                labelText: 'Work email',
+                prefixIcon: Icon(Icons.mail_outline_rounded),
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 15),
+            TextField(
+              controller: password,
+              obscureText: hidePassword,
+              autofillHints: const [AutofillHints.password],
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) { if (!busy) signIn(); },
+              decoration: InputDecoration(
+                labelText: 'Password',
+                prefixIcon: const Icon(Icons.lock_outline_rounded),
+                border: const OutlineInputBorder(),
+                suffixIcon: IconButton(
+                  tooltip: hidePassword ? 'Show password' : 'Hide password',
+                  onPressed: () => setState(() => hidePassword = !hidePassword),
+                  icon: Icon(hidePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
       if (error != null) Padding(padding: const EdgeInsets.only(top: 12),
         child: Text(error!, style: const TextStyle(color: Color(0xFFB42318)))),
       Align(alignment: Alignment.centerRight, child: TextButton(
@@ -295,6 +364,8 @@ class _RegisterPageState extends State<RegisterPage> {
   final password = TextEditingController();
   final confirm = TextEditingController();
   bool busy = false;
+  bool hidePassword = true;
+  bool hideConfirm = true;
   String? message;
   bool success = false;
 
@@ -320,6 +391,7 @@ class _RegisterPageState extends State<RegisterPage> {
         data: {'full_name': n},
       );
       if (result.user == null) throw const AuthException('Registration was not completed.');
+      TextInput.finishAutofillContext();
       // Never grant a role or active status from the client.
       // Database trigger must create a pending employee profile.
       if (result.session != null) {
@@ -344,21 +416,47 @@ class _RegisterPageState extends State<RegisterPage> {
   Widget build(BuildContext context) => SmartHrAuthShell(
     title: 'Create your account', subtitle: 'Register to join your organization',
     children: [
-      TextField(controller: name, textInputAction: TextInputAction.next,
-        onSubmitted: (_) => FocusScope.of(context).nextFocus(),
-        decoration: const InputDecoration(labelText: 'Full name', prefixIcon: Icon(Icons.person_outline), border: OutlineInputBorder())),
-      const SizedBox(height: 13),
-      TextField(controller: email, keyboardType: TextInputType.emailAddress, textInputAction: TextInputAction.next,
-        onSubmitted: (_) => FocusScope.of(context).nextFocus(),
-        decoration: const InputDecoration(labelText: 'Work email', prefixIcon: Icon(Icons.mail_outline), border: OutlineInputBorder())),
-      const SizedBox(height: 13),
-      TextField(controller: password, obscureText: true, textInputAction: TextInputAction.next,
-        onSubmitted: (_) => FocusScope.of(context).nextFocus(),
-        decoration: const InputDecoration(labelText: 'Password (8+ characters)', prefixIcon: Icon(Icons.lock_outline), border: OutlineInputBorder())),
-      const SizedBox(height: 13),
-      TextField(controller: confirm, obscureText: true, textInputAction: TextInputAction.done,
-        onSubmitted: (_) { if (!busy && !success) register(); },
-        decoration: const InputDecoration(labelText: 'Confirm password', prefixIcon: Icon(Icons.verified_user_outlined), border: OutlineInputBorder())),
+      AutofillGroup(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(controller: name, autofillHints: const [AutofillHints.name], textInputAction: TextInputAction.next,
+              onSubmitted: (_) => FocusScope.of(context).nextFocus(),
+              decoration: const InputDecoration(labelText: 'Full name', prefixIcon: Icon(Icons.person_outline), border: OutlineInputBorder())),
+            const SizedBox(height: 13),
+            TextField(controller: email, keyboardType: TextInputType.emailAddress, autofillHints: const [AutofillHints.username, AutofillHints.email], textInputAction: TextInputAction.next,
+              onSubmitted: (_) => FocusScope.of(context).nextFocus(),
+              decoration: const InputDecoration(labelText: 'Work email', prefixIcon: Icon(Icons.mail_outline), border: OutlineInputBorder())),
+            const SizedBox(height: 13),
+            TextField(controller: password, obscureText: hidePassword, autofillHints: const [AutofillHints.newPassword], textInputAction: TextInputAction.next,
+              onSubmitted: (_) => FocusScope.of(context).nextFocus(),
+              decoration: InputDecoration(
+                labelText: 'Password (8+ characters)',
+                prefixIcon: const Icon(Icons.lock_outline),
+                border: const OutlineInputBorder(),
+                suffixIcon: IconButton(
+                  tooltip: hidePassword ? 'Show password' : 'Hide password',
+                  onPressed: () => setState(() => hidePassword = !hidePassword),
+                  icon: Icon(hidePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                ),
+              )),
+            const SizedBox(height: 13),
+            TextField(controller: confirm, obscureText: hideConfirm, autofillHints: const [AutofillHints.newPassword], textInputAction: TextInputAction.done,
+              onSubmitted: (_) { if (!busy && !success) register(); },
+              decoration: InputDecoration(
+                labelText: 'Confirm password',
+                prefixIcon: const Icon(Icons.verified_user_outlined),
+                border: const OutlineInputBorder(),
+                suffixIcon: IconButton(
+                  tooltip: hideConfirm ? 'Show password' : 'Hide password',
+                  onPressed: () => setState(() => hideConfirm = !hideConfirm),
+                  icon: Icon(hideConfirm ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                ),
+              )),
+          ],
+        ),
+      ),
       if (message != null) Padding(padding: const EdgeInsets.symmetric(vertical: 12),
         child: Text(message!, style: TextStyle(color: success ? const Color(0xFF14803C) : Theme.of(context).colorScheme.error))),
       const SizedBox(height: 20),
@@ -428,8 +526,9 @@ class DashboardPage extends StatefulWidget {
   State<DashboardPage> createState() => _DashboardPageState();
 }
 
-class _DashboardPageState extends State<DashboardPage> {
+class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserver {
   Map<String, dynamic>? profile;
+  List<String>? customModules;
   String? failure;
   bool loading = true;
   bool statsLoading = false;
@@ -444,22 +543,88 @@ class _DashboardPageState extends State<DashboardPage> {
   String? attendanceSummaryError;
   String selected = 'Dashboard';
   int photoRefresh = 0;
+  int punchRefresh = 0;
+  int bellRefresh = 0;
+  int _statsSeq = 0;
+  bool _openingRoute = false;
+  Timer? _liveTimer;
+  DateTime? _lastAutoRefresh;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     load();
+    _liveTimer = Timer.periodic(const Duration(seconds: 60), (_) {
+      if (!mounted) return;
+      if (profile?['status'] != 'active') return;
+      if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+      setState(() {
+        punchRefresh++;
+      });
+      loadStats();
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _liveTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || !mounted) return;
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    final now = DateTime.now();
+    if (_lastAutoRefresh != null && now.difference(_lastAutoRefresh!).inSeconds < 10) {
+      return;
+    }
+    _refreshDashboard(reloadProfile: false, reloadPhoto: false);
+  }
+
+  Future<void> _refreshDashboard({bool reloadProfile = true, bool reloadPhoto = true}) async {
+    if (!mounted) return;
+    setState(() {
+      punchRefresh++;
+      bellRefresh++;
+      if (reloadPhoto) photoRefresh++;
+    });
+    if (reloadProfile || profile == null) {
+      await load();
+    } else {
+      await loadStats();
+    }
   }
 
   Future<void> load() async {
     try {
-      final user = Supabase.instance.client.auth.currentUser!;
-      final row = await Supabase.instance.client.from('profiles')
-          .select('full_name,role,status').eq('id', user.id).maybeSingle()
-          .timeout(const Duration(seconds: 15));
+      final client = Supabase.instance.client;
+      final user = client.auth.currentUser;
+      if (user == null) {
+        if (mounted) setState(() { failure = 'Please sign in again.'; loading = false; });
+        return;
+      }
+      final boot = await Future.wait<dynamic>([
+        client.from('profiles')
+            .select('full_name,role,status').eq('id', user.id).maybeSingle()
+            .timeout(const Duration(seconds: 15)),
+        fetchMyCustomModules(client),
+      ]);
       if (!mounted) return;
+      final row = boot[0] as Map<String, dynamic>?;
+      final loadedModules = row?['status'] == 'active'
+          ? boot[1] as List<String>?
+          : null;
       _employeeTheme.value = row?['role'] == 'employee' && row?['status'] == 'active';
-      setState(() { profile = row; failure = null; loading = false; photoRefresh++; });
+      setState(() {
+        profile = row;
+        customModules = loadedModules;
+        failure = null;
+        loading = false;
+        photoRefresh++;
+      });
       if (row?['status'] == 'active') await loadStats();
     } catch (e) {
       if (mounted) {
@@ -471,116 +636,83 @@ class _DashboardPageState extends State<DashboardPage> {
     }
   }
 
+  bool _canViewOrgStats(String role) =>
+      role == 'super_admin' ||
+      canManageModule(role, customModules, 'Attendance Management') ||
+      canManageModule(role, customModules, 'Reports') ||
+      canManageModule(role, customModules, 'Employees') ||
+      canManageModule(role, customModules, 'Payroll');
+
+  bool _canOpenApprovalCenter(String role) =>
+      role == 'super_admin' ||
+      canManageModule(role, customModules, 'Leave') ||
+      canManageModule(role, customModules, 'OT') ||
+      canManageModule(role, customModules, 'Attendance Management');
+
   Future<void> loadStats() async {
     final role = profile?['role']?.toString() ?? '';
-    if (!mounted || statsLoading || (role != 'super_admin' && role != 'hr')) return;
+    if (!mounted || !_canViewOrgStats(role)) return;
+    final seq = ++_statsSeq;
+    _lastAutoRefresh = DateTime.now();
     setState(() { statsLoading = true; statsError = null; });
     try {
       final client = Supabase.instance.client;
-      final employees = await client.from('profiles')
-          .select('id').eq('status', 'active').count(CountOption.exact);
-      // Open sessions count represents currently punched-in sessions,
-      // not unique people present or today's attendance total.
-      final openSessions = await client.from('attendance_sessions')
-          .select('id').isFilter('clock_out', null).count(CountOption.exact);
-      int? pending;
-      if (role == 'super_admin') {
-        final approvals = await client.from('profiles')
-            .select('id').eq('status', 'pending').count(CountOption.exact);
-        pending = approvals.count;
-      }
-      int? todayPunches;
-      int? todayLeaves;
-      String? summaryError;
-      // Use local calendar-day boundaries converted to UTC for timestamptz.
       final now = DateTime.now();
       final dayStart = DateTime(now.year, now.month, now.day);
-      final dayEnd = dayStart.add(const Duration(days: 1));
+      final dayEnd = DateTime(now.year, now.month, now.day + 1);
       final today = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-      final punchedIds = <String>{};
-      final leaveIds = <String>{};
-      try {
-        for (var offset = 0; ; offset += 500) {
-          final batch = await client.from('attendance_sessions')
-              .select('user_id')
-              .gte('clock_in', dayStart.toUtc().toIso8601String())
-              .lt('clock_in', dayEnd.toUtc().toIso8601String())
-              .order('clock_in').order('id')
-              .range(offset, offset + 499);
-          for (final r in batch) {
-            if (r['user_id'] != null) punchedIds.add(r['user_id'].toString());
+
+      final openSessionsFuture = client.from('attendance_sessions')
+          .select('id').isFilter('clock_out', null).count(CountOption.exact);
+      final pendingFuture = role == 'super_admin'
+          ? client.from('profiles').select('id').eq('status', 'pending').count(CountOption.exact)
+              .then<int?>((v) => v.count)
+          : Future<int?>.value(null);
+
+      Future<Set<String>?> loadTodayPunches() async {
+        try {
+          final ids = <String>{};
+          for (var offset = 0; ; offset += 500) {
+            final batch = await client.from('attendance_sessions')
+                .select('user_id')
+                .gte('clock_in', dayStart.toUtc().toIso8601String())
+                .lt('clock_in', dayEnd.toUtc().toIso8601String())
+                .order('clock_in').order('id')
+                .range(offset, offset + 499);
+            for (final r in batch) {
+              if (r['user_id'] != null) ids.add(r['user_id'].toString());
+            }
+            if (batch.length < 500) break;
           }
-          if (batch.length < 500) break;
+          return ids;
+        } catch (_) {
+          return null;
         }
-        todayPunches = punchedIds.length;
-      } catch (_) {
-        summaryError = 'Unable to load today’s attendance.';
       }
-      try {
-        for (var offset = 0; ; offset += 500) {
-          final batch = await client.from('leave_requests')
-              .select('employee_id')
-              .eq('status', 'approved')
-              .lte('start_date', today)
-              .gte('end_date', today)
-              .order('employee_id')
-              .range(offset, offset + 499);
-          for (final r in batch) {
-            if (r['employee_id'] != null) leaveIds.add(r['employee_id'].toString());
+
+      Future<Set<String>?> loadTodayLeaves() async {
+        try {
+          final ids = <String>{};
+          for (var offset = 0; ; offset += 500) {
+            final batch = await client.from('leave_requests')
+                .select('employee_id')
+                .eq('status', 'approved')
+                .lte('start_date', today)
+                .gte('end_date', today)
+                .order('employee_id')
+                .range(offset, offset + 499);
+            for (final r in batch) {
+              if (r['employee_id'] != null) ids.add(r['employee_id'].toString());
+            }
+            if (batch.length < 500) break;
           }
-          if (batch.length < 500) break;
+          return ids;
+        } catch (_) {
+          return null;
         }
-        todayLeaves = leaveIds.length;
-      } catch (_) {
-        summaryError = '${summaryError ?? ''} Unable to load approved leave.'.trim();
       }
-      int? absentCount;
-      int? scheduledCount;
-      // Only assess employees with an explicitly assigned shift whose end has passed.
-      // Do not classify unassigned staff or shifts still in progress as absent.
-      try {
-        final shifts = <Map<String, dynamic>>[];
-        for (var offset = 0; ; offset += 500) {
-          final batch = await client.from('shift_assignments')
-              .select('employee_id,work_date,shift_templates(start_time,end_time,grace_minutes)')
-              .eq('work_date', today)
-              .order('employee_id').range(offset, offset + 499);
-          shifts.addAll(List<Map<String, dynamic>>.from(batch));
-          if (batch.length < 500) break;
-        }
-        // Recurring shifts count as assigned shifts on the dashboard as well.
-        final dashboardToday = DateTime.now();
-        await smarthrFillRecurringShifts(client, shifts, from: dashboardToday, to: dashboardToday);
-        final weeklyOff = <String, Set<int>>{};
-        for (var offset = 0; ; offset += 500) {
-          final batch = await client.from('employee_weekly_off')
-              .select('employee_id,weekdays')
-              .order('employee_id').range(offset, offset + 499);
-          for (final r in batch) {
-            weeklyOff[r['employee_id'].toString()] =
-              (r['weekdays'] as List? ?? []).whereType<num>().map((v) => v.toInt()).toSet();
-          }
-          if (batch.length < 500) break;
-        }
-        final branchByEmployee = <String, String?>{};
-        for (var offset = 0; ; offset += 500) {
-          final batch = await client.from('employee_records')
-              .select('user_id,branch_id').order('user_id').range(offset, offset + 499);
-          for (final r in batch) {
-            branchByEmployee[r['user_id'].toString()] = r['branch_id']?.toString();
-          }
-          if (batch.length < 500) break;
-        }
-        final holidayRows = await client.from('holidays')
-            .select('branch_id,is_optional').eq('holiday_date', today);
-        final mandatoryHolidays = holidayRows.where((h) => h['is_optional'] != true).toList();
-        // Reuse this refresh's complete attendance and leave results.
-        // Never calculate absence from a partially failed query.
-        if (todayPunches == null || todayLeaves == null) {
-          throw StateError('Attendance summary unavailable');
-        }
-        final leaveSet = leaveIds;
-        final punchSet = punchedIds;
+
+      Future<Set<String>> loadActiveProfiles() async {
         final activeSet = <String>{};
         for (var offset = 0; ; offset += 500) {
           final batch = await client.from('profiles').select('id')
@@ -588,58 +720,113 @@ class _DashboardPageState extends State<DashboardPage> {
           for (final r in batch) { activeSet.add(r['id'].toString()); }
           if (batch.length < 500) break;
         }
-        var eligible = 0;
-        var absent = 0;
-        for (final shift in shifts) {
-          final id = shift['employee_id']?.toString();
-          if (id == null || !activeSet.contains(id)) continue;
-          if (weeklyOff[id]?.contains(now.weekday) ?? false) continue;
-          if (leaveSet.contains(id)) continue;
-          final branch = branchByEmployee[id];
-          if (mandatoryHolidays.any((h) =>
-              h['branch_id'] == null ||
-              (branch != null && h['branch_id'].toString() == branch))) {
-            continue;
-          }
-          final template = shift['shift_templates'];
-          if (template is! Map) continue;
-          final startParts = template['start_time']?.toString().split(':') ?? [];
-          final endParts = template['end_time']?.toString().split(':') ?? [];
-          if (startParts.length < 2 || endParts.length < 2) continue;
-          final sh = int.tryParse(startParts[0]); final sm = int.tryParse(startParts[1]);
-          final eh = int.tryParse(endParts[0]); final em = int.tryParse(endParts[1]);
-          if (sh == null || sm == null || eh == null || em == null ||
-              sh > 23 || eh > 23 || sm > 59 || em > 59) {
-            continue;
-          }
-          final startAt = DateTime(now.year, now.month, now.day, sh, sm);
-          // Absent = shift already started (plus its grace time) and no punch today.
-          final graceMinutes = int.tryParse('${template['grace_minutes']}') ?? 0;
-          if (now.isBefore(startAt.add(Duration(minutes: graceMinutes)))) continue;
-          eligible++;
-          if (!punchSet.contains(id)) absent++;
-        }
-        scheduledCount = eligible;
-        absentCount = absent;
-      } catch (_) {
-        summaryError = '${summaryError ?? ''} Unable to load shift attendance.'.trim();
+        return activeSet;
       }
-      if (mounted) {
-        setState(() {
-        punchedInToday = todayPunches;
-        approvedLeaveToday = todayLeaves;
-        absentToday = absentCount;
-        scheduledToday = scheduledCount;
-        attendanceSummaryError = summaryError;
-        activeEmployees = employees.count;
+
+      Future<List<Map<String, dynamic>>?> loadTodayAssignments() async {
+        try {
+          final shifts = <Map<String, dynamic>>[];
+          for (var offset = 0; ; offset += 500) {
+            final batch = await client.from('shift_assignments')
+                .select('employee_id,work_date,shift_templates(start_time,end_time,grace_minutes)')
+                .eq('work_date', today)
+                .order('employee_id').range(offset, offset + 499);
+            shifts.addAll(List<Map<String, dynamic>>.from(batch));
+            if (batch.length < 500) break;
+          }
+          return shifts;
+        } catch (_) {
+          return null;
+        }
+      }
+
+      Future<({int? scheduled, int? absent, bool failed})> loadShiftSummary(
+          Set<String>? punchSet, Set<String>? leaveSet, Set<String> activeSet,
+          List<Map<String, dynamic>>? explicitShifts) async {
+        try {
+          if (punchSet == null || leaveSet == null || explicitShifts == null) {
+            return (scheduled: null, absent: null, failed: true);
+          }
+          final shifts = List<Map<String, dynamic>>.from(explicitShifts);
+          final schedule = await smarthrFillRecurringShifts(
+            client, shifts, from: now, to: now, employeeIds: activeSet,
+          );
+          var eligible = 0;
+          var absent = 0;
+          final seenEmployees = <String>{};
+          for (final shift in shifts) {
+            final id = shift['employee_id']?.toString();
+            if (id == null || !activeSet.contains(id) || !seenEmployees.add(id)) continue;
+            if (schedule.isWeeklyOff(id, now)) continue;
+            if (leaveSet.contains(id)) continue;
+            if (schedule.isHoliday(id, now)) continue;
+            final template = shift['shift_templates'];
+            if (template is! Map) continue;
+            final startParts = template['start_time']?.toString().split(':') ?? [];
+            final endParts = template['end_time']?.toString().split(':') ?? [];
+            if (startParts.length < 2 || endParts.length < 2) continue;
+            final sh = int.tryParse(startParts[0]); final sm = int.tryParse(startParts[1]);
+            final eh = int.tryParse(endParts[0]); final em = int.tryParse(endParts[1]);
+            if (sh == null || sm == null || eh == null || em == null ||
+                sh > 23 || eh > 23 || sm > 59 || em > 59) {
+              continue;
+            }
+            final startAt = DateTime(now.year, now.month, now.day, sh, sm);
+            // Absent = shift already started (plus its grace time) and no punch today.
+            final graceMinutes = int.tryParse('${template['grace_minutes']}') ?? 0;
+            if (now.isBefore(startAt.add(Duration(minutes: graceMinutes)))) continue;
+            eligible++;
+            if (!punchSet.contains(id)) absent++;
+          }
+          return (scheduled: eligible, absent: absent, failed: false);
+        } catch (_) {
+          return (scheduled: null, absent: null, failed: true);
+        }
+      }
+
+      final topResults = await Future.wait<dynamic>([
+        openSessionsFuture,
+        pendingFuture,
+        loadTodayPunches(),
+        loadTodayLeaves(),
+        loadActiveProfiles(),
+        loadTodayAssignments(),
+      ]);
+      final openSessions = topResults[0] as PostgrestResponse;
+      final pending = topResults[1] as int?;
+      final punchedIds = topResults[2] as Set<String>?;
+      final leaveIds = topResults[3] as Set<String>?;
+      final activeSet = topResults[4] as Set<String>;
+      final todayAssignments = topResults[5] as List<Map<String, dynamic>>?;
+
+      final summaryParts = <String>[];
+      if (punchedIds == null) summaryParts.add('Unable to load today’s attendance.');
+      if (leaveIds == null) summaryParts.add('Unable to load approved leave.');
+
+      final shiftSummary = await loadShiftSummary(punchedIds, leaveIds, activeSet, todayAssignments);
+      if (shiftSummary.failed && punchedIds != null && leaveIds != null) {
+        summaryParts.add('Unable to load shift attendance.');
+      }
+
+      if (!mounted || seq != _statsSeq) return;
+      final activePunched = punchedIds?.intersection(activeSet);
+      final activeLeaves = leaveIds?.intersection(activeSet);
+      setState(() {
+        punchedInToday = activePunched?.length;
+        approvedLeaveToday = activeLeaves?.length;
+        absentToday = shiftSummary.absent;
+        scheduledToday = shiftSummary.scheduled;
+        attendanceSummaryError = summaryParts.isEmpty ? null : summaryParts.join(' ');
+        activeEmployees = activeSet.length;
         clockedInNow = openSessions.count;
         pendingAccounts = pending;
       });
-      }
     } catch (_) {
-      if (mounted) setState(() { statsError = 'Unable to load some dashboard details. Please refresh.'; });
+      if (mounted && seq == _statsSeq) {
+        setState(() { statsError = 'Unable to load some dashboard details. Please refresh.'; });
+      }
     } finally {
-      if (mounted) setState(() { statsLoading = false; });
+      if (mounted && seq == _statsSeq) setState(() { statsLoading = false; });
     }
   }
 
@@ -656,6 +843,7 @@ class _DashboardPageState extends State<DashboardPage> {
     'Corrections': Icons.edit_calendar_outlined,
     'Manual Punch Out': Icons.edit_note_outlined,
     'Leave': Icons.event_available_outlined,
+    'Comp Off': Icons.account_balance_wallet_outlined,
     'OT': Icons.more_time_outlined,
     'Timesheets': Icons.schedule_outlined,
     'Holidays': Icons.celebration_outlined,
@@ -669,7 +857,7 @@ class _DashboardPageState extends State<DashboardPage> {
   }[m] ?? Icons.dashboard_outlined;
 
   String moduleSubtitle(String m) => {
-    'User Approvals': 'Approve accounts and manage roles',
+    'User Approvals': 'Approve accounts, add HR / Manager & roles',
     'Employees': 'Employee records and status',
     'Organization': 'Branches, departments and designations',
     'Attendance Management': 'Punches, corrections and HR adjustments',
@@ -677,6 +865,7 @@ class _DashboardPageState extends State<DashboardPage> {
     'Corrections': 'Attendance correction requests',
     'Manual Punch Out': 'HR correction for missed punch-out',
     'Leave': 'Leave requests and approvals',
+    'Comp Off': 'Adjust balances, overview & history',
     'OT': 'OT requests',
     'Timesheets': 'Project work hours',
     'Holidays': 'Company holiday calendar',
@@ -687,78 +876,139 @@ class _DashboardPageState extends State<DashboardPage> {
     'Announcements & Events': 'Company announcements and upcoming events',
   }[m] ?? 'Available from your workspace';
 
+  Future<void> _pushAndRefresh(
+    Widget page, {
+    bool reloadStats = true,
+    bool reloadPunch = false,
+    bool reloadPhoto = false,
+  }) async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+    if (!mounted) return;
+    setState(() {
+      if (reloadPhoto) photoRefresh++;
+      if (reloadPunch) punchRefresh++;
+      bellRefresh++;
+    });
+    if (reloadStats) {
+      await loadStats();
+    }
+  }
+
+  Future<void> _openDeferred(
+    Future<void> Function() loadLib,
+    Widget Function() builder, {
+    bool reloadStats = true,
+    bool reloadPunch = false,
+    bool reloadPhoto = false,
+  }) async {
+    if (_openingRoute) return;
+    _openingRoute = true;
+    try {
+      await loadLib();
+    } catch (_) {
+      _openingRoute = false;
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Unable to load screen. Check your connection and try again.')),
+        );
+      }
+      return;
+    }
+    _openingRoute = false;
+    if (!mounted) return;
+    await _pushAndRefresh(
+      builder(),
+      reloadStats: reloadStats,
+      reloadPunch: reloadPunch,
+      reloadPhoto: reloadPhoto,
+    );
+  }
+
   void openModule(String m, String role) {
-    if (m == 'Announcements & Events') { Navigator.push(context, MaterialPageRoute(builder: (_) => AnnouncementsEventsPage(admin: role == 'hr' || role == 'super_admin'))); return; }
-    if (m == 'Helpdesk') { Navigator.push(context, MaterialPageRoute(builder: (_) => HelpdeskPage(admin: role == 'hr' || role == 'super_admin'))); return; }
+    bool canManage(String mod) => canManageModule(role, customModules, mod);
+    if (m == 'Announcements & Events') {
+      _openDeferred(announcements_page.loadLibrary,
+          () => announcements_page.AnnouncementsEventsPage(admin: canManage('Announcements & Events')),
+          reloadStats: false);
+      return;
+    }
+    if (m == 'Helpdesk') {
+      _openDeferred(helpdesk_page.loadLibrary,
+          () => helpdesk_page.HelpdeskPage(admin: canManage('Helpdesk')),
+          reloadStats: false);
+      return;
+    }
     if (m == 'HR Letters' || m == 'My HR Letters') {
-      Navigator.push(context, MaterialPageRoute(builder: (_) => HrLettersPage(admin: role == 'hr' || role == 'super_admin'))); return;
+      _openDeferred(hr_letters_page.loadLibrary,
+          () => hr_letters_page.HrLettersPage(admin: m == 'HR Letters' && canManage('HR Letters')),
+          reloadStats: false);
+      return;
     }
     if (m == 'Attendance Management') {
-      Navigator.push(context, MaterialPageRoute(
-        builder: (_) => AttendanceManagementPage(role: role)));
+      _openDeferred(attendance_mgmt_page.loadLibrary,
+          () => attendance_mgmt_page.AttendanceManagementPage(role: role, canManageOverride: canManage('Attendance Management')),
+          reloadPunch: true);
       return;
     }
     if (m == 'Profile') {
-      Navigator.push(context, MaterialPageRoute(builder: (_) => const EmployeeProfilePage())).then((_) { if (mounted) setState(() => photoRefresh++); });
+      _openDeferred(profile_page.loadLibrary,
+          () => profile_page.EmployeeProfilePage(),
+          reloadStats: true, reloadPhoto: true);
       return;
     }
-    if (m == 'Manual Punch Out' && (role == 'super_admin' || role == 'hr')) {
-      Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminManualCorrectionPage()));
+    if (m == 'Manual Punch Out' && canManage('Attendance Management')) {
+      _openDeferred(manual_corr_page.loadLibrary,
+          () => manual_corr_page.AdminManualCorrectionPage(),
+          reloadPunch: true);
       return;
     }
     if (m == 'Audit Logs' && role == 'super_admin') {
-      Navigator.push(context, MaterialPageRoute(builder: (_) => const AuditLogsPage()));
+      _openDeferred(audit_logs_page.loadLibrary,
+          () => audit_logs_page.AuditLogsPage(),
+          reloadStats: false);
       return;
     }
-    if (m == 'Reports' && (role == 'super_admin' || role == 'hr')) {
-      Navigator.push(context, MaterialPageRoute(
-        builder: (_) => const HrReportsHubPage()));
+    if (m == 'Reports' && canManage('Reports')) {
+      _openDeferred(hr_reports_hub_page.loadLibrary,
+          () => hr_reports_hub_page.HrReportsHubPage(),
+          reloadPunch: true);
       return;
     }
-    final action = m == 'Organization' && (role == 'super_admin' || role == 'hr')
-                                  ? () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OrganizationPage()))
-                                  : m == 'User Approvals' &&
-                                      role == 'super_admin'
-                                  ? () => Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                          builder: (_) =>
-                                              const AdminUsersPage()))
-                                  : m == 'Corrections'
-                                      ? () => Navigator.push(
-                                          context,
-                                          MaterialPageRoute(
-                                              builder: (_) => AttendanceCorrectionsPage(
-                                                  canReview:
-                                                      role == 'super_admin' ||
-                                                          role == 'hr')))
-                                      : m == 'Attendance'
-                                          ? () => Navigator.push(
-                                              context,
-                                              MaterialPageRoute(
-                                                  builder: (_) =>
-                                                      const AttendancePage()))
-                                          : m == 'Leave'
-                                              ? () => Navigator.push(
-                                                  context, MaterialPageRoute(builder: (_) => LeavePage(canReview: role == 'super_admin' || role == 'hr')))
-                                              : m == 'OT'
-                                                  ? () => Navigator.push(context, MaterialPageRoute(builder: (_) => OvertimePage(canReview: role == 'super_admin' || role == 'hr')))
-                                                  : m == 'Timesheets'
-                                                      ? () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TimesheetsPage()))
-                                                      : m == 'Holidays'
-                                                          ? () => Navigator.push(context, MaterialPageRoute(builder: (_) => HolidaysPage(canManage: role == 'super_admin' || role == 'hr')))
-                                                          : m == 'Shifts'
-                                                              ? () => Navigator.push(context, MaterialPageRoute(builder: (_) => ShiftsPage(canManage: role == 'super_admin' || role == 'hr')))
-                                                              : m == 'Payroll' || m == 'Payslips'
-                                      ? () => Navigator.push(context, MaterialPageRoute(builder: (_) => PayrollPage(admin: m == 'Payroll', canDistributeSalary: role == 'super_admin')))
-                                  : m == 'Employees' && (role == 'super_admin' || role == 'hr')
-                                                                  ? () => Navigator.push(context, MaterialPageRoute(builder: (_) => const EmployeesPage()))
-                                                                  : null;
+    if (m == 'Comp Off' && canManage('Comp Off')) {
+      _openDeferred(comp_off_overview_page.loadLibrary,
+          () => comp_off_overview_page.HrCompOffBalanceOverviewPage());
+      return;
+    }
+    final action = m == 'Organization' && canManage('Organization')
+        ? () => _openDeferred(organization_page.loadLibrary, () => organization_page.OrganizationPage())
+        : m == 'User Approvals' && role == 'super_admin'
+            ? () => _openDeferred(admin_users_page.loadLibrary, () => admin_users_page.AdminUsersPage())
+            : m == 'Corrections'
+                ? () => _openDeferred(att_corr_page.loadLibrary, () => att_corr_page.AttendanceCorrectionsPage(canReview: canManage('Attendance Management')), reloadPunch: true)
+                : m == 'Attendance'
+                    ? () => _openDeferred(attendance_page.loadLibrary, () => attendance_page.AttendancePage(), reloadPunch: true)
+                    : m == 'Leave'
+                        ? () => _openDeferred(leave_page.loadLibrary, () => leave_page.LeavePage(canReview: canManage('Leave'), canManageCompOff: canManage('Comp Off')))
+                        : m == 'OT'
+                            ? () => _openDeferred(overtime_page.loadLibrary, () => overtime_page.OvertimePage(canReview: canManage('OT')), reloadStats: false)
+                            : m == 'Timesheets'
+                                ? () => _openDeferred(timesheets_page.loadLibrary, () => timesheets_page.TimesheetsPage(), reloadStats: false)
+                                : m == 'Holidays'
+                                    ? () => _openDeferred(holidays_page.loadLibrary, () => holidays_page.HolidaysPage(canManage: canManage('Holidays')))
+                                    : m == 'Shifts'
+                                        ? () => _openDeferred(shifts_page.loadLibrary, () => shifts_page.ShiftsPage(canManage: canManage('Shifts')))
+                                        : m == 'Payroll' && canManage('Payroll')
+                                            ? () => _openDeferred(payroll_page.loadLibrary, () => payroll_page.PayrollPage(admin: true, canDistributeSalary: role == 'super_admin'), reloadStats: false)
+                                            : m == 'Payslips'
+                                                ? () => _openDeferred(payroll_page.loadLibrary, () => payroll_page.PayrollPage(admin: false, canDistributeSalary: false), reloadStats: false)
+                                                : m == 'Employees' && canManage('Employees')
+                                                    ? () => _openDeferred(employees_page.loadLibrary, () => employees_page.EmployeesPage(canManageHrLetters: canManage('HR Letters'), canManageReports: canManage('Reports')))
+                                                    : null;
     if (action != null) {
       action();
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('$m is not available for this role yet.')),
+        SnackBar(content: Text('$m is not available for your account access.')),
       );
     }
   }
@@ -817,19 +1067,9 @@ class _DashboardPageState extends State<DashboardPage> {
     final role = profile?['role']?.toString() ?? 'unknown';
     final active = profile?['status'] == 'active';
     final admin = role == 'super_admin';
-    final hr = role == 'hr';
-    final manager = role == 'manager';
-    final modules = admin
-        ? ['User Approvals','Employees','Organization','Attendance Management',
-           'Leave','OT','Timesheets','Holidays','Payroll','Shifts','Reports','Audit Logs','HR Letters','Helpdesk','Announcements & Events']
-        : hr
-            ? ['Employees','Organization','Attendance Management','Leave',
-               'OT','Timesheets','Holidays','Payroll','Reports','HR Letters','Helpdesk','Announcements & Events']
-            : manager
-                ? ['Team','Attendance Management','Leave','OT',
-                   'Timesheets','Holidays','Reports','Announcements & Events']
-                : ['Attendance Management','Leave','OT','Timesheets',
-                   'Holidays','Payslips','Profile','My HR Letters','Helpdesk','Announcements & Events'];
+    final showOrgOverview = _canViewOrgStats(role);
+    final showApprovals = _canOpenApprovalCenter(role);
+    final modules = resolveDashboardModules(role, customModules);
 
     Widget moduleTile(String m) {
       final palette = <Color>[
@@ -866,11 +1106,18 @@ class _DashboardPageState extends State<DashboardPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Image.asset('assets/images/smarthr_logo_light.png', width: 168, height: 44, fit: BoxFit.contain),
+        title: Image.asset('assets/images/smarthr_logo_light.png', width: 168, height: 44, cacheWidth: 360, fit: BoxFit.contain),
         actions: [
           if (active)
-            SmartHrNotificationBell(admin: admin || hr),
-          if (active && (admin || hr))
+            SmartHrNotificationBell(
+              admin: showApprovals,
+              canHrLetters: canManageModule(role, customModules, 'HR Letters'),
+              canHelpdesk: canManageModule(role, customModules, 'Helpdesk'),
+              canAnnouncements: canManageModule(role, customModules, 'Announcements & Events'),
+              canAttendance: canManageModule(role, customModules, 'Attendance Management'),
+              refreshTick: bellRefresh,
+            ),
+          if (active && showApprovals)
             IconButton(
               tooltip: 'Approval Center',
               icon: Badge(
@@ -879,11 +1126,10 @@ class _DashboardPageState extends State<DashboardPage> {
                 label: Text('${pendingAccounts ?? 0}'),
                 child: const Icon(Icons.fact_check_outlined),
               ),
-              onPressed: () => Navigator.push(context,
-                MaterialPageRoute(builder: (_) => const HrApprovalInboxPage())),
+              onPressed: () => _openDeferred(hr_approval_inbox_page.loadLibrary, () => hr_approval_inbox_page.HrApprovalInboxPage()),
             ),
           IconButton(tooltip: 'Refresh dashboard', onPressed: loading ? null : () {
-            load();
+            _refreshDashboard();
           }, icon: const Icon(Icons.refresh)),
           IconButton(tooltip: 'Sign out',
             onPressed: () async { _employeeTheme.value = false; await Supabase.instance.client.auth.signOut(); },
@@ -900,7 +1146,7 @@ class _DashboardPageState extends State<DashboardPage> {
                   gradient: const LinearGradient(colors: [Color(0xFF06356C), Color(0xFF096CC9)]),
                 ),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)), child: Image.asset('assets/images/smarthr_logo.png', width: 174, height: 58, fit: BoxFit.contain)),
+                  Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)), child: Image.asset('assets/images/smarthr_logo.png', width: 174, height: 58, cacheWidth: 360, fit: BoxFit.contain)),
                   const SizedBox(height: 12),
                   Text('${profile?['full_name'] ?? 'Team'}', maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -967,7 +1213,7 @@ class _DashboardPageState extends State<DashboardPage> {
                           gradient: const LinearGradient(colors: [Color(0xFF06356C), Color(0xFF096CC9)]),
                         ),
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)), child: Image.asset('assets/images/smarthr_logo.png', width: 174, height: 58, fit: BoxFit.contain)),
+                          Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)), child: Image.asset('assets/images/smarthr_logo.png', width: 174, height: 58, cacheWidth: 360, fit: BoxFit.contain)),
                           const SizedBox(height: 10),
                           Text(role.replaceAll('_', ' ').toUpperCase(),
                             style: const TextStyle(color: Color(0xFFD9E8FF), fontSize: 11,
@@ -993,7 +1239,12 @@ class _DashboardPageState extends State<DashboardPage> {
                       const SmartHrCopyrightFooter(onDark: true),
                     ]),
                   )),
-                  Expanded(child: ListView(padding: const EdgeInsets.all(18), children: [
+                  Expanded(child: RefreshIndicator(
+                    onRefresh: () => _refreshDashboard(),
+                    child: ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.all(18),
+                      children: [
                     Container(
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
@@ -1031,9 +1282,12 @@ class _DashboardPageState extends State<DashboardPage> {
                       ]),
                     ),
                     const SizedBox(height: 14),
-                    const DashboardPunchCard(),
+                    DashboardPunchCard(
+                      refreshTick: punchRefresh,
+                      onAttendanceChanged: loadStats,
+                    ),
                     const SizedBox(height: 20),
-                    if (admin || hr) Row(children: [
+                    if (showOrgOverview) Row(children: [
                       const Icon(Icons.dashboard_customize_rounded, color: Color(0xFF0756B8), size: 23),
                       const SizedBox(width: 10),
                       Expanded(child: Text('Organization overview',
@@ -1042,7 +1296,7 @@ class _DashboardPageState extends State<DashboardPage> {
                         fontSize: 11, fontWeight: FontWeight.w800)),
                     ]),
                     const SizedBox(height: 8),
-                    if (admin || hr) ...[
+                    if (showOrgOverview) ...[
                       if (statsLoading) const LinearProgressIndicator(),
                       if (statsError != null) Text(statsError!,
                         style: TextStyle(color: Theme.of(context).colorScheme.error)),
@@ -1051,27 +1305,32 @@ class _DashboardPageState extends State<DashboardPage> {
                           style: TextStyle(color: Theme.of(context).colorScheme.error)),
                       LayoutBuilder(builder: (context, size) {
                         final cols = size.maxWidth >= 1050 ? 4 : (size.maxWidth >= 650 ? 3 : (size.maxWidth >= 360 ? 2 : 1));
-                        return GridView.count(
-                          crossAxisCount: cols,
+                        final statCards = <Widget>[
+                          statCard('Active employees', activeEmployees?.toString() ?? '—',
+                            Icons.groups_rounded, const Color(0xFF1265C8)),
+                          statCard('Punched in today', punchedInToday?.toString() ?? '—',
+                            Icons.how_to_reg_rounded, const Color(0xFF059C5D)),
+                          statCard('On approved leave', approvedLeaveToday?.toString() ?? '—',
+                            Icons.event_available_rounded, const Color(0xFF8138D5)),
+                          statCard('Absent (no punch)', absentToday?.toString() ?? '—',
+                            Icons.person_off_rounded, const Color(0xFFDD315C)),
+                          statCard('Open punch sessions', clockedInNow?.toString() ?? '—',
+                            Icons.timer_outlined, const Color(0xFF008F9A)),
+                          statCard('Pending approvals',
+                            admin ? (pendingAccounts?.toString() ?? '—') : 'Admin only',
+                            Icons.pending_actions_rounded, const Color(0xFFE18A07)),
+                        ];
+                        return GridView.builder(
+                          itemCount: statCards.length,
                           shrinkWrap: true,
                           physics: const NeverScrollableScrollPhysics(),
-                          crossAxisSpacing: 12, mainAxisSpacing: 12,
-                          childAspectRatio: cols == 1 ? 5.5 : (cols == 2 ? 2.45 : (cols == 3 ? 2.15 : 1.95)),
-                          children: [
-                            statCard('Active employees', activeEmployees?.toString() ?? '—',
-                              Icons.groups_rounded, const Color(0xFF1265C8)),
-                            statCard('Punched in today', punchedInToday?.toString() ?? '—',
-                              Icons.how_to_reg_rounded, const Color(0xFF059C5D)),
-                            statCard('On approved leave', approvedLeaveToday?.toString() ?? '—',
-                              Icons.event_available_rounded, const Color(0xFF8138D5)),
-                            statCard('Absent (no punch)', absentToday?.toString() ?? '—',
-                              Icons.person_off_rounded, const Color(0xFFDD315C)),
-                            statCard('Open punch sessions', clockedInNow?.toString() ?? '—',
-                              Icons.timer_outlined, const Color(0xFF008F9A)),
-                            statCard('Pending approvals',
-                              admin ? (pendingAccounts?.toString() ?? '—') : 'Admin only',
-                              Icons.pending_actions_rounded, const Color(0xFFE18A07)),
-                          ],
+                          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: cols,
+                            crossAxisSpacing: 12,
+                            mainAxisSpacing: 12,
+                            mainAxisExtent: cols == 1 ? 84 : 108,
+                          ),
+                          itemBuilder: (_, i) => statCards[i],
                         );
                       }),
                       const SizedBox(height: 8),
@@ -1080,9 +1339,7 @@ class _DashboardPageState extends State<DashboardPage> {
                         child: TextButton.icon(
                           icon: const Icon(Icons.list_alt_outlined),
                           label: const Text('Employee-wise attendance details'),
-                          onPressed: () => Navigator.push(context,
-                            MaterialPageRoute(builder: (_) =>
-                              const HrDailyAttendanceDetailsPage())),
+                          onPressed: () => _openDeferred(daily_att_details_page.loadLibrary, () => daily_att_details_page.HrDailyAttendanceDetailsPage(), reloadPunch: true),
                         ),
                       ),
                       const Padding(
@@ -1116,7 +1373,31 @@ class _DashboardPageState extends State<DashboardPage> {
                               ]);
                       }),
                       const SizedBox(height: 18),
+                      _CorporateShiftPanel(
+                        openShifts: () => openModule('Shifts', role),
+                        openAttendance: () => openModule('Attendance Management', role),
+                        punchedIn: punchedInToday,
+                        openSessions: clockedInNow,
+                        absentAfterShift: absentToday,
+                      ),
+                      const SizedBox(height: 20),
+                    ],
+                    if (showOrgOverview || showApprovals) ...[
                       LayoutBuilder(builder: (context, bounds) {
+                        final approvalTarget = admin
+                            ? 'User Approvals'
+                            : canManageModule(role, customModules, 'Leave')
+                                ? 'Leave'
+                                : canManageModule(role, customModules, 'OT')
+                                    ? 'OT'
+                                    : 'Attendance Management';
+                        final approvalLabel = admin
+                            ? 'Open user approvals'
+                            : approvalTarget == 'Leave'
+                                ? 'Open leave requests'
+                                : approvalTarget == 'OT'
+                                    ? 'Open OT requests'
+                                    : 'Open attendance management';
                         final approvals = _CorporateActionPanel(
                           title: 'Pending approvals',
                           icon: Icons.fact_check_outlined,
@@ -1125,9 +1406,8 @@ class _DashboardPageState extends State<DashboardPage> {
                               ? 'Employee registrations awaiting review'
                               : 'Review leave and OT requests',
                           count: admin ? pendingAccounts : null,
-                          actionLabel: admin ? 'Open user approvals' : 'Open leave requests',
-                          onPressed: () => openModule(
-                            admin ? 'User Approvals' : 'Leave', role),
+                          actionLabel: approvalLabel,
+                          onPressed: () => openModule(approvalTarget, role),
                         );
                         final notifications = _CorporateActionPanel(
                           title: 'Notifications',
@@ -1136,10 +1416,16 @@ class _DashboardPageState extends State<DashboardPage> {
                           caption: 'Your latest HR and attendance updates',
                           count: null,
                           actionLabel: 'View my notifications',
-                          onPressed: () => Navigator.push(
-                            context,
-                            MaterialPageRoute(builder: (_) =>
-                              const SmartHrNotificationPage()),
+                          onPressed: () => _openDeferred(
+                            notif_page.loadLibrary,
+                            () => notif_page.SmartHrNotificationPage(
+                              admin: showApprovals,
+                              canHrLetters: canManageModule(role, customModules, 'HR Letters'),
+                              canHelpdesk: canManageModule(role, customModules, 'Helpdesk'),
+                              canAnnouncements: canManageModule(role, customModules, 'Announcements & Events'),
+                              canAttendance: canManageModule(role, customModules, 'Attendance Management'),
+                            ),
+                            reloadStats: false,
                           ),
                         );
                         if (bounds.maxWidth < 700) {
@@ -1156,14 +1442,6 @@ class _DashboardPageState extends State<DashboardPage> {
                           ],
                         );
                       }),
-                      const SizedBox(height: 18),
-                      _CorporateShiftPanel(
-                        openShifts: () => openModule('Shifts', role),
-                        openAttendance: () => openModule('Attendance Management', role),
-                        punchedIn: punchedInToday,
-                        openSessions: clockedInNow,
-                        absentAfterShift: absentToday,
-                      ),
                       const SizedBox(height: 20),
                     ],
                     Text('Quick Access', style: Theme.of(context).textTheme.titleLarge?.copyWith(
@@ -1179,7 +1457,7 @@ class _DashboardPageState extends State<DashboardPage> {
                         mainAxisExtent: 112),
                       itemBuilder: (context, index) => moduleTile(modules[index]),
                     ),
-                  ])),
+                  ]))),
                 ]);
               }),
     );

@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:pdf/pdf.dart';
-import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
-import 'smarthr_pdf_style.dart';
+import 'employee_code_lookup.dart';
+import 'smarthr_error_messages.dart';
+import 'smarthr_payslip_pdf.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class SalaryEmailPage extends StatefulWidget {
@@ -30,17 +30,38 @@ class _SalaryEmailPageState extends State<SalaryEmailPage> {
     try {
       final r=await db.functions.invoke('salary-email',body:{'mode':'list','run_id':runId});
       final data=r.data as Map;
-      if(mounted) setState(() { rows=List<Map<String,dynamic>>.from(data['items'] as List); configured=data['configured']==true; loaded=true; });
+      final rawItems = List<Map<String,dynamic>>.from(data['items'] as List);
+      final enriched = await attachPayslipBreakupDetails(db, rawItems, month);
+      if(mounted) setState(() { rows=enriched; configured=data['configured']==true; loaded=true; });
     } catch (_) {
       try {
-        final items=await db.from('payroll_items').select('*').eq('run_id',runId).order('id');
-        final preview=<Map<String,dynamic>>[];
-        for(final item in items){
-          final person=await db.from('profiles').select('full_name').eq('id',item['employee_id']).maybeSingle();
-          final record=await db.from('employee_records').select('employee_code').eq('user_id',item['employee_id']).maybeSingle();
-          preview.add({...item,'name':person?['full_name']??'Employee','employee_code':record?['employee_code'],'status':'unknown','eligible':false});
+        final items = await db.from('payroll_items').select('*').eq('run_id', runId).order('id').limit(10000);
+        final empIds = items.map((e) => '${e['employee_id'] ?? ''}').where((s) => s.isNotEmpty).toSet().toList();
+        final names = <String, String>{};
+        final codes = <String, dynamic>{};
+        if (empIds.isNotEmpty) {
+          final pBatches = <Future<List<Map<String, dynamic>>>>[];
+          final rBatches = <Future<List<Map<String, dynamic>>>>[];
+          for (var i = 0; i < empIds.length; i += 100) {
+            final chunk = empIds.skip(i).take(100).toList();
+            pBatches.add(db.from('profiles').select('id,full_name').inFilter('id', chunk).then((v) => List<Map<String, dynamic>>.from(v)));
+            rBatches.add(db.from('employee_records').select('user_id,employee_code').inFilter('user_id', chunk).then((v) => List<Map<String, dynamic>>.from(v)));
+          }
+          final res = await Future.wait([Future.wait(pBatches), Future.wait(rBatches)]);
+          for (final b in res[0]) { for (final p in b) { names['${p['id']}'] = '${p['full_name'] ?? 'Employee'}'; } }
+          for (final b in res[1]) { for (final r in b) { codes['${r['user_id']}'] = r['employee_code']; } }
         }
-        if(mounted) setState(() {rows=preview;configured=false;loaded=true;});
+        final preview = <Map<String, dynamic>>[
+          for (final item in items) {
+            ...item,
+            'name': names['${item['employee_id']}'] ?? 'Employee',
+            'employee_code': codes['${item['employee_id']}'],
+            'status': 'unknown',
+            'eligible': false,
+          }
+        ];
+        final enrichedPreview = await attachPayslipBreakupDetails(db, preview, month);
+        if(mounted) setState(() {rows=enrichedPreview;configured=false;loaded=true;});
       } catch (_) {if(mounted) setState(()=>message='Salary details are unavailable. Please try again.');}
     }
     finally {if(mounted) setState(()=>busy=false);}
@@ -87,20 +108,34 @@ class _SalaryEmailPageState extends State<SalaryEmailPage> {
     } catch(_){if(mounted)setState(()=>message='Unable to load payroll months. Please try again.');}
   }
   Future<void> previewPayslip(Map<String,dynamic> r) async {
-    final pdf=pw.Document();
-    pdf.addPage(pw.MultiPage(pageFormat:PdfPageFormat.a4,margin:const pw.EdgeInsets.all(30),footer:SmartHrPdfStyle.footer,build:(_)=>[
-      SmartHrPdfStyle.header('Salary Payslip',subtitle:monthLabel),pw.SizedBox(height:20),
-      SmartHrPdfStyle.section('Employee Details'),pw.SizedBox(height:8),
-      pw.Text('Employee: ${r['name']}'),pw.Text('Employee ID: ${r['employee_code']??'Not assigned'}'),pw.SizedBox(height:18),
-      SmartHrPdfStyle.listTable(headers:['Particulars','Amount (INR)'],rows:[
-        for(final e in {'Basic salary':'basic','HRA':'hra','Allowances':'allowances','Bonus':'bonus','Incentive':'incentive','Arrears':'arrears','Overtime':'overtime_pay','Gross salary':'gross','Total deductions':'deductions'}.entries) [e.key,money(r[e.value])],
-      ]),pw.SizedBox(height:18),SmartHrPdfStyle.amountBand('Net Salary (Payable)',money(r['net'])),pw.SizedBox(height:12),pw.Text('Approved payroll. This document is not proof of bank transfer.'),
-    ]));
     try {
-      final bytes=await pdf.save();
+      final code = '${r['employee_code'] ?? ''}'.trim();
+      final bytes = await buildSmartHrPayslipPdfBytes(
+        item: r,
+        employeeName: '${r['name'] ?? 'Employee'}',
+        employeeCode: code.isEmpty ? 'Not assigned' : code,
+        payMonth: month,
+        paymentConfirmed: r['paid'] == true,
+      );
       if(!mounted)return;
       await Navigator.push(context,MaterialPageRoute(builder:(_)=>Scaffold(appBar:AppBar(title:const Text('Payslip Preview')),body:PdfPreview(build:(_)=>bytes,canChangePageFormat:false,canChangeOrientation:false))));
-    } catch(_){if(mounted)setState(()=>message='Unable to open payslip. Please try again.');}
+    } catch(e){if(mounted)setState(()=>message='Unable to open payslip: ${smartHrErrorMessage(e)}');}
+  }
+  Future<void> downloadPayslip(Map<String,dynamic> r) async {
+    try {
+      final code = '${r['employee_code'] ?? ''}'.trim();
+      final bytes = await buildSmartHrPayslipPdfBytes(
+        item: r,
+        employeeName: '${r['name'] ?? 'Employee'}',
+        employeeCode: code.isEmpty ? 'Not assigned' : code,
+        payMonth: month,
+        paymentConfirmed: r['paid'] == true,
+      );
+      await Printing.sharePdf(
+        bytes: bytes,
+        filename: 'smarthr_payslip_${safeEmployeeCodeFilename(code.isEmpty ? 'EMP' : code)}_$month.pdf',
+      );
+    } catch(e){if(mounted)setState(()=>message='Unable to download payslip: ${smartHrErrorMessage(e)}');}
   }
   Widget metric(String title,String value,IconData icon,Color color)=>SizedBox(width:165,child:Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Icon(icon,color:color),const SizedBox(height:8),Text(title),Text(value,style:TextStyle(fontSize:24,fontWeight:FontWeight.bold,color:color))]))));
   String count(String status)=>configured?rows.where((r)=>r['status']==status).length.toString():'—';
@@ -123,7 +158,11 @@ class _SalaryEmailPageState extends State<SalaryEmailPage> {
       const SizedBox(height:12),
       Wrap(spacing:24,runSpacing:8,children:[Text('Gross: ${money(r['gross'])}'),Text('Deductions: ${money(r['deductions'])}'),Text('Net: ${money(r['net'])}',style:const TextStyle(fontWeight:FontWeight.bold))]),
       const SizedBox(height:10),
-      Wrap(spacing:8,children:[OutlinedButton.icon(onPressed:busy?null:()=>previewPayslip(r),icon:const Icon(Icons.picture_as_pdf_outlined),label:const Text('View payslip')),TextButton(onPressed:busy||!eligible(r)?null:()=>send([r]),child:Text(r['status']=='failed'?'Resend':'Send'))]),
+      Wrap(spacing:8,runSpacing:8,children:[
+        OutlinedButton.icon(onPressed:busy?null:()=>previewPayslip(r),icon:const Icon(Icons.visibility_outlined),label:const Text('View payslip')),
+        OutlinedButton.icon(onPressed:busy?null:()=>downloadPayslip(r),icon:const Icon(Icons.picture_as_pdf_outlined),label:const Text('Download PDF')),
+        TextButton(onPressed:busy||!eligible(r)?null:()=>send([r]),child:Text(r['status']=='failed'?'Resend':'Send')),
+      ]),
     ]))),
     ExpansionTile(title:const Text('More information'),children:[const Padding(padding:EdgeInsets.all(12),child:Text('Record completed bank payments in Salary Payment Management before sending. Sending status may require manual reconciliation; do not resend uncertain deliveries. Sent means accepted by the email service, not confirmed inbox delivery. Select another month from Payroll.'))]),
   ]));

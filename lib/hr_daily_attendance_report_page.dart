@@ -30,6 +30,7 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
   String? error;
   String branch = 'all', department = 'all', shift = 'all', status = 'All', search = '';
   final searchInput = TextEditingController();
+  final _tableHorizontalController = ScrollController();
   int pageIndex = 0;
   int pageSize = 50;
   final Set<String> selectedEmployeeIds = {};
@@ -38,7 +39,7 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
   @override
   void initState() { super.initState(); load(); }
   @override
-  void dispose() { searchInput.dispose(); super.dispose(); }
+  void dispose() { searchInput.dispose(); _tableHorizontalController.dispose(); super.dispose(); }
   String get dateKey => '${day.year}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
   String label(List<Map<String,dynamic>> options, Object? id) {
     for (final r in options) { if (r['id']?.toString() == id?.toString()) return r['name']?.toString() ?? 'Unassigned'; }
@@ -57,10 +58,10 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
     if (h == null || m == null) return '--';
     return '${h % 12 == 0 ? 12 : h % 12}:${m.toString().padLeft(2,'0')} ${h >= 12 ? 'PM' : 'AM'}';
   }
-  Future<List<Map<String,dynamic>>> allRows(String table, String fields) async {
+  Future<List<Map<String,dynamic>>> allRows(String table, String fields, String orderColumn) async {
     final result = <Map<String,dynamic>>[];
     for (var offset = 0; ; offset += 500) {
-      final batch = await db.from(table).select(fields).range(offset, offset + 499);
+      final batch = await db.from(table).select(fields).order(orderColumn).range(offset, offset + 499);
       result.addAll(List<Map<String,dynamic>>.from(batch));
       if (batch.length < 500) break;
     }
@@ -70,49 +71,76 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
     if (!mounted) return;
     setState(() { loading = true; error = null; });
     try {
-      final profiles = await allRows('profiles', 'id,full_name,status');
-      final records = await allRows('employee_records', 'user_id,employee_code,branch_id,department_id');
-      final units = await Future.wait([allRows('branches', 'id,name'), allRows('departments', 'id,name')]);
-      final assignments = <String,Map<String,dynamic>>{for (final r in records) r['user_id'].toString(): r};
       final start = DateTime(day.year,day.month,day.day).toUtc();
       final end = DateTime(day.year,day.month,day.day + 1).toUtc();
-      final punches = <Map<String,dynamic>>[];
-      for (var offset = 0; ; offset += 500) {
-        final batch = await db.from('attendance_sessions').select('user_id,clock_in,clock_out')
-            .gte('clock_in',start.toIso8601String()).lt('clock_in',end.toIso8601String())
-            .order('clock_in').range(offset,offset+499);
-        punches.addAll(List<Map<String,dynamic>>.from(batch));
-        if (batch.length < 500) break;
-      }
       final previousDay = DateTime(day.year, day.month, day.day - 1);
       final previousKey = smarthrDateKey(previousDay);
-      final allShifts = <Map<String,dynamic>>[];
-      for (var offset = 0; ; offset += 500) {
-        final batch = await db.from('shift_assignments')
-            .select('employee_id,work_date,shift_templates(start_time,end_time,grace_minutes)')
-            .gte('work_date',previousKey).lte('work_date',dateKey)
-            .order('work_date').order('employee_id').range(offset,offset+499);
-        allShifts.addAll(List<Map<String,dynamic>>.from(batch));
-        if (batch.length < 500) break;
+
+      Future<List<Map<String, dynamic>>> loadPunches() async {
+        final punches = <Map<String, dynamic>>[];
+        for (var offset = 0; ; offset += 500) {
+          final batch = await db.from('attendance_sessions').select('user_id,clock_in,clock_out')
+              .gte('clock_in', start.toIso8601String()).lt('clock_in', end.toIso8601String())
+              .order('clock_in').order('id').range(offset, offset + 499);
+          punches.addAll(List<Map<String, dynamic>>.from(batch));
+          if (batch.length < 500) break;
+        }
+        return punches;
       }
+
+      Future<List<Map<String, dynamic>>> loadShifts() async {
+        final allShifts = <Map<String, dynamic>>[];
+        for (var offset = 0; ; offset += 500) {
+          final batch = await db.from('shift_assignments')
+              .select('employee_id,work_date,shift_templates(start_time,end_time,grace_minutes)')
+              .gte('work_date', previousKey).lte('work_date', dateKey)
+              .order('work_date').order('employee_id').range(offset, offset + 499);
+          allShifts.addAll(List<Map<String, dynamic>>.from(batch));
+          if (batch.length < 500) break;
+        }
+        return allShifts;
+      }
+
+      Future<List<Map<String, dynamic>>> loadLeaves() async {
+        final leave = <Map<String, dynamic>>[];
+        for (var offset = 0; ; offset += 500) {
+          final batch = await db.from('leave_requests').select('employee_id,leave_type,start_date,end_date')
+              .eq('status', 'approved').lte('start_date', dateKey).gte('end_date', dateKey)
+              .order('employee_id').range(offset, offset + 499);
+          leave.addAll(List<Map<String, dynamic>>.from(batch));
+          if (batch.length < 500) break;
+        }
+        return leave;
+      }
+
+      final fetched = await Future.wait<List<Map<String, dynamic>>>([
+        allRows('profiles', 'id,full_name,status', 'id'),
+        allRows('employee_records', 'user_id,employee_code,branch_id,department_id', 'user_id'),
+        allRows('branches', 'id,name', 'name'),
+        allRows('departments', 'id,name', 'name'),
+        loadPunches(),
+        loadShifts(),
+        loadLeaves(),
+        allRows('leave_type_policy', 'leave_type,is_paid', 'leave_type'),
+      ]);
+
+      final profiles = fetched[0];
+      final records = fetched[1];
+      final branchList = fetched[2];
+      final deptList = fetched[3];
+      final punches = fetched[4];
+      final allShifts = fetched[5];
+      final leave = fetched[6];
+      final leavePolicies = fetched[7];
+
+      final assignments = <String,Map<String,dynamic>>{for (final r in records) r['user_id'].toString(): r};
+      final activeIds = profiles.where((p) => p['status']?.toString() == 'active').map((p) => p['id'].toString()).toSet();
       // Recurring shifts (employee_default_shifts) use the same effective-shift
       // resolution as every other attendance/payroll screen. Weekly offs and
       // holidays get no shift row and are labelled below.
-      final schedule = await smarthrFillRecurringShifts(db, allShifts, from: previousDay, to: day);
+      final schedule = await smarthrFillRecurringShifts(db, allShifts, from: previousDay, to: day, employeeIds: activeIds);
       final shifts = allShifts.where((s) => (s['work_date']?.toString() ?? '').startsWith(dateKey)).toList();
       final previousShifts = allShifts.where((s) => (s['work_date']?.toString() ?? '').startsWith(previousKey)).toList();
-      // Only HR-approved leave requests affect the daily attendance status.
-      // Paid leave is shown as On Leave; approved unpaid leave remains an
-      // absence on an assigned working day (LOP), not On Leave.
-      final leave = <Map<String,dynamic>>[];
-      for (var offset = 0; ; offset += 500) {
-        final batch = await db.from('leave_requests').select('employee_id,leave_type,start_date,end_date')
-            .eq('status','approved').lte('start_date',dateKey).gte('end_date',dateKey)
-            .range(offset,offset+499);
-        leave.addAll(List<Map<String,dynamic>>.from(batch));
-        if (batch.length < 500) break;
-      }
-      final leavePolicies = await allRows('leave_type_policy', 'leave_type,is_paid');
       final paidLeaveTypes = leavePolicies
           .where((r) => r['is_paid'] == true)
           .map((r) => r['leave_type'].toString())
@@ -179,7 +207,7 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
         });
       }
       result.sort((a,b) => a['name'].toString().compareTo(b['name'].toString()));
-      if (mounted) setState(() { rows=result; branches=units[0]; departments=units[1]; });
+      if (mounted) setState(() { rows=result; branches=branchList; departments=deptList; });
     } catch (e) { if (mounted) setState(() => error=smartHrErrorMessage(e)); }
     finally { if (mounted) setState(() => loading=false); }
   }
@@ -224,14 +252,20 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
       }
     } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Export failed: ${smartHrErrorMessage(e)}'))); }
   }
-  Widget dropdown(String title,String selected,List<String> choices,ValueChanged<String?> changed) => DropdownButtonFormField<String>(
-    key: ValueKey('$title-$selected'), initialValue:selected, isExpanded:true,
-    decoration:InputDecoration(labelText:title,filled:true,fillColor:Colors.white,border:OutlineInputBorder(borderRadius:BorderRadius.circular(12))),
-    items:choices.map((s)=>DropdownMenuItem(value:s,child:Text(s=='all'?'All Shifts':s,overflow:TextOverflow.ellipsis))).toList(),onChanged:changed);
-  Widget unitDropdown(String title,String value,List<Map<String,dynamic>> options,ValueChanged<String?> changed) => DropdownButtonFormField<String>(
-    key:ValueKey('$title-$value'),initialValue:value,isExpanded:true,
-    decoration:InputDecoration(labelText:title,filled:true,fillColor:Colors.white,border:OutlineInputBorder(borderRadius:BorderRadius.circular(12))),
-    items:[DropdownMenuItem(value:'all',child:Text('All $title')), ...options.map((r)=>DropdownMenuItem(value:r['id'].toString(),child:Text(r['name']?.toString() ?? 'Unnamed',overflow:TextOverflow.ellipsis)))],onChanged:changed);
+  Widget dropdown(String title,String selected,List<String> choices,ValueChanged<String?> changed) {
+    final safeValue = choices.contains(selected) ? selected : 'all';
+    return DropdownButtonFormField<String>(
+      key: ValueKey('$title-$safeValue-${choices.length}'), initialValue:safeValue, isExpanded:true,
+      decoration:InputDecoration(labelText:title,filled:true,fillColor:Colors.white,border:OutlineInputBorder(borderRadius:BorderRadius.circular(12))),
+      items:choices.map((s)=>DropdownMenuItem(value:s,child:Text(s=='all'?'All Shifts':s,overflow:TextOverflow.ellipsis))).toList(),onChanged:changed);
+  }
+  Widget unitDropdown(String title,String value,List<Map<String,dynamic>> options,ValueChanged<String?> changed) {
+    final safeValue = (value == 'all' || options.any((r) => r['id'].toString() == value)) ? value : 'all';
+    return DropdownButtonFormField<String>(
+      key:ValueKey('$title-$safeValue-${options.length}'),initialValue:safeValue,isExpanded:true,
+      decoration:InputDecoration(labelText:title,filled:true,fillColor:Colors.white,border:OutlineInputBorder(borderRadius:BorderRadius.circular(12))),
+      items:[DropdownMenuItem(value:'all',child:Text('All $title')), ...options.map((r)=>DropdownMenuItem(value:r['id'].toString(),child:Text(r['name']?.toString() ?? 'Unnamed',overflow:TextOverflow.ellipsis)))],onChanged:changed);
+  }
   Widget statCard(String name,int count,IconData icon,Color color) => Container(
     padding:const EdgeInsets.all(15),decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(16),border:Border.all(color:const Color(0xFFE1E9F5))),
     child:Row(children:[Container(padding:const EdgeInsets.all(11),decoration:BoxDecoration(color:color.withValues(alpha:0.11),borderRadius:BorderRadius.circular(12)),child:Icon(icon,color:color)),const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(name,style:const TextStyle(fontSize:12,fontWeight:FontWeight.w600)),Text('$count',style:const TextStyle(fontSize:24,fontWeight:FontWeight.bold,color:Color(0xFF10294B)))]))]));
@@ -249,7 +283,7 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
         const SizedBox(height:18),Wrap(spacing:10,runSpacing:8,children:[FilledButton.icon(onPressed:(){},icon:const Icon(Icons.today),label:const Text('Daily Attendance')),OutlinedButton.icon(onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const HrAttendanceReportPage())),icon:const Icon(Icons.calendar_view_month),label:const Text('Monthly Attendance')),OutlinedButton.icon(onPressed:()=>setState(()=>shift=shift=='all' && shiftNames.isNotEmpty?shiftNames.first:'all'),icon:const Icon(Icons.layers_outlined),label:const Text('Shift Attendance'))]),
         const SizedBox(height:16),Container(padding:const EdgeInsets.all(16),decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(16)),child:Column(children:[
           LayoutBuilder(builder:(context,constraints){final narrow=constraints.maxWidth<750; final width=narrow?constraints.maxWidth:(constraints.maxWidth-36)/4;return Wrap(spacing:12,runSpacing:12,children:[
-            SizedBox(width:width,child:InkWell(onTap:() async {final d=await showDatePicker(context:context,initialDate:day,firstDate:DateTime(2020),lastDate:DateTime.now().add(const Duration(days:365)));if(d!=null){setState(()=>day=d);load();}},child:InputDecorator(decoration:InputDecoration(labelText:'Date',prefixIcon:const Icon(Icons.calendar_today),border:OutlineInputBorder(borderRadius:BorderRadius.circular(12))),child:Text(dateKey)))),
+            SizedBox(width:width,child:InkWell(onTap:() async {final d=await showDatePicker(context:context,initialDate:day,firstDate:DateTime(2020),lastDate:DateTime.now().add(const Duration(days:365)));if(d!=null&&mounted){setState(()=>day=d);load();}},child:InputDecorator(decoration:InputDecoration(labelText:'Date',prefixIcon:const Icon(Icons.calendar_today),border:OutlineInputBorder(borderRadius:BorderRadius.circular(12))),child:Text(dateKey)))),
             SizedBox(width:width,child:unitDropdown('Branches',branch,branches,(v)=>setState(()=>branch=v??'all'))),
             SizedBox(width:width,child:unitDropdown('Departments',department,departments,(v)=>setState(()=>department=v??'all'))),
             SizedBox(width:width,child:dropdown('Shift',shift,['all',...shiftNames],(v)=>setState(()=>shift=v??'all'))),
@@ -259,8 +293,26 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
             SizedBox(width:c.maxWidth<700?(c.maxWidth-10)/2:(c.maxWidth-50)/6,child:statCard(entry.$1,entry.$2,entry.$3,entry.$4))])),
         const SizedBox(height:16),if(loading)const LinearProgressIndicator(),if(error!=null)Padding(padding:const EdgeInsets.all(12),child:Text('Report unavailable: $error',style:const TextStyle(color:Colors.red))),
         Container(decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(16),border:Border.all(color:const Color(0xFFE1E9F5))),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-          Padding(padding:const EdgeInsets.all(14),child:Text('Employee attendance  •  ${selected.length} employees${hasSelection ? '  •  ${selectedEmployeeIds.length} selected' : ''}',style:const TextStyle(fontWeight:FontWeight.bold,color:navy))),
-          SingleChildScrollView(scrollDirection:Axis.horizontal,child:DataTable(headingRowColor:WidgetStateProperty.all(const Color(0xFFDCEAFF)),columns:[DataColumn(label:Checkbox(value:visibleRows.isNotEmpty && visibleRows.every((r)=>selectedEmployeeIds.contains(r['id'].toString())),onChanged:(checked)=>setState((){for(final r in visibleRows){if(checked==true){selectedEmployeeIds.add(r['id'].toString());}else{selectedEmployeeIds.remove(r['id'].toString());}}}))),const DataColumn(label:Text('Employee Code')),const DataColumn(label:Text('Employee Name')),DataColumn(label:Text('Department')),DataColumn(label:Text('Branch')),DataColumn(label:Text('Shift')),DataColumn(label:Text('Status')),DataColumn(label:Text('In Time')),DataColumn(label:Text('Out Time')),DataColumn(label:Text('Work Duration'))],rows:[for(final r in visibleRows)DataRow(cells:[DataCell(Checkbox(value:selectedEmployeeIds.contains(r['id'].toString()),onChanged:(checked)=>setState((){if(checked==true){selectedEmployeeIds.add(r['id'].toString());}else{selectedEmployeeIds.remove(r['id'].toString());}}))),DataCell(Text(r['employee_code'].toString().isEmpty ? 'Not assigned' : r['employee_code'].toString())),DataCell(Column(mainAxisAlignment:MainAxisAlignment.center,crossAxisAlignment:CrossAxisAlignment.start,children:[Text(r['name'].toString(),style:const TextStyle(fontWeight:FontWeight.w600)),Text(r['employee_code'].toString().isEmpty ? 'Code not assigned' : r['employee_code'].toString(),style:const TextStyle(fontSize:10,color:Colors.grey))])),DataCell(Text(label(departments,r['department_id']))),DataCell(Text(label(branches,r['branch_id']))),DataCell(Text(r['shift'].toString())),DataCell(Chip(label:Text(r['status'].toString()),backgroundColor:r['status']=='Absent'?const Color(0xFFFFE6E6):r['status']=='Present'?const Color(0xFFE0F8E8):const Color(0xFFFFF1D8))),DataCell(Text(r['in'].toString())),DataCell(Text(r['out'].toString())),DataCell(Text(duration(r['minutes'] as int)))])])),
+          Padding(padding:const EdgeInsets.fromLTRB(14,14,14,6),child:Row(children:[
+            Expanded(child:Text('Employee attendance  •  ${selected.length} employees${hasSelection ? '  •  ${selectedEmployeeIds.length} selected' : ''}',style:const TextStyle(fontWeight:FontWeight.bold,color:navy))),
+            const Row(mainAxisSize:MainAxisSize.min,children:[Icon(Icons.swipe,size:15,color:Color(0xFF64748B)),SizedBox(width:4),Text('Scroll horizontally for all columns',style:TextStyle(fontSize:11,color:Color(0xFF64748B)))]),
+          ])),
+          LayoutBuilder(builder:(context,tableBounds)=>Scrollbar(
+            controller:_tableHorizontalController,
+            thumbVisibility:true,
+            trackVisibility:true,
+            scrollbarOrientation:ScrollbarOrientation.bottom,
+            child:SingleChildScrollView(
+              controller:_tableHorizontalController,
+              scrollDirection:Axis.horizontal,
+              child:ConstrainedBox(
+                constraints:BoxConstraints(minWidth:tableBounds.maxWidth),
+                child:DataTable(
+                  columnSpacing:16,
+                  horizontalMargin:12,
+                  headingRowColor:WidgetStateProperty.all(const Color(0xFFDCEAFF)),
+                  columns:[DataColumn(label:Checkbox(value:visibleRows.isNotEmpty && visibleRows.every((r)=>selectedEmployeeIds.contains(r['id'].toString())),onChanged:(checked)=>setState((){for(final r in visibleRows){if(checked==true){selectedEmployeeIds.add(r['id'].toString());}else{selectedEmployeeIds.remove(r['id'].toString());}}}))),const DataColumn(label:Text('Employee Code')),const DataColumn(label:Text('Employee Name')),const DataColumn(label:Text('Department')),const DataColumn(label:Text('Branch')),const DataColumn(label:Text('Shift')),const DataColumn(label:Text('Status')),const DataColumn(label:Text('In Time')),const DataColumn(label:Text('Out Time')),const DataColumn(label:Text('Work Duration'))],
+                  rows:[for(final r in visibleRows)DataRow(cells:[DataCell(Checkbox(value:selectedEmployeeIds.contains(r['id'].toString()),onChanged:(checked)=>setState((){if(checked==true){selectedEmployeeIds.add(r['id'].toString());}else{selectedEmployeeIds.remove(r['id'].toString());}}))),DataCell(Text(r['employee_code'].toString().isEmpty ? 'Not assigned' : r['employee_code'].toString())),DataCell(Column(mainAxisAlignment:MainAxisAlignment.center,crossAxisAlignment:CrossAxisAlignment.start,children:[Text(r['name'].toString(),style:const TextStyle(fontWeight:FontWeight.w600)),Text(r['employee_code'].toString().isEmpty ? 'Code not assigned' : r['employee_code'].toString(),style:const TextStyle(fontSize:10,color:Colors.grey))])),DataCell(Text(label(departments,r['department_id']))),DataCell(Text(label(branches,r['branch_id']))),DataCell(Text(r['shift'].toString())),DataCell(Chip(label:Text(r['status'].toString()),backgroundColor:r['status']=='Absent'?const Color(0xFFFFE6E6):r['status']=='Present'?const Color(0xFFE0F8E8):const Color(0xFFFFF1D8))),DataCell(Text(r['in'].toString())),DataCell(Text(r['out'].toString())),DataCell(Text(duration(r['minutes'] as int)))])]))))),
           Padding(padding:const EdgeInsets.symmetric(horizontal:14,vertical:10),child:Wrap(spacing:12,runSpacing:8,crossAxisAlignment:WrapCrossAlignment.center,children:[Text(selected.isEmpty ? 'Showing 0 employees' : 'Showing ${safePage*pageSize+1}–${safePage*pageSize+visibleRows.length} of ${selected.length} employees'),const SizedBox(width:12),const Text('Rows per page:'),DropdownButton<int>(value:pageSize,items:[10,25,50,100].map((n)=>DropdownMenuItem(value:n,child:Text('$n'))).toList(),onChanged:(n)=>setState((){pageSize=n??50;pageIndex=0;})),IconButton(tooltip:'Previous page',onPressed:safePage>0?()=>setState(()=>pageIndex=safePage-1):null,icon:const Icon(Icons.chevron_left)),Text('${safePage+1} / $pages'),IconButton(tooltip:'Next page',onPressed:safePage<pages-1?()=>setState(()=>pageIndex=safePage+1):null,icon:const Icon(Icons.chevron_right))])),
           if(selected.isEmpty && !loading)const Padding(padding:EdgeInsets.all(20),child:Text('No employees match the selected filters.')),
           const SizedBox(height:4)

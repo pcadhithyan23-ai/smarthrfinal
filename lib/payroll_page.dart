@@ -9,7 +9,7 @@ import 'payroll_payment_page.dart';
 import 'salary_email_page.dart';
 import 'smarthr_help_note.dart';
 import 'smarthr_error_messages.dart';
-import 'smarthr_pdf_style.dart';
+import 'smarthr_payslip_pdf.dart';
 import 'corporate_module_ui.dart';
 import 'smarthr_theme.dart';
 import 'dart:convert';
@@ -40,6 +40,7 @@ class _PayrollPageState extends State<PayrollPage> {
   Map<String, String> assignedEmployeeCodes = {};
   String? selectedRun;
   String? selectedStatus;
+  bool _hasPickedMonthManually = false;
   int _loadSequence = 0;
   bool _monthUnlockChecked = false;
   bool _monthUnlocked = false;
@@ -117,6 +118,11 @@ class _PayrollPageState extends State<PayrollPage> {
     }).toList();
   }
 
+  Future<List<Map<String, dynamic>>> _attachFixedAndLopAmounts(
+      List<Map<String, dynamic>> rows, String monthKey) {
+    return attachPayslipBreakupDetails(db, rows, monthKey, includeLopDays: false);
+  }
+
   Future<void> showPaidDayPreview() async {
     try {
       final result = await db.rpc('payroll_paid_day_preview',
@@ -125,7 +131,10 @@ class _PayrollPageState extends State<PayrollPage> {
       if (!mounted) return;
       await showDialog<void>(context: context, builder: (ctx) => _PayrollDialog(
         title: const Text('Paid day preview (read-only)'),
-        content: SizedBox(width: 640, height: 400, child: rows.isEmpty
+        content: SizedBox(
+            width: (MediaQuery.of(ctx).size.width - 64).clamp(260.0, 640.0).toDouble(),
+            height: (MediaQuery.of(ctx).size.height * 0.65).clamp(260.0, 400.0).toDouble(),
+            child: rows.isEmpty
             ? const Center(child: Text('No active salary structures found.'))
             : ListView.builder(itemCount: rows.length, itemBuilder: (_, i) {
                 final r = rows[i];
@@ -152,6 +161,18 @@ class _PayrollPageState extends State<PayrollPage> {
     }
   }
 
+  Future<void> _requirePaidDayIntegration() async {
+    // Require the reviewed paid-day integration migration before any generation.
+    // Never silently fall back to punch-only salary proration.
+    try {
+      final version = await db.rpc('payroll_paid_day_integration_version');
+      if (version != 2) throw StateError('Apply migration 032 for daily-wage support');
+    } catch (e) {
+      throw StateError('Payroll generation blocked until migration 032 is applied '
+          'and tested on staging: ${smartHrErrorMessage(e)}');
+    }
+  }
+
   Future<void> generatePayrollSafely() async {
     if (busy || selectedMonthHasRun) return;
     final requestedMonth = selectedMonthKey;
@@ -172,59 +193,176 @@ class _PayrollPageState extends State<PayrollPage> {
             ? 'Payroll Already Approved for $requestedMonth. Approved payroll is locked.'
             : 'Payroll already exists for $requestedMonth. Select the existing run to review it.');
       }
-      // Require the reviewed paid-day integration migration before any generation.
-      // Never silently fall back to punch-only salary proration.
-      try {
-        final version = await db.rpc('payroll_paid_day_integration_version');
-        if (version != 2) throw StateError('Apply migration 032 for daily-wage support');
-      } catch (e) {
-        throw StateError('Payroll generation blocked until migration 032 is applied '
-            'and tested on staging: ${smartHrErrorMessage(e)}');
-      }
+      await _requirePaidDayIntegration();
       selectedRun = (await db.rpc('payroll_generate',
           params: {'p_month': requestedMonth})).toString();
     });
   }
+
+  Future<void> regenerateDraftPayroll() async {
+    if (busy || !selectedMonthHasRun || selectedMonthApproved || selectedStatus != 'draft') {
+      return;
+    }
+    final requestedMonth = selectedMonthKey;
+    final monthLabel = '${month.year}-${month.month.toString().padLeft(2, '0')}';
+    await checkMonthUnlock();
+    if (!mounted || requestedMonth != selectedMonthKey) return;
+    if (!_monthUnlocked) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+          _monthUnlockError ?? 'Payroll will be available from ${_monthUnlockDate ?? 'the first of next month'}.')));
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => _PayrollDialog(
+        title: const Text('Regenerate draft payroll'),
+        content: SizedBox(
+          width: 440,
+          child: Text(
+            'Recalculate all draft salary items for $monthLabel using the latest '
+            'attendance, weekly off, proration, salary structure, and PF/ESI/Tax rules?\n\n'
+            'Manual adjustments on this draft will be cleared, and linked With-salary '
+            'extra payments will return to Approved so you can re-link them.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.pop(ctx, true),
+            icon: const Icon(Icons.restart_alt),
+            label: const Text('Regenerate draft'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await action(() async {
+      final existing = await db.from('payroll_runs')
+          .select('id,status').eq('pay_month', requestedMonth).limit(1);
+      if (existing.isNotEmpty && existing.first['status'] != 'draft') {
+        throw StateError(existing.first['status'] == 'approved'
+            ? 'Payroll Already Approved for $requestedMonth. Approved payroll is locked.'
+            : 'Only draft payroll can be regenerated.');
+      }
+      await _requirePaidDayIntegration();
+      try {
+        selectedRun = (await db.rpc('payroll_regenerate_draft',
+            params: {'p_month': requestedMonth})).toString();
+      } catch (e) {
+        final msg = '$e';
+        if (msg.contains('payroll_regenerate_draft') &&
+            (msg.contains('PGRST202') || msg.contains('Could not find') || msg.contains('does not exist'))) {
+          throw StateError('Run PHASE119_REGENERATE_DRAFT_PAYROLL.sql in Supabase SQL Editor first to regenerate draft payroll.');
+        }
+        rethrow;
+      }
+    });
+  }
   Future<void> load() async {
+    if (!mounted) return;
     final request = ++_loadSequence;
     final requestedMonth = selectedMonthKey.substring(0, 7);
     final requestedRun = selectedRun;
     setState(() { busy = true; error = null; extraPayments = []; extraError = null; });
     try {
+      final uid = db.auth.currentUser?.id;
       final initial = await Future.wait([
         db.from('payroll_runs').select('id,pay_month,status,created_at').order('pay_month',ascending:false).limit(36),
-        widget.admin ? db.from('profiles').select('id,full_name').eq('status','active').order('full_name').limit(500) : Future.value(<Map<String,dynamic>>[]),
+        widget.admin
+            ? db.from('profiles').select('id,full_name').eq('status','active').order('full_name').limit(500)
+            : (uid == null
+                ? Future.value(<Map<String,dynamic>>[])
+                : db.from('profiles').select('id,full_name').eq('id', uid)),
       ]);
       final r = initial[0];
       final e = List<Map<String,dynamic>>.from(initial[1]);
-      // Only display payroll records belonging to the selected calendar month.
-      final monthRuns = r.where((run) =>
-          run['pay_month'].toString().startsWith(requestedMonth)).toList();
+      var effectiveDate = month;
+      var effectiveMonth = requestedMonth;
+      var monthRuns = r.where((run) =>
+          run['pay_month'].toString().startsWith(effectiveMonth)).toList();
+      if (!widget.admin && !_hasPickedMonthManually && r.isNotEmpty &&
+          !monthRuns.any((run) => run['status'] == 'approved')) {
+        final targetRun = r.firstWhere(
+          (run) => run['status'] == 'approved',
+          orElse: () => r.first,
+        );
+        final parsed = DateTime.tryParse('${targetRun['pay_month'] ?? ''}');
+        if (parsed != null) {
+          effectiveDate = DateTime(parsed.year, parsed.month);
+          effectiveMonth = '${parsed.year}-${parsed.month.toString().padLeft(2, '0')}';
+          monthRuns = r.where((run) =>
+              run['pay_month'].toString().startsWith(effectiveMonth)).toList();
+        }
+      }
       final id = monthRuns.any((run) => run['id'].toString() == requestedRun)
           ? requestedRun
           : (monthRuns.isEmpty ? null : monthRuns.first['id'].toString());
       final rawItems = id == null ? <Map<String,dynamic>>[] : await db.from('payroll_items').select('id,employee_id,basic,hra,allowances,deductions,bonus,incentive,arrears,overtime_pay,gross,net,approved_overtime_minutes,attended_days,expected_work_days,attendance_prorated,advance_deduction,loan_deduction,pf_deduction,esi_deduction,pt_deduction,tds_deduction,other_deduction,employer_esi_contribution').eq('run_id',id).order('employee_id');
       var i = List<Map<String, dynamic>>.from(rawItems);
-      if (widget.admin && i.isNotEmpty) {
+      if (i.isNotEmpty) {
+        if (widget.admin) {
+          try {
+            final lop = await _loadLopDays('$effectiveMonth-01');
+            i = _attachLopDays(i, lop);
+          } catch (_) {
+            // Keep payroll view available if the optional read-only preview fails.
+          }
+        }
         try {
-          final lop = await _loadLopDays('$requestedMonth-01');
-          i = _attachLopDays(i, lop);
+          i = await _attachFixedAndLopAmounts(i, '$effectiveMonth-01');
+        } catch (_) {}
+      }
+      var codes = <String, String>{};
+      if (i.isNotEmpty || e.isNotEmpty) {
+        try {
+          codes = await loadAssignedEmployeeCodes(db, [
+            ...e.map((row) => row['id'].toString()),
+            ...i.map((row) => row['employee_id'].toString()),
+          ]);
         } catch (_) {
-          // Keep payroll view available if the optional read-only preview fails.
+          // If codes lookup fails (e.g. duplicate check on view), keep screen usable.
         }
       }
-      final codes = widget.admin
-          ? await loadAssignedEmployeeCodes(db, [
-              ...e.map((row) => row['id'].toString()),
-              ...i.map((row) => row['employee_id'].toString()),
-            ])
-          : <String, String>{};
-      if(mounted && request == _loadSequence && selectedMonthKey.startsWith(requestedMonth)) setState(() {runs=List<Map<String,dynamic>>.from(r);employees=List<Map<String,dynamic>>.from(e);assignedEmployeeCodes=codes;selectedRun=id;items=List<Map<String,dynamic>>.from(i);selectedStatus=r.where((x)=>x['id']==id).firstOrNull?['status']?.toString();});
-      if (!widget.admin) await loadExtraPayments(request, requestedMonth);
+      if(mounted && request == _loadSequence && selectedMonthKey.startsWith(requestedMonth)) setState(() {month=effectiveDate;runs=List<Map<String,dynamic>>.from(r);employees=List<Map<String,dynamic>>.from(e);assignedEmployeeCodes=codes;selectedRun=id;items=List<Map<String,dynamic>>.from(i);selectedStatus=r.where((x)=>x['id']==id).firstOrNull?['status']?.toString();});
+      if (!widget.admin) await loadExtraPayments(request, effectiveMonth);
     } catch(e) {if(mounted && request == _loadSequence) setState(()=>error=smartHrErrorMessage(e));}
     finally {if(mounted && request == _loadSequence) setState(()=>busy=false);}
   }
+
+  Future<void> _pickMonth() async {
+    final d = await showDatePicker(
+      context: context,
+      initialDate: month,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(DateTime.now().year + 1, 12, 31),
+    );
+    if (d == null || !mounted) return;
+    final chosen = DateTime(d.year, d.month);
+    final monthPrefix = '${chosen.year}-${chosen.month.toString().padLeft(2, '0')}';
+    final matches = runs.where((r) => r['pay_month'].toString().startsWith(monthPrefix)).toList();
+    setState(() {
+      _hasPickedMonthManually = true;
+      month = chosen;
+      error = null;
+      // Clear stale salary details and filters for every month change,
+      // including when the destination month already has a payroll run.
+      selectedRun = matches.isNotEmpty ? matches.first['id'].toString() : null;
+      selectedStatus = null;
+      items = [];
+      employeeFilter = 'all';
+      statusFilter = 'all';
+      searchFilter = '';
+    });
+    await Future.wait([
+      load(),
+      if (widget.admin) checkMonthUnlock(),
+    ]);
+  }
   @override void initState(){super.initState();load();checkMonthUnlock();}
+  @override void dispose(){_registerHorizontalController.dispose();super.dispose();}
   double numValue(dynamic v)=>double.tryParse('$v')??0;
   String money(dynamic v)=>'₹${numValue(v).toStringAsFixed(2)}';
   String employeeCode(String id) => assignedEmployeeCodes[id] ?? 'ID not assigned';
@@ -315,7 +453,7 @@ class _PayrollPageState extends State<PayrollPage> {
         for(int i=0;i<5;i++) Padding(padding:const EdgeInsets.only(top:10),child:SmartHrKeyboardField(controller:controllers[i],keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:InputDecoration(border:const OutlineInputBorder(),labelText:['Basic monthly salary (INR)','House rent allowance (INR)','Other allowances (INR)','Standard deductions (INR)','Overtime rate per hour (INR)'][i]))),
         const SizedBox(height:16),
         const Align(alignment:Alignment.centerLeft,child:Text('PF & ESI settings',style:TextStyle(fontWeight:FontWeight.w700))),
-        const Align(alignment:Alignment.centerLeft,child:Text('Percentage is calculated on PF: Basic salary; ESI: Gross salary.',style:TextStyle(fontSize:11,color:Color(0xFF64748B)))),
+        const Align(alignment:Alignment.centerLeft,child:Text('Percentage for PF and ESI is calculated on Basic salary.',style:TextStyle(fontSize:11,color:Color(0xFF64748B)))),
         const SizedBox(height:8),
         Row(children:[const Expanded(child:Text('PF deduction')),SizedBox(width:132,child:DropdownButtonFormField<String>(key:ValueKey('pf-$employee-$pfMode'),initialValue:pfMode,decoration:const InputDecoration(isDense:true,border:OutlineInputBorder()),items:const [DropdownMenuItem(value:'none',child:Text('Off')),DropdownMenuItem(value:'amount',child:Text('Amount ₹')),DropdownMenuItem(value:'percentage',child:Text('%'))],onChanged:loadingSettings?null:(v)=>update(()=>pfMode=v??'none'))),const SizedBox(width:8),Expanded(child:SmartHrKeyboardField(controller:controllers[5],keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(isDense:true,border:OutlineInputBorder(),hintText:'Value')))]),
         const SizedBox(height:8),
@@ -329,33 +467,242 @@ class _PayrollPageState extends State<PayrollPage> {
     smarthrDisposeLater(controllers);
   }
   Future<void> bulkPayrollAdjustments() async {
-    if(items.isEmpty){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Generate or select a draft payroll run first.')));return;}
-    final selected=<String>{};final controllers=<String,List<TextEditingController>>{};String query='';
-    final common=List.generate(5,(_)=>TextEditingController());
-    for(final item in items){final id=item['id'].toString();controllers[id]=[
-      TextEditingController(text:'${item['bonus']??0}'),TextEditingController(text:'${item['incentive']??0}'),TextEditingController(text:'${item['arrears']??0}'),TextEditingController(text:'${item['overtime_pay']??0}'),TextEditingController(text:'${item['other_deduction']??0}')];}
-    Future<void> saveOne(String id) async {
-      final values=controllers[id]!.map((c)=>double.tryParse(c.text.trim())).toList();
-      if(values.any((v)=>v==null||!v.isFinite||v<0)) { if(mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Enter valid non-negative amounts for this employee.'))); return; }
-      setState(()=>busy=true);
-      try { await db.rpc('payroll_adjust_typed',params:{'p_item':id,'p_bonus':values[0],'p_incentive':values[1],'p_arrears':values[2],'p_overtime':values[3],'p_deductions':values[4]}); if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('${employeeName(items.firstWhere((x)=>x['id'].toString()==id)['employee_id'].toString())} saved successfully.'))); }
-      catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(smartHrErrorMessage(e))));}
-      finally{if(mounted)setState(()=>busy=false);}
+    if (items.isEmpty || selectedStatus != 'draft') {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Generate or select a draft payroll run first.'),
+      ));
+      return;
     }
-    try{
-      final ok=await showDialog<bool>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,update)=>_PayrollDialog(title:const Text('Bulk Payroll Adjustments'),content:SizedBox(width:760,height:580,child:Column(mainAxisSize:MainAxisSize.min,children:[
-        TextField(decoration:const InputDecoration(labelText:'Search employee name or ID',prefixIcon:Icon(Icons.search)),onChanged:(v)=>update(()=>query=v.trim().toLowerCase())),
-        Align(alignment:Alignment.centerLeft,child:Text('Selected: ${selected.length} employees  •  Run: $selectedMonthKey')),
-        Wrap(spacing:7,runSpacing:7,children:[for(final field in [(0,'Bonus'),(1,'Incentive'),(2,'Arrears'),(3,'OT Pay'),(4,'Total Deductions')])SizedBox(width:132,child:TextField(controller:common[field.$1],keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:InputDecoration(labelText:'Common ${field.$2}',isDense:true,border:const OutlineInputBorder())))]),
-        Align(alignment:Alignment.centerRight,child:Wrap(spacing:8,children:[TextButton(onPressed:()=>update(()=>selected.addAll(items.where((i){final id=i['employee_id'].toString();return query.isEmpty||employeeName(id).toLowerCase().contains(query)||employeeCode(id).toLowerCase().contains(query);}).map((i)=>i['id'].toString()))),child:const Text('Select All Filtered')),OutlinedButton(onPressed:()=>update(() { for(final id in selected){for(var n=0;n<5;n++){final v=double.tryParse(common[n].text.trim());if(v!=null&&v>=0)controllers[id]![n].text=v.toString();}} }),child:const Text('Apply Common Values'))])),
-        Expanded(child:ListView(children:[for(final item in items.where((i){final id=i['employee_id'].toString();return query.isEmpty||employeeName(id).toLowerCase().contains(query)||employeeCode(id).toLowerCase().contains(query);}))Builder(builder:(context){final id=item['id'].toString();final c=controllers[id]!;return Card(child:ExpansionTile(leading:Checkbox(value:selected.contains(id),onChanged:(v)=>update(()=>v==true?selected.add(id):selected.remove(id))),title:Text(employeeName(item['employee_id'].toString())),subtitle:Text('Employee ID: ${employeeCode(item['employee_id'].toString())}'),childrenPadding:const EdgeInsets.all(10),children:[Wrap(spacing:8,runSpacing:8,children:[for(final field in [(0,'Bonus'),(1,'Incentive'),(2,'Arrears'),(3,'OT Pay'),(4,'Total Deductions')])SizedBox(width:130,child:TextField(controller:c[field.$1],keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:InputDecoration(labelText:field.$2,isDense:true,border:const OutlineInputBorder())))]),Align(alignment:Alignment.centerRight,child:TextButton.icon(onPressed:busy?null:()=>saveOne(id),icon:const Icon(Icons.save_outlined),label:const Text('Save This Employee')))]));})])),
-      ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Close')),FilledButton(onPressed:selected.isEmpty?null:(){for(final id in selected){for(var i=0;i<common.length;i++){final cv=double.tryParse(common[i].text.trim())??0;final cur=double.tryParse(controllers[id]![i].text.trim())??0;if(cv>0&&cur==0)controllers[id]![i].text=common[i].text.trim();}}Navigator.pop(ctx,true);},child:Text('Save All (${selected.length})'))])));
-      if(ok!=true||selected.isEmpty)return;
-      final payload=<String,List<double>>{};
-      for(final id in selected){final values=controllers[id]!.map((c)=>double.tryParse(c.text.trim())).toList();if(values.any((v)=>v==null||!v.isFinite||v<0))throw Exception('Enter valid non-negative amounts for selected employees');payload[id]=values.cast<double>();}
-      await action(()async{for(final entry in payload.entries){await db.rpc('payroll_adjust_typed',params:{'p_item':entry.key,'p_bonus':entry.value[0],'p_incentive':entry.value[1],'p_arrears':entry.value[2],'p_overtime':entry.value[3],'p_deductions':entry.value[4]});}});
-    }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Bulk payroll adjustment failed: ${smartHrErrorMessage(e)}')));}
-    finally{smarthrDisposeLater([for(final list in controllers.values) ...list, ...common]);}
+    final selected = <String>{};
+    final controllers = <String, List<TextEditingController>>{};
+    String query = '';
+    bool savingOne = false;
+    bool savedAny = false;
+    final common = List.generate(5, (_) => TextEditingController());
+    for (final item in items) {
+      final id = item['id'].toString();
+      controllers[id] = [
+        TextEditingController(text: '${item['bonus'] ?? 0}'),
+        TextEditingController(text: '${item['incentive'] ?? 0}'),
+        TextEditingController(text: '${item['arrears'] ?? 0}'),
+        TextEditingController(text: '${item['overtime_pay'] ?? 0}'),
+        // Preserve existing total deductions (PF, ESI, TDS, advance, loan, other) unless changed.
+        TextEditingController(text: '${item['deductions'] ?? 0}'),
+      ];
+    }
+    Future<void> saveOne(String id, StateSetter update, BuildContext dialogCtx) async {
+      final values = controllers[id]!.map((c) => double.tryParse(c.text.trim())).toList();
+      if (values.any((v) => v == null || !v.isFinite || v < 0)) {
+        if (dialogCtx.mounted) {
+          ScaffoldMessenger.of(dialogCtx).showSnackBar(const SnackBar(
+            content: Text('Enter valid non-negative amounts for this employee.'),
+          ));
+        }
+        return;
+      }
+      if (dialogCtx.mounted) update(() => savingOne = true);
+      try {
+        await db.rpc('payroll_adjust_typed', params: {
+          'p_item': id,
+          'p_bonus': values[0],
+          'p_incentive': values[1],
+          'p_arrears': values[2],
+          'p_overtime': values[3],
+          'p_deductions': values[4],
+        });
+        savedAny = true;
+        if (dialogCtx.mounted) {
+          ScaffoldMessenger.of(dialogCtx).showSnackBar(SnackBar(
+            content: Text('${employeeName(items.firstWhere((x) => x['id'].toString() == id)['employee_id'].toString())} saved successfully.'),
+          ));
+        }
+      } catch (e) {
+        if (dialogCtx.mounted) {
+          ScaffoldMessenger.of(dialogCtx).showSnackBar(
+            SnackBar(content: Text(smartHrErrorMessage(e))),
+          );
+        }
+      } finally {
+        if (dialogCtx.mounted) update(() => savingOne = false);
+      }
+    }
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, update) => _PayrollDialog(
+            title: const Text('Bulk Payroll Adjustments'),
+            content: SizedBox(
+              width: (MediaQuery.of(ctx).size.width - 96).clamp(260.0, 760.0).toDouble(),
+              height: (MediaQuery.of(ctx).size.height * 0.75).clamp(340.0, 580.0).toDouble(),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                TextField(
+                  decoration: const InputDecoration(
+                    labelText: 'Search employee name or ID',
+                    prefixIcon: Icon(Icons.search),
+                  ),
+                  onChanged: (v) => update(() => query = v.trim().toLowerCase()),
+                ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('Selected: ${selected.length} employees  •  Run: $selectedMonthKey'),
+                ),
+                Wrap(spacing: 7, runSpacing: 7, children: [
+                  for (final field in [(0, 'Bonus'), (1, 'Incentive'), (2, 'Arrears'), (3, 'OT Pay'), (4, 'Total Deductions')])
+                    SizedBox(
+                      width: 132,
+                      child: TextField(
+                        controller: common[field.$1],
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: InputDecoration(
+                          labelText: 'Common ${field.$2}',
+                          isDense: true,
+                          border: const OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                ]),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: Wrap(spacing: 8, children: [
+                    TextButton(
+                      onPressed: () => update(() => selected.addAll(items.where((i) {
+                        final id = i['employee_id'].toString();
+                        return query.isEmpty ||
+                            employeeName(id).toLowerCase().contains(query) ||
+                            employeeCode(id).toLowerCase().contains(query);
+                      }).map((i) => i['id'].toString()))),
+                      child: const Text('Select All Filtered'),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => update(() {
+                        for (final id in selected) {
+                          for (var n = 0; n < 5; n++) {
+                            final v = double.tryParse(common[n].text.trim());
+                            if (v != null && v >= 0) controllers[id]![n].text = v.toString();
+                          }
+                        }
+                      }),
+                      child: const Text('Apply Common Values'),
+                    ),
+                  ]),
+                ),
+                Expanded(
+                  child: ListView(children: [
+                    for (final item in items.where((i) {
+                      final id = i['employee_id'].toString();
+                      return query.isEmpty ||
+                          employeeName(id).toLowerCase().contains(query) ||
+                          employeeCode(id).toLowerCase().contains(query);
+                    }))
+                      Builder(builder: (context) {
+                        final id = item['id'].toString();
+                        final c = controllers[id]!;
+                        return Card(
+                          child: ExpansionTile(
+                            leading: Checkbox(
+                              value: selected.contains(id),
+                              onChanged: (v) => update(() => v == true ? selected.add(id) : selected.remove(id)),
+                            ),
+                            title: Text(employeeName(item['employee_id'].toString())),
+                            subtitle: Text('Employee ID: ${employeeCode(item['employee_id'].toString())}'),
+                            childrenPadding: const EdgeInsets.all(10),
+                            children: [
+                              Wrap(spacing: 8, runSpacing: 8, children: [
+                                for (final field in [(0, 'Bonus'), (1, 'Incentive'), (2, 'Arrears'), (3, 'OT Pay'), (4, 'Total Deductions')])
+                                  SizedBox(
+                                    width: 130,
+                                    child: TextField(
+                                      controller: c[field.$1],
+                                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                      decoration: InputDecoration(
+                                        labelText: field.$2,
+                                        isDense: true,
+                                        border: const OutlineInputBorder(),
+                                      ),
+                                    ),
+                                  ),
+                              ]),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: TextButton.icon(
+                                  onPressed: savingOne ? null : () => saveOne(id, update, ctx),
+                                  icon: const Icon(Icons.save_outlined),
+                                  label: const Text('Save This Employee'),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }),
+                  ]),
+                ),
+              ]),
+            ),
+            actions: [
+              TextButton(
+                onPressed: savingOne ? null : () => Navigator.pop(ctx, false),
+                child: const Text('Close'),
+              ),
+              FilledButton(
+                onPressed: savingOne || selected.isEmpty ? null : () {
+                  for (final id in selected) {
+                    for (var i = 0; i < common.length; i++) {
+                      final cv = double.tryParse(common[i].text.trim());
+                      final cur = double.tryParse(controllers[id]![i].text.trim()) ?? 0;
+                      if (cv != null && cv > 0 && cur == 0) {
+                        controllers[id]![i].text = common[i].text.trim();
+                      }
+                    }
+                    final values = controllers[id]!.map((c) => double.tryParse(c.text.trim())).toList();
+                    if (values.any((v) => v == null || !v.isFinite || v < 0)) {
+                      ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(
+                        content: Text('Enter valid non-negative amounts for selected employees.'),
+                      ));
+                      return;
+                    }
+                  }
+                  Navigator.pop(ctx, true);
+                },
+                child: Text('Save All (${selected.length})'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (ok != true || selected.isEmpty) {
+        if (savedAny && mounted) await load();
+        return;
+      }
+      final payload = <String, List<double>>{};
+      for (final id in selected) {
+        final values = controllers[id]!.map((c) => double.tryParse(c.text.trim())).toList();
+        if (values.any((v) => v == null || !v.isFinite || v < 0)) {
+          throw Exception('Enter valid non-negative amounts for selected employees');
+        }
+        payload[id] = values.cast<double>();
+      }
+      await action(() async {
+        for (final entry in payload.entries) {
+          await db.rpc('payroll_adjust_typed', params: {
+            'p_item': entry.key,
+            'p_bonus': entry.value[0],
+            'p_incentive': entry.value[1],
+            'p_arrears': entry.value[2],
+            'p_overtime': entry.value[3],
+            'p_deductions': entry.value[4],
+          });
+        }
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Bulk payroll adjustment failed: ${smartHrErrorMessage(e)}')),
+        );
+      }
+    } finally {
+      smarthrDisposeLater([for (final list in controllers.values) ...list, ...common]);
+    }
   }
 
   Future<void> bulkSalaryStructureDialog() async {
@@ -420,7 +767,7 @@ class _PayrollPageState extends State<PayrollPage> {
     }
     Future<void> saveSalaryOne(String id) async {
       final c=controllers[id]!; final v=c.map((x)=>double.tryParse(x.text.trim())).toList(); final m=modes[id]!;
-      if(v.any((x)=>x==null||!x.isFinite||x<0)||(m[0]=='percentage'&&v[5]!>100)||(m[1]=='percentage'&&v[6]!>100)||(m[2]=='percentage'&&v[7]!>100)) { if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Enter valid salary values and percentages (0–100).'))); return; }
+      if(v.any((x)=>x==null||!x.isFinite||x<0)||(m[0]=='percentage'&&v[5]!>100)||(m[1]=='percentage'&&v[6]!>100)||(m[2]=='percentage'&&v[7]!>100)||(m[3]=='percentage'&&v[8]!>100)) { if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Enter valid salary values and percentages (0–100).'))); return; }
       try { await saveSalaryAmounts(id,v); await db.rpc('payroll_set_overtime_rate',params:{'p_employee':id,'p_rate':v[4]}); await db.rpc('payroll_set_pf_esi_settings',params:{'p_employee':id,'p_pf_mode':m[0],'p_pf_value':v[5],'p_esi_mode':m[1],'p_esi_value':v[6]}); await db.rpc('payroll_set_tax_settings',params:{'p_employee':id,'p_tds_mode':m[2],'p_tds_value':v[7]}); await db.rpc('payroll_set_employer_esi_settings',params:{'p_employee':id,'p_mode':m[3],'p_value':double.tryParse(c[8].text.trim())??0}); if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('${people.firstWhere((p)=>p['id'].toString()==id)['full_name']} salary settings saved.'))); }
       catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(smartHrErrorMessage(e))));}
     }
@@ -435,7 +782,7 @@ class _PayrollPageState extends State<PayrollPage> {
             SizedBox(width:190,child:DropdownButtonFormField<String>(initialValue:department,decoration:const InputDecoration(labelText:'Department',isDense:true),items:[const DropdownMenuItem(value:'All',child:Text('All departments')),...departments.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis)))],onChanged:(v)=>update(()=>department=v??'All'))),
           ]),
           Align(alignment:Alignment.centerLeft,child:Text('${selected.length} employees selected')),
-          Row(children:[Expanded(child:Text('Salary changes apply from ${effectiveKey()}. Old salary is kept in history.',style:const TextStyle(fontSize:12))),TextButton.icon(onPressed:()async{final picked=await showDatePicker(context:ctx,initialDate:effectiveFrom,firstDate:DateTime(2000,1,2),lastDate:DateTime(2100));if(picked!=null)update(()=>effectiveFrom=picked);},icon:const Icon(Icons.event),label:const Text('Effective date'))]),
+          Row(children:[Expanded(child:Text('Salary changes apply from ${effectiveKey()}. Old salary is kept in history.',style:const TextStyle(fontSize:12))),TextButton.icon(onPressed:()async{final picked=await showDatePicker(context:ctx,initialDate:effectiveFrom,firstDate:DateTime(2000,1,2),lastDate:DateTime(2100));if(picked!=null&&ctx.mounted)update(()=>effectiveFrom=picked);},icon:const Icon(Icons.event),label:const Text('Effective date'))]),
           Row(children:[Expanded(child:TextField(controller:commonBasic,keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(labelText:'Common basic salary (INR)',isDense:true,border:OutlineInputBorder()))),const SizedBox(width:8),OutlinedButton(onPressed:()=>update(()=>selected.addAll(people.where((p){final term='${p['full_name']??''} ${p['employee_code']??''}'.toLowerCase();return(query.isEmpty||term.contains(query))&&(branch=='All'||p['branch_id']?.toString()==branch)&&(department=='All'||p['department_id']?.toString()==department);}).map((p)=>p['id'].toString()))),child:const Text('Select All')),TextButton(onPressed:()=>update(()=>selected.clear()),child:const Text('Clear'))]),
           Align(alignment:Alignment.centerRight,child:TextButton.icon(onPressed:()=>update((){final value=double.tryParse(commonBasic.text.trim());if(value!=null&&value>=0){for(final id in selected){controllers[id]![0].text=value.toStringAsFixed(2).replaceAll(RegExp(r'\.00$'), '');}}}),icon:const Icon(Icons.done_all),label:const Text('Apply to Selected'))),
           Expanded(child:ListView(children:[for(final person in people.where((p){final term='${p['full_name']??''} ${p['employee_code']??''}'.toLowerCase();return(query.isEmpty||term.contains(query))&&(branch=='All'||p['branch_id']?.toString()==branch)&&(department=='All'||p['department_id']?.toString()==department);}))
@@ -443,7 +790,7 @@ class _PayrollPageState extends State<PayrollPage> {
               Wrap(spacing:8,runSpacing:8,children:[for(final item in [(0,'Basic Salary'),(1,'HRA'),(2,'Other Allowances'),(3,'Standard Deductions'),(4,'OT Rate / Hour')])SizedBox(width:150,child:TextField(controller:c[item.$1],keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:InputDecoration(labelText:item.$2,isDense:true,border:const OutlineInputBorder()))) ]),
               const SizedBox(height:8),
               for(final item in [(0,'PF',5),(1,'ESI',6),(2,'Tax / TDS',7),(3,'Employer ESI',8)])Padding(padding:const EdgeInsets.only(bottom:6),child:Row(children:[SizedBox(width:90,child:Text(item.$2)),SizedBox(width:130,child:DropdownButtonFormField<String>(initialValue:m[item.$1],decoration:const InputDecoration(isDense:true,border:OutlineInputBorder()),items:const [DropdownMenuItem(value:'none',child:Text('Off')),DropdownMenuItem(value:'amount',child:Text('Amount ₹')),DropdownMenuItem(value:'percentage',child:Text('%'))],onChanged:(v)=>update(()=>m[item.$1]=v??'none'))),const SizedBox(width:8),Expanded(child:TextField(controller:c[item.$3],keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(labelText:'Value',isDense:true,border:OutlineInputBorder()))) ])),
-              Text('Percentage PF: Basic | ESI: Gross | Tax: Gross | Employer ESI: same base as ESI (company cost, not deducted)',style:Theme.of(context).textTheme.bodySmall),
+              Text('Percentage PF: Basic | ESI: Basic | Tax: Gross | Employer ESI: same base as ESI (company cost, not deducted)',style:Theme.of(context).textTheme.bodySmall),
               Wrap(alignment:WrapAlignment.end,spacing:8,children:[TextButton.icon(onPressed:()=>showSalaryHistory(id),icon:const Icon(Icons.history),label:const Text('Salary history')),TextButton.icon(onPressed:()=>saveSalaryOne(id),icon:const Icon(Icons.save_outlined),label:const Text('Save This Employee'))]),
             ]));})
           ])),
@@ -452,7 +799,7 @@ class _PayrollPageState extends State<PayrollPage> {
       )));
       if(ok!=true||selected.isEmpty)return;
       final payload=<String,Map<String,dynamic>>{};
-      for(final id in selected){final c=controllers[id]!;final values=c.take(8).map((x)=>double.tryParse(x.text.trim())).toList();if(values.any((v)=>v==null||v<0))throw Exception('Enter valid non-negative values for each selected employee');final m=modes[id]!;if((m[0]=='percentage'&&values[5]!>100)||(m[1]=='percentage'&&values[6]!>100)||(m[2]=='percentage'&&values[7]!>100))throw Exception('Percentage must be between 0 and 100');payload[id]={'v':values,'m':m};}
+      for(final id in selected){final c=controllers[id]!;final values=c.map((x)=>double.tryParse(x.text.trim())).toList();if(values.any((v)=>v==null||!v.isFinite||v<0))throw Exception('Enter valid non-negative values for each selected employee');final m=modes[id]!;if((m[0]=='percentage'&&values[5]!>100)||(m[1]=='percentage'&&values[6]!>100)||(m[2]=='percentage'&&values[7]!>100)||(m[3]=='percentage'&&values[8]!>100))throw Exception('Percentage must be between 0 and 100');payload[id]={'v':values,'m':m};}
       await action(()async{for(final entry in payload.entries){final v=entry.value['v'] as List<double?>;final m=entry.value['m'] as List<String>;await saveSalaryAmounts(entry.key,v);await db.rpc('payroll_set_overtime_rate',params:{'p_employee':entry.key,'p_rate':v[4]});await db.rpc('payroll_set_pf_esi_settings',params:{'p_employee':entry.key,'p_pf_mode':m[0],'p_pf_value':v[5],'p_esi_mode':m[1],'p_esi_value':v[6]});await db.rpc('payroll_set_tax_settings',params:{'p_employee':entry.key,'p_tds_mode':m[2],'p_tds_value':v[7]});await db.rpc('payroll_set_employer_esi_settings',params:{'p_employee':entry.key,'p_mode':m[3],'p_value':double.tryParse(controllers[entry.key]![8].text.trim())??0});}});
     } catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Bulk salary save failed: ${smartHrErrorMessage(e)}')));}
     finally{smarthrDisposeLater([for(final list in controllers.values) ...list, commonBasic]);}
@@ -527,6 +874,7 @@ class _PayrollPageState extends State<PayrollPage> {
     var branch = 'All';
     var department = 'All';
     var enabled = false;
+    final rowEnabled = <String, bool>{for (final id in ids) id: false};
     if (kind == 'proration') {
       // Show the values that are really saved instead of always starting from 26.
       try {
@@ -535,6 +883,7 @@ class _PayrollPageState extends State<PayrollPage> {
           final id = '${row['employee_id']}';
           final days = int.tryParse('${row['expected_work_days']}');
           if (days != null && primary.containsKey(id)) primary[id]!.text = '$days';
+          if (rowEnabled.containsKey(id)) rowEnabled[id] = row['prorate_attendance'] == true;
         }
         enabled = saved.isNotEmpty && saved.every((r) => r['prorate_attendance'] == true);
       } catch (_) { /* keep the defaults if the saved values cannot be read */ }
@@ -556,7 +905,7 @@ class _PayrollPageState extends State<PayrollPage> {
       if (kind == 'proration') {
         final days = int.tryParse(primary[id]!.text.trim());
         if (days == null || days < 1 || days > 31) throw StateError('Enter expected work days from 1 to 31.');
-        await db.rpc('payroll_set_proration', params: {'p_employee': id, 'p_enabled': enabled, 'p_days': days});
+        await db.rpc('payroll_set_proration', params: {'p_employee': id, 'p_enabled': rowEnabled[id] ?? enabled, 'p_days': days});
       } else if (kind == 'advance') {
         final amount = double.tryParse(primary[id]!.text.trim());
         if (amount == null || amount < 0) throw StateError('Enter a valid non-negative advance recovery amount.');
@@ -611,12 +960,12 @@ class _PayrollPageState extends State<PayrollPage> {
               SizedBox(width: 210, child: DropdownButtonFormField<String>(initialValue: department, isExpanded: true, decoration: const InputDecoration(labelText: 'Department', isDense: true), items: [const DropdownMenuItem(value: 'All', child: Text('All departments')), ...departmentLabels.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis)))], onChanged: (v) => update(() => department = v ?? 'All'))),
             ]),
             const SizedBox(height: 8),
-            if (kind == 'proration') SwitchListTile(dense: true, contentPadding: EdgeInsets.zero, title: const Text('Enable attendance salary proration'), value: enabled, onChanged: (v) => update(() => enabled = v)),
+            if (kind == 'proration') SwitchListTile(dense: true, contentPadding: EdgeInsets.zero, title: const Text('Enable attendance salary proration (applies to selected or all)'), value: enabled, onChanged: (v) => update(() { enabled = v; final targets = selected.isNotEmpty ? selected : filtered.map((e) => e['id'].toString()); for (final id in targets) { rowEnabled[id] = v; } })),
             if (kind == 'proration') const Padding(padding: EdgeInsets.only(bottom: 6), child: Align(alignment: Alignment.centerLeft, child: Text('Salary is divided by the real calendar days of the month (28/29/30/31). This value is kept for records only.', style: TextStyle(fontSize: 12)))),
             Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
               SizedBox(width: narrow ? dialogWidth : 220, child: TextField(controller: common, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: InputDecoration(labelText: kind == 'proration' ? 'Common expected work days' : kind == 'advance' ? 'Common recovery amount' : 'Common loan principal'))),
               if (kind == 'loan') SizedBox(width: narrow ? dialogWidth : 200, child: TextField(controller: commonSecond, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Common monthly EMI'))),
-              FilledButton.tonal(onPressed: () { final value = common.text; final value2 = commonSecond.text; update(() { for (final id in selected) { primary[id]!.text = value; if (kind == 'loan') secondary[id]!.text = value2; } }); }, child: const Text('Apply to selected')),
+              FilledButton.tonal(onPressed: () { final value = common.text; final value2 = commonSecond.text; update(() { for (final id in selected) { primary[id]!.text = value; if (kind == 'proration') rowEnabled[id] = enabled; if (kind == 'loan') secondary[id]!.text = value2; } }); }, child: const Text('Apply to selected')),
             ]),
             Wrap(spacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
               TextButton(onPressed: filtered.isEmpty ? null : () => update(() => selected.addAll(filtered.map((e) => e['id'].toString()))), child: const Text('Select all filtered')),
@@ -628,6 +977,13 @@ class _PayrollPageState extends State<PayrollPage> {
               final rowSaving = saving || savingIds.contains(id);
               final label = '${e['full_name'] ?? 'Employee'}\n${assignedEmployeeCodes[id] ?? id}';
               final fields = <Widget>[
+                if (kind == 'proration') ...[
+                  Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(rowEnabled[id] == true ? 'LOP Cut: ON' : 'Full Pay: OFF', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: rowEnabled[id] == true ? const Color(0xFF0756B8) : const Color(0xFF64748B))),
+                    Switch.adaptive(value: rowEnabled[id] == true, onChanged: rowSaving ? null : (v) => update(() => rowEnabled[id] = v)),
+                  ]),
+                  const SizedBox(width: 8),
+                ],
                 Expanded(child: TextField(key: ValueKey('bulk-$kind-primary-$id'), controller: primary[id], keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: InputDecoration(isDense: true, labelText: kind == 'proration' ? 'Days' : kind == 'advance' ? 'Recovery' : 'Principal'))),
                 if (kind == 'loan') const SizedBox(width: 6),
                 if (kind == 'loan') Expanded(child: TextField(key: ValueKey('bulk-$kind-secondary-$id'), controller: secondary[id], keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(isDense: true, labelText: 'Monthly EMI'))),
@@ -668,7 +1024,7 @@ class _PayrollPageState extends State<PayrollPage> {
         ));
       }));
     } finally { smarthrDisposeLater([...primary.values, ...secondary.values, common, commonSecond]); }
-    await load();
+    if (mounted) await load();
   }
 
   Future<void> prorationDialog() async {
@@ -758,7 +1114,8 @@ class _PayrollPageState extends State<PayrollPage> {
   String csvCell(Object? value) {
     var cell = (value ?? '').toString();
     final first = cell.trimLeft();
-    if (first.isNotEmpty && '=+-@'.contains(first[0])) {
+    if ((cell.isNotEmpty && '\t\r'.contains(cell[0])) ||
+        (first.isNotEmpty && '=+-@'.contains(first[0]))) {
       cell = "'$cell";
     }
     return '"${cell.replaceAll('"', '""')}"';
@@ -800,81 +1157,22 @@ class _PayrollPageState extends State<PayrollPage> {
   Future<void> sharePayslip(Map<String,dynamic> item) async {
     if (selectedStatus != 'approved') return;
     try {
-      final assignedCode = requiredAssignedEmployeeCode(
-        await loadAssignedEmployeeCodes(db, [item['employee_id'].toString()]), item['employee_id']);
-      final pdf = pw.Document();
-      final name = widget.admin ? employeeName(item['employee_id'].toString()) : 'Employee';
-      String amt(dynamic v) => numValue(v).toStringAsFixed(2);
-      final earnings = <(String, dynamic)>[
-        ('Basic Salary', item['basic']), ('HRA', item['hra']),
-        ('Allowances', item['allowances']), ('Bonus', item['bonus']),
-        ('Incentive', item['incentive']), ('Arrears', item['arrears']),
-        ('Overtime', item['overtime_pay']),
-      ];
-      final deductions = <(String, dynamic)>[
-        ('PF (Employee)', item['pf_deduction']),
-        ('ESI (Employee)', item['esi_deduction']),
-        ('Professional Tax', item['pt_deduction']),
-        ('TDS', item['tds_deduction']),
-        ('Other Deductions', item['other_deduction']),
-        ('Advance Recovery', item['advance_deduction']),
-        ('Loan Recovery', item['loan_deduction']),
-      ];
-      pw.Widget salaryTable(String heading, List<(String, dynamic)> rows,
-          String totalLabel, dynamic total) => pw.Column(
-        crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-          SmartHrPdfStyle.section(heading),
-          pw.SizedBox(height: 5),
-          SmartHrPdfStyle.listTable(
-            headers: const ['Particulars', 'Amount (INR)'],
-            rows: [for (final e in rows) [e.$1, amt(e.$2)],
-              [totalLabel, amt(total)]],
-            columnWidths: {0: const pw.FlexColumnWidth(3), 1: const pw.FlexColumnWidth(2)},
-          ),
-        ]);
-      pdf.addPage(pw.MultiPage(
-        pageFormat: PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.all(30),
-        footer: SmartHrPdfStyle.footer,
-        build: (context) => [
-          SmartHrPdfStyle.header('Salary Payslip', subtitle: payrollMonth),
-          pw.SizedBox(height: 20),
-          SmartHrPdfStyle.section('Employee Details'),
-          pw.SizedBox(height: 9),
-          pw.Row(children: [
-            pw.Expanded(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start,
-              children: [pw.Text('Employee: $name'),
-                pw.SizedBox(height: 5),
-                pw.Text('Employee ID: $assignedCode')])),
-            pw.Expanded(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start,
-              children: [pw.Text('Payroll month: $payrollMonth'),
-                pw.SizedBox(height: 5), pw.Text('Payroll status: Approved')])),
-          ]),
-          pw.SizedBox(height: 20),
-          if ((num.tryParse('${item['employer_esi_contribution']}') ?? 0) > 0) ...[
-            pw.Text('Employer ESI contribution (paid by the company, not deducted from salary): ${amt(item['employer_esi_contribution'])}'),
-            pw.SizedBox(height: 10),
-          ],
-          pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-            pw.Expanded(child: salaryTable('Earnings', earnings,
-              'Gross Earnings', item['gross'])),
-            pw.SizedBox(width: 12),
-            pw.Expanded(child: salaryTable('Deductions', deductions,
-              'Total Deductions', item['deductions'])),
-          ]),
-          pw.SizedBox(height: 20),
-          SmartHrPdfStyle.amountBand('Net Salary (Payable)', 'INR ${amt(item['net'])}'),
-          pw.SizedBox(height: 18),
-          SmartHrPdfStyle.section('Notes'),
-          pw.SizedBox(height: 8),
-          pw.Text('Generated from approved payroll records. All amounts are in Indian Rupees.',
-            style: const pw.TextStyle(fontSize: 9)),
-          pw.SizedBox(height: 4),
-          pw.Text('This document is not proof of bank transfer.',
-            style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700)),
-        ],
-      ));
-      await Printing.sharePdf(bytes:await pdf.save(),filename:'smarthr_payslip_${safeEmployeeCodeFilename(assignedCode)}_$payrollMonth.pdf');
+      final empId = item['employee_id'].toString();
+      final codes = await loadAssignedEmployeeCodes(db, [empId]);
+      final assignedCode = widget.admin
+          ? requiredAssignedEmployeeCode(codes, empId)
+          : (codes[empId]?.trim().isNotEmpty == true ? codes[empId]!.trim() : 'EMP');
+      final name = employeeName(empId);
+      final bytes = await buildSmartHrPayslipPdfBytes(
+        item: item,
+        employeeName: name,
+        employeeCode: assignedCode,
+        payMonth: payrollMonth,
+      );
+      await Printing.sharePdf(
+        bytes: bytes,
+        filename: 'smarthr_payslip_${safeEmployeeCodeFilename(assignedCode)}_$payrollMonth.pdf',
+      );
     } catch(e) {
       if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Payslip export failed: ${smartHrErrorMessage(e)}')));
     }
@@ -893,7 +1191,7 @@ class _PayrollPageState extends State<PayrollPage> {
         SmartHrKeyboardField(controller:notes,decoration:const InputDecoration(labelText:'Notes')),
         Text('Recovery starts ${month.year}-${month.month.toString().padLeft(2,'0')}. No money is disbursed.'),
       ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),
-      FilledButton(onPressed:busy?null:()async{final a=double.tryParse(principal.text),b=double.tryParse(installment.text);if(a==null||b==null||a<=0||b<=0||b>a){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Enter valid loan and installment amounts')));return;}try{await db.rpc('payroll_create_loan',params:{'p_employee':employee,'p_principal':a,'p_installment':b,'p_start':'${month.year}-${month.month.toString().padLeft(2,'0')}-01','p_notes':notes.text});if(ctx.mounted)Navigator.pop(ctx);await load();}catch(e){if(ctx.mounted)ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content:Text(smartHrErrorMessage(e))));}},child:const Text('Save loan'))],
+      FilledButton(onPressed:busy?null:()async{final a=double.tryParse(principal.text),b=double.tryParse(installment.text);if(a==null||b==null||a<=0||b<=0||b>a){if(ctx.mounted)ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content:Text('Enter valid loan and installment amounts')));return;}try{await db.rpc('payroll_create_loan',params:{'p_employee':employee,'p_principal':a,'p_installment':b,'p_start':'${month.year}-${month.month.toString().padLeft(2,'0')}-01','p_notes':notes.text});if(ctx.mounted)Navigator.pop(ctx);if(mounted)await load();}catch(e){if(ctx.mounted)ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content:Text(smartHrErrorMessage(e))));}},child:const Text('Save loan'))],
     )));
     smarthrDisposeLater([principal,installment,notes]);
   }
@@ -901,14 +1199,16 @@ class _PayrollPageState extends State<PayrollPage> {
     try {
       final rows=await db.from('employee_loans').select('id,employee_id,principal,monthly_installment,status,start_month,loan_repayments(amount)').order('created_at',ascending:false).limit(300);
       if(!mounted)return;
-      await showDialog<void>(context:context,builder:(ctx)=>_PayrollDialog(title:const Text('Employee loans'),content:SizedBox(width:550,child:ListView(shrinkWrap:true,children:[for(final l in rows)Builder(builder:(_){final rep=l['loan_repayments'] as List? ?? [];final paid=rep.fold<double>(0,(s,r)=>s+numValue(r['amount']));return ListTile(title:Text(employeeName('${l['employee_id']}')),subtitle:Text('Principal ${money(l['principal'])} | Repaid ${money(paid)} | Balance ${money((numValue(l['principal'])-paid).clamp(0,double.infinity))} | ${l['status']}'),trailing:PopupMenuButton<String>(onSelected:(v)async{try{await db.rpc('payroll_set_loan_status',params:{'p_loan':l['id'],'p_status':v});if(ctx.mounted)Navigator.pop(ctx);await loanOverview();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(smartHrErrorMessage(e))));}},itemBuilder:(_)=>['active','paused','closed'].map((s)=>PopupMenuItem(value:s,child:Text(s))).toList()));})])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close'))]));
+      await showDialog<void>(context:context,builder:(ctx)=>_PayrollDialog(title:const Text('Employee loans'),content:SizedBox(width:(MediaQuery.of(ctx).size.width-64).clamp(260.0,550.0).toDouble(),child:ListView(shrinkWrap:true,children:[for(final l in rows)Builder(builder:(_){final rep=l['loan_repayments'] as List? ?? [];final paid=rep.fold<double>(0,(s,r)=>s+numValue(r['amount']));return ListTile(title:Text(employeeName('${l['employee_id']}')),subtitle:Text('Principal ${money(l['principal'])} | Repaid ${money(paid)} | Balance ${money((numValue(l['principal'])-paid).clamp(0,double.infinity))} | ${l['status']}'),trailing:PopupMenuButton<String>(onSelected:(v)async{try{await db.rpc('payroll_set_loan_status',params:{'p_loan':l['id'],'p_status':v});if(ctx.mounted)Navigator.pop(ctx);if(mounted)await loanOverview();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(smartHrErrorMessage(e))));}},itemBuilder:(_)=>['active','paused','closed'].map((s)=>PopupMenuItem(value:s,child:Text(s))).toList()));})])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close'))]));
     }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Loan report failed: ${smartHrErrorMessage(e)}')));}
   }
   // Export the complete selected payroll run, never just the visible table page.
   Future<List<Map<String, dynamic>>> _allPayrollExportRows(String runId) async {
     final rows = await db.from('payroll_items').select(
-      'employee_id,basic,attended_days,pf_deduction,esi_deduction,bonus,'
-      'incentive,arrears,other_deduction,deductions,gross,net').eq('run_id', runId)
+      'employee_id,basic,hra,allowances,overtime_pay,attended_days,'
+      'expected_work_days,attendance_prorated,pf_deduction,esi_deduction,'
+      'employer_esi_contribution,tds_deduction,bonus,incentive,arrears,'
+      'other_deduction,deductions,gross,net').eq('run_id', runId)
       .order('employee_id').limit(10000);
     if (rows.isEmpty) throw StateError('No payroll entries to export.');
     if (rows.length == 10000) {
@@ -918,9 +1218,14 @@ class _PayrollPageState extends State<PayrollPage> {
     var result = List<Map<String, dynamic>>.from(rows);
     try {
       final run = await db.from('payroll_runs').select('pay_month').eq('id', runId).single();
-      final payMonth = DateTime.parse(run['pay_month'].toString());
-      final key = '${payMonth.year}-${payMonth.month.toString().padLeft(2, '0')}-01';
-      result = _attachLopDays(result, await _loadLopDays(key));
+      final payMonth = DateTime.tryParse(run['pay_month'].toString());
+      if (payMonth != null) {
+        final key = '${payMonth.year}-${payMonth.month.toString().padLeft(2, '0')}-01';
+        try {
+          result = _attachLopDays(result, await _loadLopDays(key));
+        } catch (_) {}
+        result = await _attachFixedAndLopAmounts(result, key);
+      }
     } catch (_) {}
     return result;
   }
@@ -1030,11 +1335,14 @@ class _PayrollPageState extends State<PayrollPage> {
     try {
       final records = await db.from('payroll_runs')
           .select('id,pay_month,status').order('pay_month', ascending: false).limit(12);
+      final runItemsList = await Future.wait(records.map((run) => db
+          .from('payroll_items')
+          .select('gross,deductions,net,overtime_pay,loan_deduction,advance_deduction')
+          .eq('run_id', run['id'])));
       final summaries = <Map<String, dynamic>>[];
-      for (final run in records) {
-        final rows = await db.from('payroll_items')
-            .select('gross,deductions,net,overtime_pay,loan_deduction,advance_deduction')
-            .eq('run_id', run['id']);
+      for (var idx = 0; idx < records.length; idx++) {
+        final run = records[idx];
+        final rows = runItemsList[idx];
         double sum(String key) => rows.fold<double>(0, (total, row) => total + numValue(row[key]));
         summaries.add({
           'month': run['pay_month'].toString(),
@@ -1051,7 +1359,10 @@ class _PayrollPageState extends State<PayrollPage> {
       if (!mounted) return;
       await showDialog<void>(context: context, builder: (ctx) => _PayrollDialog(
         title: const Text('Payroll analytics · Last 12 runs'),
-        content: SizedBox(width: 750, height: 470, child: summaries.isEmpty
+        content: SizedBox(
+          width: (MediaQuery.of(ctx).size.width - 64).clamp(260.0, 750.0).toDouble(),
+          height: (MediaQuery.of(ctx).size.height * 0.72).clamp(280.0, 470.0).toDouble(),
+          child: summaries.isEmpty
           ? const Center(child: Text('No payroll runs yet'))
           : ListView(children: [
               const Text('Figures are from saved payroll runs; draft runs may change.'),
@@ -1255,24 +1566,29 @@ class _PayrollPageState extends State<PayrollPage> {
   }
 
   Future<void> showPayslipBreakdown(Map<String, dynamic> item) async {
-    final rows = <(String, dynamic)>[
-      ('Basic salary', item['basic']),
-      ('HRA', item['hra']),
-      ('Allowances', item['allowances']),
-      ('Bonus', item['bonus']),
-      ('Incentive', item['incentive']),
-      ('Arrears', item['arrears']),
-      ('OT pay', item['overtime_pay']),
-      ('Gross earnings', item['gross']),
-      ('PF deduction', item['pf_deduction']),
-      ('ESI deduction', item['esi_deduction']),
-      ('Professional tax', item['pt_deduction']),
-      ('TDS deduction', item['tds_deduction']),
-      ('Other deduction', item['other_deduction']),
-      ('Salary advance', item['advance_deduction']),
-      ('Loan deduction', item['loan_deduction']),
-      ('Total deductions', item['deductions']),
-      ('Net salary', item['net']),
+    final hasFixed = item['fixed_basic'] != null;
+    final rows = <(String, dynamic, bool)>[
+      if (hasFixed) ('Monthly Basic (Fixed)', item['fixed_basic'], false),
+      if (hasFixed && numValue(item['fixed_hra']) > 0) ('Monthly HRA (Fixed)', item['fixed_hra'], false),
+      if (hasFixed && numValue(item['fixed_allowances']) > 0) ('Monthly Allowances (Fixed)', item['fixed_allowances'], false),
+      if (numValue(item['lop_amount']) > 0) ('LOP deduction (attendance)', item['lop_amount'], true),
+      (hasFixed ? 'Earned Basic' : 'Basic salary', item['basic'], false),
+      ('HRA', item['hra'], false),
+      ('Allowances', item['allowances'], false),
+      ('Bonus', item['bonus'], false),
+      ('Incentive', item['incentive'], false),
+      ('Arrears', item['arrears'], false),
+      ('OT pay', item['overtime_pay'], false),
+      ('Gross earnings (Earned)', item['gross'], false),
+      ('PF deduction', item['pf_deduction'], false),
+      ('ESI deduction', item['esi_deduction'], false),
+      ('Professional tax', item['pt_deduction'], false),
+      ('TDS deduction', item['tds_deduction'], false),
+      ('Other deduction', item['other_deduction'], false),
+      ('Salary advance', item['advance_deduction'], false),
+      ('Loan deduction', item['loan_deduction'], false),
+      ('Total deductions', item['deductions'], false),
+      ('Net salary', item['net'], false),
     ];
     await showDialog<void>(
       context: context,
@@ -1288,17 +1604,23 @@ class _PayrollPageState extends State<PayrollPage> {
               Text('Payroll month: $payrollMonth',
                 style: const TextStyle(color: Color(0xFF637395))),
               const SizedBox(height: 10),
-              for (final row in rows.where((r) => r.$1 == 'Gross earnings' || r.$1 == 'Total deductions' || r.$1 == 'Net salary' || numValue(r.$2) != 0))
+              for (final row in rows)
                 Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 5),
+                  padding: const EdgeInsets.symmetric(vertical: 4),
                   child: Row(children: [
                     Expanded(child: Text(row.$1,
                       style: TextStyle(fontWeight:
-                        row.$1 == 'Net salary' ? FontWeight.w800 : FontWeight.normal))),
+                        row.$1 == 'Net salary' || row.$1 == 'Gross earnings (Earned)' || row.$1 == 'Total deductions'
+                            ? FontWeight.w800
+                            : FontWeight.normal))),
                     const SizedBox(width: 12),
-                    Text(money(row.$2),
-                      style: TextStyle(fontWeight:
-                        row.$1 == 'Net salary' ? FontWeight.w800 : FontWeight.w600)),
+                    Text(row.$3 ? '- ${money(row.$2)}' : money(row.$2),
+                      style: TextStyle(
+                        color: row.$3 ? const Color(0xFFB42318) : null,
+                        fontWeight:
+                          row.$1 == 'Net salary' || row.$1 == 'Gross earnings (Earned)' || row.$1 == 'Total deductions'
+                              ? FontWeight.w800
+                              : FontWeight.w600)),
                   ]),
                 ),
               const Divider(),
@@ -1342,17 +1664,19 @@ class _PayrollPageState extends State<PayrollPage> {
   // Payroll register: one consistent all-employee table in each workflow stage.
   // All totals and exports are based on the full selected run, not visible page.
   static const _registerHeaders = <String>[
-    'Employee ID', 'Employee Name', 'Basic Salary', 'HRA', 'Other Allowances',
-    'OT Earnings', 'Present Days', 'LOP Days', 'PF', 'ESI', 'Employer ESI (not deducted)', 'Tax', 'Bonus',
+    'Employee ID', 'Employee Name', 'Monthly Basic', 'LOP Cut', 'Earned Basic',
+    'HRA', 'Other Allowances', 'OT Earnings', 'Present Days', 'LOP Days',
+    'PF', 'ESI', 'Tax', 'Bonus',
     'Incentive', 'Arrears', 'Other Deductions', 'Total Deductions',
     'Gross Salary', 'Net Salary'
   ];
 
   List<String> _registerCells(Map<String, dynamic> i, String code, String name) {
-    return [code, name, money(i['basic']), money(i['hra']), money(i['allowances']),
+    return [code, name, money(i['fixed_basic'] ?? i['basic']), money(i['lop_amount'] ?? 0),
+      money(i['basic']), money(i['hra']), money(i['allowances']),
       money(i['overtime_pay']), '${i['attended_days'] ?? '—'}',
       '${i['lop_days'] ?? '—'}', money(i['pf_deduction']),
-      money(i['esi_deduction']), money(i['employer_esi_contribution']), money(i['tds_deduction']),
+      money(i['esi_deduction']), money(i['tds_deduction']),
       money(i['bonus']), money(i['incentive']), money(i['arrears']),
       money(i['other_deduction']), money(i['deductions']),
       money(i['gross']), money(i['net'])];
@@ -1420,19 +1744,51 @@ class _PayrollPageState extends State<PayrollPage> {
           headingRowColor: WidgetStateProperty.all(navy),
           dataRowMinHeight: 48, dataRowMaxHeight: 54,
           columnSpacing: 24, horizontalMargin: 16,
-          columns: [for (final h in _registerHeaders) DataColumn(label: SizedBox(
-            width: h == 'Employee Name' ? 130 : 95,
-            child: Text(h, style: const TextStyle(color: Colors.white,
-              fontSize: 12, fontWeight: FontWeight.w800))))],
+          columns: [
+            for (final h in _registerHeaders) ...[
+              DataColumn(label: SizedBox(
+                width: h == 'Employee Name' ? 130 : 95,
+                child: Text(h, style: const TextStyle(color: Colors.white,
+                  fontSize: 12, fontWeight: FontWeight.w800)))),
+              if (h == 'Employee Name')
+                const DataColumn(label: SizedBox(
+                  width: 64,
+                  child: Text('Payslip', style: TextStyle(color: Colors.white,
+                    fontSize: 12, fontWeight: FontWeight.w800)))),
+            ],
+          ],
           rows: [for (var j = 0; j < visible.length; j++) DataRow(
             color: WidgetStateProperty.all(j.isEven ? Colors.white : const Color(0xFFF1F6FD)),
             onSelectChanged: (_) => showPayslipBreakdown(visible[j]),
-            cells: [for (var c = 0; c < _registerHeaders.length; c++) DataCell(
-              Text(_registerCells(visible[j], employeeCode(visible[j]['employee_id'].toString()),
-                employeeName(visible[j]['employee_id'].toString()))[c],
-                style: TextStyle(fontSize: 12, fontWeight: c == 12 ? FontWeight.w800 : FontWeight.w500,
-                  color: c == 12 ? const Color(0xFF08743D) :
-                    (c == 10 ? const Color(0xFFB42318) : ink))))])],
+            cells: [
+              for (var c = 0; c < _registerHeaders.length; c++) ...[
+                DataCell(
+                  Text(_registerCells(visible[j], employeeCode(visible[j]['employee_id'].toString()),
+                    employeeName(visible[j]['employee_id'].toString()))[c],
+                    style: TextStyle(fontSize: 12,
+                      fontWeight: _registerHeaders[c] == 'Net Salary' ? FontWeight.w800 : FontWeight.w500,
+                      color: _registerHeaders[c] == 'Net Salary'
+                          ? const Color(0xFF08743D)
+                          : (_registerHeaders[c] == 'LOP Cut' || _registerHeaders[c] == 'Total Deductions'
+                              ? const Color(0xFFB42318)
+                              : ink)))),
+                if (_registerHeaders[c] == 'Employee Name')
+                  DataCell(IconButton(
+                    tooltip: selectedStatus == 'approved'
+                        ? 'Download individual payslip PDF'
+                        : 'Payslip PDF available after approval',
+                    onPressed: selectedStatus == 'approved'
+                        ? () => sharePayslip(visible[j])
+                        : null,
+                    icon: Icon(
+                      Icons.picture_as_pdf_outlined,
+                      color: selectedStatus == 'approved'
+                          ? const Color(0xFF1763BD)
+                          : Colors.grey,
+                    ),
+                  )),
+              ],
+            ])],
         )))),
       if (filtered.isEmpty) const Padding(padding: EdgeInsets.all(14),
         child: Text('No employees match the selected filters.')),
@@ -1620,33 +1976,20 @@ class _PayrollPageState extends State<PayrollPage> {
       ]),
       const SizedBox(height: 16),
     ],
-    if(widget.admin)Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18), border: Border.all(color: const Color(0xFFDCE7F5))), child: Wrap(spacing:10,runSpacing:10,children:[_PayrollTile(onPressed:busy?null:bulkSalaryStructureDialog,icon:const Icon(Icons.groups),label:const Text('Salary Structure')),_PayrollTile(onPressed:busy||items.isEmpty?null:bulkPayrollAdjustments,icon:const Icon(Icons.edit_note),label:const Text('Bulk payroll adjustments')),_PayrollTile(onPressed:busy?null:showPaidDayPreview,icon:const Icon(Icons.calendar_month),label:const Text('Paid day preview')),_PayrollTile(onPressed:busy?null:dailyWageDialog,icon:const Icon(Icons.currency_rupee),label:const Text('Daily wage')),_PayrollTile(onPressed:busy?null:()=>openExtra('Bonus'),icon:const Icon(Icons.card_giftcard),label:const Text('Bonus')),_PayrollTile(onPressed:busy?null:()=>openExtra('Incentive'),icon:const Icon(Icons.emoji_events),label:const Text('Incentive')),_PayrollTile(onPressed:busy?null:()=>openExtra('Arrears'),icon:const Icon(Icons.layers),label:const Text('Arrears')),_PayrollTile(onPressed:busy?null:()=>openExtra('Payment History'),icon:const Icon(Icons.receipt_long),label:const Text('Payment history')),_PayrollTile(onPressed:busy?null:()=>bulkEmployeePayrollDialog('proration'),icon:const Icon(Icons.event_available),label:const Text('Attendance proration')),_PayrollTile(onPressed:busy?null:()=>bulkEmployeePayrollDialog('advance'),icon:const Icon(Icons.payments),label:const Text('Salary advances')),_PayrollTile(onPressed:busy?null:()=>bulkEmployeePayrollDialog('loan'),icon:const Icon(Icons.account_balance_wallet),label:const Text('Employee loan')),_PayrollTile(onPressed:busy?null:loanOverview,icon:const Icon(Icons.list_alt),label:const Text('Loan ledger')),_PayrollTile(onPressed:busy?null:showPayrollAnalytics,icon:const Icon(Icons.analytics),label:const Text('Payroll analytics')),_PayrollTile(onPressed:busy?null:showPayrollAuditHistory,icon:const Icon(Icons.manage_history),label:const Text('Audit history')),_PayrollTile(onPressed:busy||items.isEmpty?null:exportPayrollReport,icon:const Icon(Icons.table_chart),label:const Text('Export detailed payroll CSV')),_PayrollTile(onPressed:busy||items.isEmpty?null:exportPayrollXlsx,icon:const Icon(Icons.grid_on),label:const Text('Export payroll Excel XLSX')),_PayrollTile(onPressed:busy?null:()async{final d=await showDatePicker(context:context,initialDate:month,firstDate:DateTime(2020),lastDate:DateTime(DateTime.now().year+1,12,31));if (d != null) {
-        final chosen = DateTime(d.year, d.month);
-        final monthPrefix = '${chosen.year}-${chosen.month.toString().padLeft(2, '0')}';
-        final matches = runs.where((r) => r['pay_month'].toString().startsWith(monthPrefix)).toList();
-        setState(() {
-          month = chosen;
-          error = null;
-          // Clear stale salary details and filters for every month change,
-          // including when the destination month already has a payroll run.
-          selectedRun = matches.isNotEmpty
-              ? matches.first['id'].toString()
-              : null;
-          selectedStatus = null;
-          items = [];
-          employeeFilter = 'all';
-          statusFilter = 'all';
-          searchFilter = '';
-        });
-        await load();
-        await checkMonthUnlock();
-      }},icon:const Icon(Icons.calendar_month),label:Text('${month.year}-${month.month.toString().padLeft(2,'0')}')),
+    if(widget.admin)Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18), border: Border.all(color: const Color(0xFFDCE7F5))), child: Wrap(spacing:10,runSpacing:10,children:[_PayrollTile(onPressed:busy?null:bulkSalaryStructureDialog,icon:const Icon(Icons.groups),label:const Text('Salary Structure')),_PayrollTile(onPressed:busy||items.isEmpty||selectedStatus!='draft'?null:bulkPayrollAdjustments,icon:const Icon(Icons.edit_note),label:const Text('Bulk payroll adjustments')),_PayrollTile(onPressed:busy?null:showPaidDayPreview,icon:const Icon(Icons.calendar_month),label:const Text('Paid day preview')),_PayrollTile(onPressed:busy?null:dailyWageDialog,icon:const Icon(Icons.currency_rupee),label:const Text('Daily wage')),_PayrollTile(onPressed:busy?null:()=>openExtra('Bonus'),icon:const Icon(Icons.card_giftcard),label:const Text('Bonus')),_PayrollTile(onPressed:busy?null:()=>openExtra('Incentive'),icon:const Icon(Icons.emoji_events),label:const Text('Incentive')),_PayrollTile(onPressed:busy?null:()=>openExtra('Arrears'),icon:const Icon(Icons.layers),label:const Text('Arrears')),_PayrollTile(onPressed:busy?null:()=>openExtra('Payment History'),icon:const Icon(Icons.receipt_long),label:const Text('Payment history')),_PayrollTile(onPressed:busy?null:()=>bulkEmployeePayrollDialog('proration'),icon:const Icon(Icons.event_available),label:const Text('Attendance proration')),_PayrollTile(onPressed:busy?null:()=>bulkEmployeePayrollDialog('advance'),icon:const Icon(Icons.payments),label:const Text('Salary advances')),_PayrollTile(onPressed:busy?null:()=>bulkEmployeePayrollDialog('loan'),icon:const Icon(Icons.account_balance_wallet),label:const Text('Employee loan')),_PayrollTile(onPressed:busy?null:loanOverview,icon:const Icon(Icons.list_alt),label:const Text('Loan ledger')),_PayrollTile(onPressed:busy?null:showPayrollAnalytics,icon:const Icon(Icons.analytics),label:const Text('Payroll analytics')),_PayrollTile(onPressed:busy?null:showPayrollAuditHistory,icon:const Icon(Icons.manage_history),label:const Text('Audit history')),_PayrollTile(onPressed:busy||items.isEmpty?null:exportPayrollReport,icon:const Icon(Icons.table_chart),label:const Text('Export detailed payroll CSV')),_PayrollTile(onPressed:busy||items.isEmpty?null:exportPayrollXlsx,icon:const Icon(Icons.grid_on),label:const Text('Export payroll Excel XLSX')),_PayrollTile(onPressed:busy?null:_pickMonth,icon:const Icon(Icons.calendar_month),label:Text('${month.year}-${month.month.toString().padLeft(2,'0')}')),
     _PayrollTile(
       onPressed: busy ? null : load,
       icon: const Icon(Icons.refresh),
       label: const Text('Refresh payroll'),
     ),
-    FilledButton(onPressed:busy||selectedMonthHasRun||!_monthUnlockChecked||!_monthUnlocked?null:generatePayrollSafely,child:Text(selectedMonthApproved?'Payroll Already Approved':selectedMonthHasRun?'Payroll Already Generated':!_monthUnlockChecked?'Checking payroll date...':!_monthUnlocked?'Available from ${_monthUnlockDate ?? 'next month'}':'Generate payroll'))])),
+    FilledButton(onPressed:busy||selectedMonthHasRun||!_monthUnlockChecked||!_monthUnlocked?null:generatePayrollSafely,child:Text(selectedMonthApproved?'Payroll Already Approved':selectedMonthHasRun?'Payroll Already Generated':!_monthUnlockChecked?'Checking payroll date...':!_monthUnlocked?'Available from ${_monthUnlockDate ?? 'next month'}':'Generate payroll')),
+    if (widget.admin && selectedMonthHasRun && !selectedMonthApproved && selectedStatus == 'draft')
+      OutlinedButton.icon(
+        onPressed: busy || !_monthUnlockChecked || !_monthUnlocked ? null : regenerateDraftPayroll,
+        icon: const Icon(Icons.restart_alt),
+        label: const Text('Regenerate draft'),
+      ),
+    ])),
     if (widget.admin && _monthUnlockError != null && !selectedMonthHasRun)
       Padding(padding: const EdgeInsets.symmetric(vertical: 8),
         child: Text(_monthUnlockError!, style: const TextStyle(color: Colors.red))),
@@ -1656,9 +1999,46 @@ class _PayrollPageState extends State<PayrollPage> {
         padding: EdgeInsets.symmetric(vertical: 8),
         child: Text('No payroll generated for the selected month. Review salary settings before generating.'),
       ),
+    if (!widget.admin)
+      Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          OutlinedButton.icon(
+            onPressed: busy ? null : _pickMonth,
+            icon: const Icon(Icons.calendar_month_outlined),
+            label: Text('Month: ${month.year}-${month.month.toString().padLeft(2, '0')}'),
+          ),
+          OutlinedButton.icon(
+            onPressed: busy ? null : load,
+            icon: const Icon(Icons.refresh),
+            label: const Text('Refresh'),
+          ),
+        ]),
+      ),
     if(busy)const LinearProgressIndicator(),
     if(error!=null)Padding(padding:const EdgeInsets.all(12),child:SelectableText(error!,style:const TextStyle(color:Colors.red))),
-    if(runs.any((r) => r['pay_month'].toString().startsWith(selectedMonthKey.substring(0, 7))))
+    if(!widget.admin && runs.isNotEmpty)
+      DropdownButtonFormField<String>(
+        key: ValueKey('emp-run-$selectedRun'),
+        initialValue: runs.any((r) => r['id'].toString() == selectedRun) ? selectedRun : null,
+        decoration: const InputDecoration(labelText: 'Select payslip month'),
+        items: runs.map((r) => DropdownMenuItem<String>(
+          value: r['id'].toString(),
+          child: Text('${r['pay_month']} — ${r['status']}'),
+        )).toList(),
+        onChanged: busy ? null : (v) {
+          if (v == null) return;
+          final chosen = runs.where((r) => r['id'].toString() == v).firstOrNull;
+          final parsed = DateTime.tryParse('${chosen?['pay_month'] ?? ''}');
+          setState(() {
+            _hasPickedMonthManually = true;
+            selectedRun = v;
+            if (parsed != null) month = DateTime(parsed.year, parsed.month);
+          });
+          load();
+        },
+      )
+    else if(widget.admin && runs.any((r) => r['pay_month'].toString().startsWith(selectedMonthKey.substring(0, 7))))
       DropdownButtonFormField<String>(
         key: ValueKey('run-$selectedMonthKey-$selectedRun'),
         initialValue: selectedRun,
@@ -1766,9 +2146,12 @@ class _PayrollPageState extends State<PayrollPage> {
         var refreshedItems = List<Map<String, dynamic>>.from(latestItems);
         try {
           final runMonth = month;
-          final lop = await _loadLopDays('${runMonth.year}-${runMonth.month.toString().padLeft(2, '0')}-01');
+          final key = '${runMonth.year}-${runMonth.month.toString().padLeft(2, '0')}-01';
+          final lop = await _loadLopDays(key);
           refreshedItems = _attachLopDays(refreshedItems, lop);
+          refreshedItems = await _attachFixedAndLopAmounts(refreshedItems, key);
         } catch (_) {}
+        if (!mounted) return;
         setState(() => items = refreshedItems);
       } catch (e) {
         if (!context.mounted) return;
@@ -1781,7 +2164,7 @@ class _PayrollPageState extends State<PayrollPage> {
         if (!context.mounted) return;
         await showDialog<void>(context:context,builder:(c)=>_PayrollDialog(
           title:const Text('Payroll review required'),
-          content:SizedBox(width:500,child:SingleChildScrollView(child:Text(
+          content:SizedBox(width:(MediaQuery.of(c).size.width-64).clamp(260.0,500.0).toDouble(),child:SingleChildScrollView(child:Text(
             'Approval blocked until these warnings are resolved:\n\n${issues.join('\n')}'))),
           actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('Close'))],
         ));
@@ -1796,11 +2179,22 @@ class _PayrollPageState extends State<PayrollPage> {
         return;
       }
       await action(() async {
+        try {
+          await db.rpc('payroll_mark_reviewed', params: {'p_run': runId});
+        } catch (e) {
+          final msg = '$e';
+          if (!(msg.contains('payroll_mark_reviewed') &&
+              (msg.contains('PGRST202') ||
+                  msg.contains('Could not find') ||
+                  msg.contains('does not exist')))) {
+            rethrow;
+          }
+        }
         await db.rpc('payroll_approve', params: {'p_run': runId});
       });
     }})),
     if (widget.admin) _payrollRegister(),
-    if(items.isEmpty)const Padding(padding:EdgeInsets.all(16),child:Text('No payroll entries available.')),
+    if(items.isEmpty && !busy)Padding(padding:const EdgeInsets.all(16),child:Text(widget.admin || runs.isEmpty ? 'No payroll entries available.' : 'No payslip available for ${month.year}-${month.month.toString().padLeft(2, '0')}. Choose another month above.')),
     if(items.isNotEmpty)const Padding(
       padding: EdgeInsets.symmetric(vertical: 8),
       child: Text('Tap any payroll entry to view a detailed salary breakdown.',
@@ -1893,10 +2287,4 @@ class _PayrollDialog extends StatelessWidget {
     actionsPadding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
     actions: actions,
   );
-}
-
-/// Real number of days (28/29/30/31) in the month of a 'yyyy-MM-01' key.
-int smarthrDaysInMonthKey(String monthKey) {
-  final first = DateTime.tryParse(monthKey) ?? DateTime.now();
-  return DateTime(first.year, first.month + 1, 0).day;
 }

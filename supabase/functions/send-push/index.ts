@@ -8,6 +8,15 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 const serviceAccount = JSON.parse(Deno.env.get('FIREBASE_SERVICE_ACCOUNT') ?? '{}');
 const pushSecret = Deno.env.get('PUSH_SECRET') ?? '';
 
+function constantTimeEqual(a: string, b: string): boolean {
+  const ea = new TextEncoder().encode(a);
+  const eb = new TextEncoder().encode(b);
+  if (ea.length !== eb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ea.length; i++) diff |= ea[i] ^ eb[i];
+  return diff === 0;
+}
+
 function base64Url(data: string | ArrayBuffer): string {
   const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data);
   let binary = '';
@@ -46,7 +55,11 @@ async function googleAccessToken(): Promise<string> {
 }
 
 Deno.serve(async (req) => {
-  if (!pushSecret || req.headers.get('x-push-secret') !== pushSecret) {
+  if (req.method !== 'POST') {
+    return new Response('method not allowed', { status: 405 });
+  }
+  const provided = req.headers.get('x-push-secret') ?? '';
+  if (!pushSecret || !constantTimeEqual(provided, pushSecret)) {
     return new Response('forbidden', { status: 403 });
   }
   try {
@@ -58,7 +71,8 @@ Deno.serve(async (req) => {
     const accessToken = await googleAccessToken();
     const url = `https://fcm.googleapis.com/v1/projects/${serviceAccount.project_id}/messages:send`;
     let sent = 0;
-    for (const { token } of rows) {
+    const staleTokens: string[] = [];
+    await Promise.all(rows.map(async ({ token }) => {
       const res = await fetch(url, {
         method: 'POST',
         headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
@@ -77,12 +91,16 @@ Deno.serve(async (req) => {
       } else {
         const err = await res.text();
         if (res.status === 404 || err.includes('UNREGISTERED')) {
-          await admin.from('push_tokens').delete().eq('token', token); // phone/browser no longer valid
+          staleTokens.push(token);
         }
       }
+    }));
+    if (staleTokens.length > 0) {
+      await admin.from('push_tokens').delete().in('token', staleTokens);
     }
     return new Response(JSON.stringify({ sent }), { status: 200 });
   } catch (e) {
-    return new Response(String(e), { status: 500 });
+    console.error('send-push failed', e);
+    return new Response('push error', { status: 500 });
   }
 });

@@ -42,7 +42,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.smarthr.app"
+        applicationId = "in.smarthr.app"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
@@ -54,7 +54,7 @@ android {
             create("release") {
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
-                storeFile = file(releaseStoreFile!!)
+                storeFile = rootProject.file(releaseStoreFile!!)
                 storePassword = releaseStorePassword
             }
         }

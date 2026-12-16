@@ -54,40 +54,38 @@ class _HrDailyAttendanceDetailsPageState extends State<HrDailyAttendanceDetailsP
       final selected = DateTime(date.year, date.month, date.day);
       final day = ymd(selected);
       final next = selected.add(const Duration(days: 1));
-      final profiles = await pages('profiles', 'id,full_name,status',
-          (q) => q.eq('status', 'active'), 'id');
-      final sessions = await pages('attendance_sessions', 'user_id,clock_in',
-          (q) => q.gte('clock_in', selected.toUtc().toIso8601String())
-              .lt('clock_in', next.toUtc().toIso8601String()), 'clock_in');
-      final leaves = await pages('leave_requests', 'employee_id',
-          (q) => q.eq('status', 'approved').lte('start_date', day)
-              .gte('end_date', day), 'employee_id');
-      final shifts = <Map<String, dynamic>>[
-        ...await pages('shift_assignments',
-          'employee_id,work_date,shift_templates(start_time,end_time)',
-          (q) => q.eq('work_date', day), 'employee_id'),
-      ];
+      final fetched = await Future.wait<List<Map<String, dynamic>>>([
+        pages('profiles', 'id,full_name,status', (q) => q.eq('status', 'active'), 'id'),
+        pages('attendance_sessions', 'user_id,clock_in',
+            (q) => q.gte('clock_in', selected.toUtc().toIso8601String())
+                .lt('clock_in', next.toUtc().toIso8601String()), 'clock_in'),
+        pages('leave_requests', 'employee_id',
+            (q) => q.eq('status', 'approved').lte('start_date', day).gte('end_date', day), 'employee_id'),
+        pages('shift_assignments', 'employee_id,work_date,shift_templates(start_time,end_time)',
+            (q) => q.eq('work_date', day), 'employee_id'),
+        pages('employee_records', 'user_id,employee_code,branch_id,department_id', (q) => q, 'user_id'),
+        pages('branches', 'id,name', (q) => q, 'id'),
+        pages('departments', 'id,name', (q) => q, 'id'),
+      ]);
+      final profiles = fetched[0];
+      final sessions = fetched[1];
+      final leaves = fetched[2];
+      final shifts = <Map<String, dynamic>>[...fetched[3]];
+      final records = fetched[4];
+      final branchRows = fetched[5];
+      final deptRows = fetched[6];
+
+      final activeIds = profiles.map((p) => p['id'].toString()).toSet();
       // Recurring shifts (no expiry) use the shared effective-shift resolution.
-      await smarthrFillRecurringShifts(db, shifts, from: selected, to: selected);
-      final weekly = await pages('employee_weekly_off', 'employee_id,weekdays',
-          (q) => q, 'employee_id');
-      final records = await pages('employee_records', 'user_id,employee_code,branch_id,department_id',
-          (q) => q, 'user_id');
-      final branchRows = await pages('branches', 'id,name', (q) => q, 'id');
-      final deptRows = await pages('departments', 'id,name', (q) => q, 'id');
+      final schedule = await smarthrFillRecurringShifts(
+        db, shifts, from: selected, to: selected, employeeIds: activeIds,
+      );
       final branchLabels = {for (final r in branchRows) r['id'].toString(): (r['name'] ?? 'Unnamed').toString()};
       final deptLabels = {for (final r in deptRows) r['id'].toString(): (r['name'] ?? 'Unnamed').toString()};
       final departments = {for (final r in records) r['user_id'].toString(): r['department_id']?.toString()};
       final assignedCodes = {for (final r in records) r['user_id'].toString(): (r['employee_code']?.toString().trim() ?? '')};
-      final holidays = await db.from('holidays')
-          .select('branch_id,is_optional').eq('holiday_date', day);
       final punched = sessions.map((r) => r['user_id']?.toString()).whereType<String>().toSet();
       final onLeave = leaves.map((r) => r['employee_id']?.toString()).whereType<String>().toSet();
-      final weeklyMap = <String, Set<int>>{
-        for (final r in weekly)
-          r['employee_id'].toString():
-            (r['weekdays'] as List? ?? []).whereType<num>().map((n) => n.toInt()).toSet(),
-      };
       final branches = <String, String?>{
         for (final r in records) r['user_id'].toString(): r['branch_id']?.toString(),
       };
@@ -95,14 +93,9 @@ class _HrDailyAttendanceDetailsPageState extends State<HrDailyAttendanceDetailsP
       final now = DateTime.now();
       for (final shift in shifts) {
         final id = shift['employee_id']?.toString();
-        if (id == null || (weeklyMap[id]?.contains(selected.weekday) ?? false)) continue;
+        if (id == null || schedule.isWeeklyOff(id, selected)) continue;
         if (onLeave.contains(id)) continue;
-        final branch = branches[id];
-        if (holidays.any((h) => h['is_optional'] != true &&
-            (h['branch_id'] == null ||
-             (branch != null && h['branch_id'].toString() == branch)))) {
-          continue;
-        }
+        if (schedule.isHoliday(id, selected)) continue;
         final template = shift['shift_templates'];
         if (template is! Map) continue;
         final startParts = template['start_time']?.toString().split(':') ?? [];
@@ -148,7 +141,13 @@ class _HrDailyAttendanceDetailsPageState extends State<HrDailyAttendanceDetailsP
     }
   }
 
-  String csvCell(String value) => '"${value.replaceAll('"', '""')}"';
+  String csvCell(String value) {
+    final trimmed = value.trimLeft();
+    final needsEscape = (trimmed.isNotEmpty && '=+-@'.contains(trimmed[0])) ||
+        value.startsWith('\t') || value.startsWith('\r');
+    final safe = needsEscape ? "'$value" : value;
+    return '"${safe.replaceAll('"', '""')}"';
+  }
 
   String exportCsv(List<Map<String, String>> items, Map<String, String> verifiedCodes) {
     final lines = <String>['Date,Employee,Employee ID,Branch,Department,Status'];
@@ -226,7 +225,7 @@ class _HrDailyAttendanceDetailsPageState extends State<HrDailyAttendanceDetailsP
         const SizedBox(height: 12),
         Wrap(spacing: 12, runSpacing: 8, children: [
           DropdownButton<String>(
-            value: branchFilter,
+            value: branchFilter == 'all' || branchFilter.isEmpty || branchNames.containsKey(branchFilter) ? branchFilter : 'all',
             hint: const Text('Branch'),
             items: [
               const DropdownMenuItem(value: 'all', child: Text('All branches')),
@@ -237,7 +236,7 @@ class _HrDailyAttendanceDetailsPageState extends State<HrDailyAttendanceDetailsP
             onChanged: (v) => setState(() => branchFilter = v ?? 'all'),
           ),
           DropdownButton<String>(
-            value: departmentFilter,
+            value: departmentFilter == 'all' || departmentFilter.isEmpty || departmentNames.containsKey(departmentFilter) ? departmentFilter : 'all',
             hint: const Text('Department'),
             items: [
               const DropdownMenuItem(value: 'all', child: Text('All departments')),

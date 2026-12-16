@@ -39,36 +39,41 @@ class _HrCompOffHistoryPageState extends State<HrCompOffHistoryPage> {
   Future<void> load() async {
     setState(() { loading = true; error = null; });
     try {
-      final people = await client.from('profiles').select('id,full_name').order('full_name');
-      final data = await client.rpc('smarthr_comp_off_ledger', params: {
-        'p_start_date': range == null ? null : dateKey(range!.start),
-        'p_end_date': range == null ? null : dateKey(range!.end),
-        'p_employee_id': employeeId == 'all' ? null : employeeId,
-      });
+      final results = await Future.wait<dynamic>([
+        client.from('profiles').select('id,full_name').order('full_name').limit(1000),
+        client.rpc('smarthr_comp_off_ledger', params: {
+          'p_start_date': range == null ? null : dateKey(range!.start),
+          'p_end_date': range == null ? null : dateKey(range!.end),
+          'p_employee_id': employeeId == 'all' ? null : employeeId,
+        }),
+      ]);
       if (!mounted) return;
       setState(() {
-        employees = List<Map<String,dynamic>>.from(people);
-        rows = List<Map<String,dynamic>>.from(data);
+        employees = List<Map<String, dynamic>>.from(results[0] as List);
+        rows = List<Map<String, dynamic>>.from(results[1] as List);
       });
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = smartHrErrorMessage(e));
     } finally { if (mounted) setState(() => loading = false); }
   }
 
-  double get totalCredits => rows.where((r) => (r['days'] as num).toDouble() > 0)
-      .fold<double>(0, (v,r) => v + (r['days'] as num).toDouble());
-  double get totalUsed => rows.where((r) => r['event_type'] == 'Used')
-      .fold<double>(0, (v,r) => v + (r['days'] as num).toDouble().abs());
-  double get netMovement => rows.fold<double>(0, (v,r) => v + (r['days'] as num).toDouble());
+  double _days(Map<String, dynamic> r) => (num.tryParse('${r['days'] ?? 0}') ?? 0).toDouble();
+  double get totalCredits => rows.where((r) => _days(r) > 0).fold<double>(0, (v, r) => v + _days(r));
+  double get totalUsed => rows.where((r) => r['event_type'] == 'Used').fold<double>(0, (v, r) => v + _days(r).abs());
+  double get netMovement => rows.fold<double>(0, (v, r) => v + _days(r));
 
   String _csvCell(Object? v) {
-    final s = (v ?? '').toString();
+    var s = (v ?? '').toString();
+    final trimmed = s.trimLeft();
+    if (trimmed.isNotEmpty && RegExp(r'^[=+@\-\t\r]').hasMatch(trimmed)) {
+      s = "'$s";
+    }
     return '"${s.replaceAll('"', '""')}"';
   }
   List<String> get _headers => ['Employee','Event','Days','Date','Reason','Recorded By','Timestamp'];
   List<List<String>> get _exportRows => rows.map((r) => [
     '${r['employee_name'] ?? ''}', '${r['event_type'] ?? ''}',
-    (r['days'] as num).toStringAsFixed(2), '${r['event_date'] ?? ''}',
+    _days(r).toStringAsFixed(2), '${r['event_date'] ?? ''}',
     '${r['reason'] ?? ''}', '${r['actor_name'] ?? ''}', '${r['created_at'] ?? ''}',
   ]).toList();
 
@@ -127,7 +132,9 @@ class _HrCompOffHistoryPageState extends State<HrCompOffHistoryPage> {
               const Text('Report filters', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
-                initialValue: employeeId, isExpanded: true,
+                key: ValueKey('compoff-emp-$employeeId-${employees.length}'),
+                initialValue: employees.any((e) => e['id'].toString() == employeeId) ? employeeId : 'all',
+                isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Employee', border: OutlineInputBorder()),
                 items: [
                   const DropdownMenuItem(value: 'all', child: Text('All employees')),
@@ -148,7 +155,7 @@ class _HrCompOffHistoryPageState extends State<HrCompOffHistoryPage> {
                     initialDateRange: range ?? DateTimeRange(
                       start: DateTime(now.year, now.month, 1), end: now),
                   );
-                  if (picked != null) { setState(() => range = picked); load(); }
+                  if (picked != null && mounted) { setState(() => range = picked); load(); }
                 },
                 icon: const Icon(Icons.date_range), label: Text(range == null
                   ? 'All dates' : '${dateKey(range!.start)} – ${dateKey(range!.end)}'),
@@ -194,7 +201,7 @@ class _HrCompOffHistoryPageState extends State<HrCompOffHistoryPage> {
           if (error != null) Padding(padding: const EdgeInsets.all(12), child: Text(error!, style: const TextStyle(color: Colors.red))),
           if (!loading && rows.isEmpty) const Card(child: Padding(padding: EdgeInsets.all(18), child: Text('No Comp Off ledger entries found for the selected filters.'))),
           ...rows.map((r) {
-            final days = (r['days'] as num).toDouble();
+            final days = _days(r);
             final positive = days >= 0;
             final color = positive ? Colors.green : Colors.red;
             return Card(margin: const EdgeInsets.only(bottom: 8), child: ListTile(

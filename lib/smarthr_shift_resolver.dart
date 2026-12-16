@@ -64,7 +64,28 @@ class SmartHrScheduleContext {
   }
 }
 
-Future<List<Map<String, dynamic>>> _smarthrAll(SupabaseClient db, String table, String columns, {String? orderBy}) async {
+Future<List<Map<String, dynamic>>> _smarthrAll(
+  SupabaseClient db,
+  String table,
+  String columns, {
+  String? orderBy,
+  String? filterColumn,
+  List<String>? filterIds,
+}) async {
+  if (filterColumn != null && filterIds != null && filterIds.isNotEmpty && filterIds.length <= 200) {
+    final chunks = <List<String>>[];
+    for (var start = 0; start < filterIds.length; start += 100) {
+      chunks.add(filterIds.skip(start).take(100).toList());
+    }
+    final batches = await Future.wait<List<Map<String, dynamic>>>(
+      chunks.map((chunk) async {
+        final query = db.from(table).select(columns).inFilter(filterColumn, chunk);
+        final batch = orderBy == null ? await query : await query.order(orderBy);
+        return List<Map<String, dynamic>>.from(batch);
+      }),
+    );
+    return [for (final batch in batches) ...batch];
+  }
   final out = <Map<String, dynamic>>[];
   for (var offset = 0; ; offset += 500) {
     final query = db.from(table).select(columns);
@@ -89,19 +110,24 @@ Future<SmartHrScheduleContext> smarthrFillRecurringShifts(
   required DateTime to,
   Set<String>? employeeIds,
 }) async {
+  final scopedIds = employeeIds?.where((id) => id.isNotEmpty).toList();
+  final historyFuture = _smarthrAll(
+    db, 'employee_default_shift_history', 'employee_id,shift_id,effective_from',
+    orderBy: 'employee_id', filterColumn: 'employee_id', filterIds: scopedIds,
+  ).catchError((_) => <Map<String, dynamic>>[]);
+
   final results = await Future.wait<List<Map<String, dynamic>>>([
-    _smarthrAll(db, 'employee_default_shifts', 'employee_id,shift_id,effective_from', orderBy: 'employee_id'),
+    _smarthrAll(db, 'employee_default_shifts', 'employee_id,shift_id,effective_from',
+        orderBy: 'employee_id', filterColumn: 'employee_id', filterIds: scopedIds),
     _smarthrAll(db, 'shift_templates', 'id,name,start_time,end_time,grace_minutes'),
-    _smarthrAll(db, 'employee_weekly_off', 'employee_id,weekdays', orderBy: 'employee_id'),
-    _smarthrAll(db, 'employee_records', 'user_id,branch_id', orderBy: 'user_id'),
+    _smarthrAll(db, 'employee_weekly_off', 'employee_id,weekdays',
+        orderBy: 'employee_id', filterColumn: 'employee_id', filterIds: scopedIds),
+    _smarthrAll(db, 'employee_records', 'user_id,branch_id',
+        orderBy: 'user_id', filterColumn: 'user_id', filterIds: scopedIds),
     _smarthrAll(db, 'holidays', 'holiday_date,branch_id,is_optional', orderBy: 'holiday_date'),
+    historyFuture,
   ]);
-  var history = <Map<String, dynamic>>[];
-  try {
-    history = await _smarthrAll(db, 'employee_default_shift_history', 'employee_id,shift_id,effective_from', orderBy: 'employee_id');
-  } catch (_) {
-    // Migration PHASE110 not applied yet: only the current recurring shift is known.
-  }
+  final history = results[5];
   final templates = <String, Map<String, dynamic>>{
     for (final t in results[1]) t['id'].toString(): t,
   };

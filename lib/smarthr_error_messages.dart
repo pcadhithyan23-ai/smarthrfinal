@@ -45,6 +45,24 @@ String smartHrErrorMessage(Object? error) {
   if (raw.contains('email not confirmed')) {
     return 'Please verify your email address before signing in.';
   }
+  if (raw.contains('complete and confirm payroll review')) {
+    return 'Payroll review confirmation is required before approval. Please refresh and try again.';
+  }
+  if (raw.contains('salary calculation discrepancies')) {
+    return 'Resolve salary calculation discrepancies in this draft payroll before approving.';
+  }
+  if (raw.contains('approved payroll is locked') || raw.contains('only draft payroll')) {
+    return 'Only draft payroll runs can be modified or regenerated. Approved payroll is locked.';
+  }
+  if (raw.contains('salary structure not found')) {
+    return 'Assign a monthly salary structure for this employee first before saving PF/ESI/Tax settings.';
+  }
+  if (raw.contains('hr access required')) {
+    return 'HR or administrator access is required for this payroll action.';
+  }
+  if (raw.contains('confirmed payments exist') || raw.contains('paid extra payments reference')) {
+    return 'This payroll run has confirmed or paid entries and cannot be regenerated.';
+  }
   if (raw.contains('unauthorized') || raw.contains('forbidden') ||
       raw.contains('permission denied') || raw.contains('row-level security') ||
       raw.contains('403') || raw.contains('42501') || raw.contains('not allowed')) {

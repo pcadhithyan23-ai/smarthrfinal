@@ -8,11 +8,16 @@ import 'admin_manual_correction_page.dart';
 /// Single navigation hub. Backend permissions remain enforced by Supabase.
 class AttendanceManagementPage extends StatelessWidget {
   final String role;
-  const AttendanceManagementPage({super.key, required this.role});
+  final bool? canManageOverride;
+  const AttendanceManagementPage({
+    super.key,
+    required this.role,
+    this.canManageOverride,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final canManage = role == 'super_admin' || role == 'hr';
+    final canManage = canManageOverride ?? (role == 'super_admin' || role == 'hr');
     void go(Widget page) => Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => page),
     );
@@ -37,7 +42,7 @@ class AttendanceManagementPage extends StatelessWidget {
             const Color(0xFF0756B8),
             () => go(const AttendancePage())),
           item(Icons.fact_check_outlined, 'Correction Requests',
-            canManage ? 'Review employee requests or submit your own'
+            canManage ? 'Review and approve employee correction requests'
               : 'Request a correction to your attendance',
             const Color(0xFF8A47CF),
             () => go(AttendanceCorrectionsPage(canReview: canManage))),

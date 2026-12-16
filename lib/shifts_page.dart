@@ -7,7 +7,12 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 class ShiftsPage extends StatefulWidget {
   final bool canManage;
-  const ShiftsPage({super.key, required this.canManage});
+  final bool openBulkOnStart;
+  const ShiftsPage({
+    super.key,
+    required this.canManage,
+    this.openBulkOnStart = false,
+  });
 
   @override
   State<ShiftsPage> createState() => _ShiftsPageState();
@@ -35,11 +40,20 @@ class _ShiftsPageState extends State<ShiftsPage> {
   String? error;
   bool busy = false;
   bool loading = true;
+  bool _bulkOpened = false;
 
   @override
   void initState() {
     super.initState();
-    refresh();
+    refresh().then((_) {
+      if (mounted &&
+          widget.openBulkOnStart &&
+          widget.canManage &&
+          !_bulkOpened) {
+        _bulkOpened = true;
+        bulkAssignShifts();
+      }
+    });
   }
 
   @override
@@ -68,27 +82,53 @@ class _ShiftsPageState extends State<ShiftsPage> {
         widget.canManage
             ? api.from('profiles').select('id,full_name,status').eq('status', 'active').order('full_name')
             : Future.value(<Map<String,dynamic>>[]),
+        api.from('branches').select('id,name').then((v) => List<Map<String,dynamic>>.from(v)).catchError((_) => <Map<String,dynamic>>[]),
+        api.from('departments').select('id,name').then((v) => List<Map<String,dynamic>>.from(v)).catchError((_) => <Map<String,dynamic>>[]),
       ]);
       final t = base[0];
       final a = base[1];
       final defaultsData = base[2];
       List<Map<String, dynamic>> people = List<Map<String,dynamic>>.from(base[3]);
-      if (widget.canManage) {
-        final ids=people.map((x)=>x['id'].toString()).toList();
-        for(var offset=0;offset<ids.length;offset+=100){
-          final batch=ids.skip(offset).take(100).toList();
-          try {
-            final records=await api.from('employee_records').select('user_id,employee_code,branch_id,department_id').inFilter('user_id',batch);
-            for(final r in records){final person=people.firstWhere((x)=>x['id'].toString()==r['user_id'].toString(),orElse:()=>{});if(person.isNotEmpty){person['employee_code']=r['employee_code'];person['branch_id']=r['branch_id'];person['department_id']=r['department_id'];}}
-          } catch (_) {
-            try {final records=await api.from('employee_records').select('user_id,employee_code').inFilter('user_id',batch);for(final r in records){final person=people.firstWhere((x)=>x['id'].toString()==r['user_id'].toString(),orElse:()=>{});if(person.isNotEmpty)person['employee_code']=r['employee_code'];}} catch (_) {}
-          }
-        }
+      if (widget.canManage && people.isNotEmpty) {
+        final byId = <String, Map<String, dynamic>>{
+          for (final person in people) person['id'].toString(): person,
+        };
+        final ids = byId.keys.toList();
+        await Future.wait([
+          for (var offset = 0; offset < ids.length; offset += 100)
+            () async {
+              final batch = ids.skip(offset).take(100).toList();
+              try {
+                final records = await api.from('employee_records').select('user_id,employee_code,branch_id,department_id').inFilter('user_id', batch);
+                for (final r in records) {
+                  final person = byId[r['user_id'].toString()];
+                  if (person != null) {
+                    person['employee_code'] = r['employee_code'];
+                    person['branch_id'] = r['branch_id'];
+                    person['department_id'] = r['department_id'];
+                  }
+                }
+              } catch (_) {
+                try {
+                  final records = await api.from('employee_records').select('user_id,employee_code').inFilter('user_id', batch);
+                  for (final r in records) {
+                    final person = byId[r['user_id'].toString()];
+                    if (person != null) person['employee_code'] = r['employee_code'];
+                  }
+                } catch (_) {}
+              }
+            }(),
+        ]);
       }
-      try { final units=await Future.wait([api.from('branches').select('id,name'),api.from('departments').select('id,name')]); for(final b in units[0]) { branchLabels[b['id'].toString()]=b['name'].toString(); } for(final d in units[1]) { departmentLabels[d['id'].toString()]=d['name'].toString(); } } catch (_) {}
+      final nextBranches = <String, String>{};
+      for (final b in base[4]) { nextBranches[b['id'].toString()] = b['name'].toString(); }
+      final nextDepts = <String, String>{};
+      for (final d in base[5]) { nextDepts[d['id'].toString()] = d['name'].toString(); }
 
       if (!mounted) return;
       setState(() {
+        branchLabels..clear()..addAll(nextBranches);
+        departmentLabels..clear()..addAll(nextDepts);
         templates = List<Map<String, dynamic>>.from(t);
         assignments = List<Map<String, dynamic>>.from(a);
         defaults = List<Map<String, dynamic>>.from(defaultsData);
@@ -217,6 +257,7 @@ class _ShiftsPageState extends State<ShiftsPage> {
     final assignmentsByEmployee=<String,String>{};
     String query='',branch='All',department='All';
     bool saving=false;
+    bool anySingleSaved=false;
     bool recurring=false;
     final selected=<String>{};
     String? commonShift;
@@ -227,8 +268,8 @@ class _ShiftsPageState extends State<ShiftsPage> {
         TextField(decoration:const InputDecoration(labelText:'Search employee name or ID',prefixIcon:Icon(Icons.search)),onChanged:(v)=>update(()=>query=v.trim().toLowerCase())),
         const SizedBox(height:8),
         Wrap(spacing:8,children:[
-          SizedBox(width:190,child:DropdownButtonFormField<String>(initialValue:branch,decoration:const InputDecoration(labelText:'Branch',isDense:true),items:[const DropdownMenuItem(value:'All',child:Text('All branches')),...branchLabels.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis)))],onChanged:(v)=>update(()=>branch=v??'All'))),
-          SizedBox(width:190,child:DropdownButtonFormField<String>(initialValue:department,decoration:const InputDecoration(labelText:'Department',isDense:true),items:[const DropdownMenuItem(value:'All',child:Text('All departments')),...departmentLabels.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis)))],onChanged:(v)=>update(()=>department=v??'All'))),
+          SizedBox(width:190,child:DropdownButtonFormField<String>(initialValue:branch=='All'||branchLabels.containsKey(branch)?branch:'All',decoration:const InputDecoration(labelText:'Branch',isDense:true),items:[const DropdownMenuItem(value:'All',child:Text('All branches')),...branchLabels.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis)))],onChanged:(v)=>update(()=>branch=v??'All'))),
+          SizedBox(width:190,child:DropdownButtonFormField<String>(initialValue:department=='All'||departmentLabels.containsKey(department)?department:'All',decoration:const InputDecoration(labelText:'Department',isDense:true),items:[const DropdownMenuItem(value:'All',child:Text('All departments')),...departmentLabels.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis)))],onChanged:(v)=>update(()=>department=v??'All'))),
         ]),
         const SizedBox(height:8),
         SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Recurring shift (until changed)'),subtitle:const Text('Turn on to save these as default shifts from the selected date'),value:recurring,onChanged:(v)=>update(()=>recurring=v)),
@@ -273,6 +314,7 @@ class _ShiftsPageState extends State<ShiftsPage> {
                         } else {
                           await api.rpc('assign_shift', params: {'p_employee': id, 'p_shift': assignmentsByEmployee[id], 'p_date': dateString(workDate)});
                         }
+                        anySingleSaved = true;
                         assignmentsByEmployee.remove(id);
                         if (ctx.mounted) message('${person['full_name'] ?? 'Employee'} shift saved.');
                       } catch (e) {
@@ -286,11 +328,14 @@ class _ShiftsPageState extends State<ShiftsPage> {
             );
           }),
         ])),
-        TextButton(onPressed:()async{final d=await showDatePicker(context:ctx,initialDate:workDate,firstDate:DateTime(2020),lastDate:DateTime(2100));if(d!=null)update(()=>workDate=d);},child:Text('Change ${recurring?'effective date':'work date'}: ${dateString(workDate)}')),
+        TextButton(onPressed:()async{final d=await showDatePicker(context:ctx,initialDate:workDate,firstDate:DateTime(2020),lastDate:DateTime(2100));if(d!=null&&ctx.mounted)update(()=>workDate=d);},child:Text('Change ${recurring?'effective date':'work date'}: ${dateString(workDate)}')),
       ])),
       actions:[TextButton(onPressed:saving?null:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:saving||(assignmentsByEmployee.isEmpty&&(commonShift==null||selected.isEmpty))?null:(){if(commonShift!=null){for(final id in selected){assignmentsByEmployee.putIfAbsent(id,()=>commonShift!);}}Navigator.pop(ctx,true);},child:Text(assignmentsByEmployee.length==1?'Save':'Save All (${assignmentsByEmployee.length})'))],
     )));
-    if(ok!=true||assignmentsByEmployee.isEmpty)return;
+    if(ok!=true||assignmentsByEmployee.isEmpty){
+      if(anySingleSaved&&mounted) await refresh();
+      return;
+    }
     setState(()=>busy=true);
     var saved=0; final failures=<String>[];
     try {

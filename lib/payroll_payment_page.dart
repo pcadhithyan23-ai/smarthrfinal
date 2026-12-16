@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:printing/printing.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'employee_code_lookup.dart';
+import 'smarthr_error_messages.dart';
+import 'smarthr_payslip_pdf.dart';
 class PayrollPaymentPage extends StatefulWidget {
  const PayrollPaymentPage({super.key,required this.runId});
  final String runId;
@@ -10,19 +14,98 @@ class _PayrollPaymentPageState extends State<PayrollPaymentPage>{
  List<Map<String,dynamic>> rows=[];
  Set<String> paid={};
  Set<String> selected={};
+ String payMonth = '';
+ String runStatus = 'approved';
  String search = '';
  bool busy=true;
  String? error;
  @override void initState(){super.initState();load();}
  Future<void> load() async {
+  if (!mounted) return;
   setState((){busy=true;error=null;});
   try {
    final items=<Map<String,dynamic>>[];
-   for(var offset=0;;offset+=500){final batch=await db.from('payroll_items').select('id,employee_id,net').eq('run_id',widget.runId).order('id').range(offset,offset+499);items.addAll(batch);if(batch.length<500)break;}
-   final confirmations=<String>{};
-   for(final item in items){final p=await db.from('profiles').select('full_name').eq('id',item['employee_id']).maybeSingle();item['name']=p?['full_name']??'Employee';final e=await db.from('employee_records').select('employee_code').eq('user_id',item['employee_id']).maybeSingle();item['code']=e?['employee_code'];final c=await db.from('payroll_payment_confirmations').select('item_id').eq('item_id',item['id']).maybeSingle();if(c!=null)confirmations.add('${item['id']}');}
-   if(mounted)setState((){rows=items;paid=confirmations;selected.removeWhere((id)=>confirmations.contains(id));});
+   final runFuture = db.from('payroll_runs').select('pay_month,status').eq('id', widget.runId).maybeSingle();
+   for(var offset=0;;offset+=500){
+    final batch=await db.from('payroll_items').select(
+     'id,employee_id,basic,hra,allowances,deductions,bonus,incentive,arrears,overtime_pay,gross,net,'
+     'approved_overtime_minutes,attended_days,expected_work_days,attendance_prorated,'
+     'advance_deduction,loan_deduction,pf_deduction,esi_deduction,pt_deduction,tds_deduction,other_deduction'
+    ).eq('run_id',widget.runId).order('id').range(offset,offset+499);
+    items.addAll(batch);
+    if(batch.length<500)break;
+   }
+   final runRow = await runFuture;
+   final resolvedMonth = runRow?['pay_month']?.toString() ?? '';
+   final resolvedStatus = runRow?['status']?.toString() ?? 'approved';
+   final empIds = items.map((e) => '${e['employee_id'] ?? ''}').where((s) => s.isNotEmpty).toSet().toList();
+   final itemIds = items.map((e) => '${e['id'] ?? ''}').where((s) => s.isNotEmpty).toSet().toList();
+   final nameMap = <String, String>{};
+   final codeMap = <String, dynamic>{};
+   final confirmations = <String>{};
+   if (empIds.isNotEmpty || itemIds.isNotEmpty) {
+    final profileBatches = <Future<List<Map<String, dynamic>>>>[];
+    final recordBatches = <Future<List<Map<String, dynamic>>>>[];
+    final confBatches = <Future<List<Map<String, dynamic>>>>[];
+    for (var i = 0; i < empIds.length; i += 100) {
+     final chunk = empIds.skip(i).take(100).toList();
+     profileBatches.add(db.from('profiles').select('id,full_name').inFilter('id', chunk).then((v) => List<Map<String, dynamic>>.from(v)));
+     recordBatches.add(db.from('employee_records').select('user_id,employee_code').inFilter('user_id', chunk).then((v) => List<Map<String, dynamic>>.from(v)));
+    }
+    for (var i = 0; i < itemIds.length; i += 100) {
+     final chunk = itemIds.skip(i).take(100).toList();
+     confBatches.add(db.from('payroll_payment_confirmations').select('item_id').inFilter('item_id', chunk).then((v) => List<Map<String, dynamic>>.from(v)));
+    }
+    final allResults = await Future.wait([
+     Future.wait(profileBatches),
+     Future.wait(recordBatches),
+     Future.wait(confBatches),
+    ]);
+    for (final batch in allResults[0]) {
+     for (final p in batch) { nameMap['${p['id']}'] = '${p['full_name'] ?? 'Employee'}'; }
+    }
+    for (final batch in allResults[1]) {
+     for (final r in batch) { codeMap['${r['user_id']}'] = r['employee_code']; }
+    }
+    for (final batch in allResults[2]) {
+     for (final c in batch) { confirmations.add('${c['item_id']}'); }
+    }
+   }
+   final enriched = resolvedMonth.isNotEmpty
+       ? await attachPayslipBreakupDetails(db, items, resolvedMonth)
+       : items;
+   for(final item in enriched){
+    final empId = '${item['employee_id']}';
+    item['name'] = nameMap[empId] ?? 'Employee';
+    item['code'] = codeMap[empId];
+   }
+   if(mounted)setState((){payMonth=resolvedMonth;runStatus=resolvedStatus;rows=enriched;paid=confirmations;selected.removeWhere((id)=>confirmations.contains(id));});
   }catch(_){if(mounted)setState(()=>error='Payment records are unavailable. Complete setup or try again.');}finally{if(mounted)setState(()=>busy=false);}
+ }
+
+ Future<void> downloadPayslip(Map<String, dynamic> item) async {
+  try {
+   final code = '${item['code'] ?? ''}'.trim();
+   final safeCode = code.isEmpty ? 'ID_not_assigned' : code;
+   final bytes = await buildSmartHrPayslipPdfBytes(
+    item: item,
+    employeeName: '${item['name'] ?? 'Employee'}',
+    employeeCode: code.isEmpty ? 'Not assigned' : code,
+    payMonth: payMonth,
+    statusLabel: runStatus.toUpperCase(),
+    paymentConfirmed: paid.contains('${item['id']}'),
+   );
+   await Printing.sharePdf(
+    bytes: bytes,
+    filename: 'smarthr_payslip_${safeEmployeeCodeFilename(safeCode)}_$payMonth.pdf',
+   );
+  } catch (e) {
+   if (mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+     SnackBar(content: Text('Payslip download failed: ${smartHrErrorMessage(e)}')),
+    );
+   }
+  }
  }
  Future<void> confirm(Map<String,dynamic> item) async {
   final yes=await showDialog<bool>(context:context,builder:(c)=>_VerifiedPaymentDialog(
@@ -40,7 +123,7 @@ class _PayrollPaymentPageState extends State<PayrollPaymentPage>{
   ));
   if(yes!=true||!mounted)return;
   setState(()=>busy=true);
-  try{await db.rpc('confirm_payroll_payment',params:{'p_item_id':item['id']});if(mounted)await load();}catch(_){if(mounted)setState((){busy=false;error='Unable to confirm payment. Please try again.';});}
+  try{await db.rpc('confirm_payroll_payment',params:{'p_item_id':item['id']});if(mounted)await load();}catch(_){if(mounted){setState(()=>busy=false);ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Unable to confirm payment. Please try again.')));}}
  }
  Future<void> confirmSelected() async {
   final target=rows.where((r)=>selected.contains('${r['id']}') && !paid.contains('${r['id']}')).toList();
@@ -66,6 +149,7 @@ class _PayrollPaymentPageState extends State<PayrollPaymentPage>{
     try{await db.rpc('confirm_payroll_payment',params:{'p_item_id':item['id']});succeeded++;}
     catch(_){/* Keep processing the remaining employees; never mark failed items paid. */}
    }
+   if (!mounted) return;
    await load();
    if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$succeeded of ${target.length} payment confirmations saved.')));
   }catch(_){if(mounted)setState(()=>error='Unable to refresh payment confirmations.');}
@@ -89,7 +173,17 @@ class _PayrollPaymentPageState extends State<PayrollPaymentPage>{
    for(final r in visible)Card(child:ListTile(
     leading:Checkbox(value:paid.contains('${r['id']}')?true:selected.contains('${r['id']}'),onChanged:busy||paid.contains('${r['id']}')||(double.tryParse('${r['net']}')??0)<=0?null:(v)=>setState((){if(v==true){selected.add('${r['id']}');}else{selected.remove('${r['id']}');}})),
     title:Text('${r['name']}'),subtitle:Text('${r['code']??'ID not assigned'} • INR ${r['net']}'),
-    trailing:paid.contains('${r['id']}')?const Text('Paid',style:TextStyle(color:Colors.green)):OutlinedButton(onPressed:busy||error!=null||(double.tryParse('${r['net']}')??0)<=0?null:()=>confirm(r),child:const Text('Confirm paid')))),
+    trailing:Row(mainAxisSize:MainAxisSize.min,children:[
+     IconButton(
+      tooltip:'Download payslip PDF',
+      onPressed:busy?null:()=>downloadPayslip(r),
+      icon:const Icon(Icons.picture_as_pdf_outlined,color:Color(0xFF0B438A)),
+     ),
+     if(paid.contains('${r['id']}'))
+      const Padding(padding:EdgeInsets.only(left:4),child:Text('Paid',style:TextStyle(color:Colors.green,fontWeight:FontWeight.w700)))
+     else
+      OutlinedButton(onPressed:busy||(double.tryParse('${r['net']}')??0)<=0?null:()=>confirm(r),child:const Text('Confirm paid')),
+    ]))),
   ]));
  }
 }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'smarthr_error_messages.dart';
 
 class EmployeeCompOffHistoryPage extends StatefulWidget {
   const EmployeeCompOffHistoryPage({super.key});
@@ -32,20 +33,20 @@ class _EmployeeCompOffHistoryPageState extends State<EmployeeCompOffHistoryPage>
       ]);
       if (!mounted) return;
       setState(() {
-        balance = (values[0] as num).toDouble();
+        balance = (values[0] as num?)?.toDouble() ?? 0;
         entries = List<Map<String, dynamic>>.from(values[1] as List);
       });
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = smartHrErrorMessage(e));
     } finally {
       if (mounted) setState(() => loading = false);
     }
   }
 
-  double get credits => entries.where((e) => (e['days'] as num).toDouble() > 0)
-      .fold<double>(0, (sum, e) => sum + (e['days'] as num).toDouble());
+  double get credits => entries.where((e) => ((e['days'] as num?)?.toDouble() ?? 0) > 0)
+      .fold<double>(0, (sum, e) => sum + ((e['days'] as num?)?.toDouble() ?? 0));
   double get used => entries.where((e) => e['event_type'] == 'Used')
-      .fold<double>(0, (sum, e) => sum + (e['days'] as num).toDouble().abs());
+      .fold<double>(0, (sum, e) => sum + ((e['days'] as num?)?.toDouble() ?? 0).abs());
 
   @override
   Widget build(BuildContext context) {
@@ -104,7 +105,7 @@ class _EmployeeCompOffHistoryPageState extends State<EmployeeCompOffHistoryPage>
   ]);
 
   Widget _entryCard(Map<String, dynamic> entry) {
-    final days = (entry['days'] as num).toDouble();
+    final days = (entry['days'] as num?)?.toDouble() ?? 0;
     final positive = days >= 0;
     final color = positive ? const Color(0xFF0F9D83) : const Color(0xFFE05267);
     return Card(

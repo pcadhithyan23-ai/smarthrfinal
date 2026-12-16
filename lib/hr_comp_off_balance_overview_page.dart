@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'hr_comp_off_adjustment_page.dart';
 import 'hr_comp_off_history_page.dart';
+import 'smarthr_error_messages.dart';
 
 class HrCompOffBalanceOverviewPage extends StatefulWidget {
   const HrCompOffBalanceOverviewPage({super.key});
@@ -27,7 +29,7 @@ class _HrCompOffBalanceOverviewPageState extends State<HrCompOffBalanceOverviewP
       if (!mounted) return;
       setState(() => rows = List<Map<String, dynamic>>.from(data));
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) setState(() => error = smartHrErrorMessage(e));
     } finally { if (mounted) setState(() => loading = false); }
   }
 
@@ -45,7 +47,7 @@ class _HrCompOffBalanceOverviewPageState extends State<HrCompOffBalanceOverviewP
   Widget build(BuildContext context) {
     final list = filtered;
     return Scaffold(
-      appBar: AppBar(title: const Text('Comp Off Balance Overview'), actions: [
+      appBar: AppBar(title: const Text('Comp Off Management'), actions: [
         IconButton(tooltip: 'Refresh', onPressed: loading ? null : load, icon: const Icon(Icons.refresh_rounded)),
       ]),
       body: RefreshIndicator(onRefresh: load, child: ListView(
@@ -62,12 +64,29 @@ class _HrCompOffBalanceOverviewPageState extends State<HrCompOffBalanceOverviewP
               Text('${totalBalance.toStringAsFixed(2)} days', style: const TextStyle(color: Colors.white, fontSize: 29, fontWeight: FontWeight.w800)),
               const SizedBox(height: 12),
               Row(children: [
-                Expanded(child: _metric('Credited', totalCredits)),
+                Expanded(child: _metric('Credits', totalCredits)),
                 Expanded(child: _metric('Used', totalUsed)),
                 Expanded(child: _metric('Employees', rows.length.toDouble(), integer: true)),
               ]),
             ]),
           ),
+          const SizedBox(height: 12),
+          Wrap(spacing: 10, runSpacing: 10, children: [
+            FilledButton.icon(
+              onPressed: () => Navigator.push(context, MaterialPageRoute(
+                builder: (_) => const HrCompOffAdjustmentPage(),
+              )).then((_) { if (mounted) load(); }),
+              icon: const Icon(Icons.tune_rounded),
+              label: const Text('Adjust Comp Off balance'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => Navigator.push(context, MaterialPageRoute(
+                builder: (_) => const HrCompOffHistoryPage(),
+              )).then((_) { if (mounted) load(); }),
+              icon: const Icon(Icons.history_rounded),
+              label: const Text('History & reports'),
+            ),
+          ]),
           const SizedBox(height: 14),
           TextField(
             controller: searchController,

@@ -27,6 +27,7 @@ class _AttendancePageState extends State<AttendancePage> {
   Map<String, Map<String, dynamic>> shiftTemplates = {};
   List<int> weeklyOffDays = [];
   bool monthBusy = false;
+  int _monthLoadSeq = 0;
   String? monthError;
 
   @override
@@ -57,18 +58,24 @@ class _AttendancePageState extends State<AttendancePage> {
     if (!mounted) return;
     setState(() { busy = true; error = null; });
     try {
+      final client = Supabase.instance.client;
+      final uid = client.auth.currentUser?.id;
       final day = recentSelectedDay;
-      // Fetch the chosen day's records from Supabase rather than filtering
-      // the latest 50 rows, which would miss older dates.
-      final query = Supabase.instance.client
-          .from('attendance_sessions')
-          .select('id,clock_in,clock_out');
-      final rows = day == null
-          ? await query.order('clock_in', ascending: false).limit(50)
-          : await query
-              .gte('clock_in', DateTime(day.year, day.month, day.day).toUtc().toIso8601String())
-              .lt('clock_in', DateTime(day.year, day.month, day.day + 1).toUtc().toIso8601String())
-              .order('clock_in', ascending: false);
+      // Fetch only the current user's sessions (HR/Admin RLS allows reading all users).
+      final rows = uid == null
+          ? <Map<String, dynamic>>[]
+          : await (() {
+              final query = client
+                  .from('attendance_sessions')
+                  .select('id,clock_in,clock_out')
+                  .eq('user_id', uid);
+              return day == null
+                  ? query.order('clock_in', ascending: false).limit(50)
+                  : query
+                      .gte('clock_in', DateTime(day.year, day.month, day.day).toUtc().toIso8601String())
+                      .lt('clock_in', DateTime(day.year, day.month, day.day + 1).toUtc().toIso8601String())
+                      .order('clock_in', ascending: false);
+            })();
       if (mounted) setState(() => records = List<Map<String, dynamic>>.from(rows));
     } catch (e) {
       if (mounted) setState(() => error = 'Unable to load attendance: ${smartHrErrorMessage(e)}');
@@ -79,106 +86,122 @@ class _AttendancePageState extends State<AttendancePage> {
 
   Future<void> loadMonth() async {
     if (!mounted) return;
+    final seq = ++_monthLoadSeq;
     setState(() { monthBusy = true; monthError = null; });
     try {
+      final client = Supabase.instance.client;
+      final uid = client.auth.currentUser?.id;
       final start = DateTime(selectedMonth.year, selectedMonth.month, 1);
       final end = DateTime(selectedMonth.year, selectedMonth.month + 1, 1);
-      final rows = await Supabase.instance.client
-          .from('attendance_sessions')
-          .select('id,clock_in,clock_out')
-          .gte('clock_in', start.toUtc().toIso8601String())
-          .lt('clock_in', end.toUtc().toIso8601String())
-          .order('clock_in', ascending: true)
-          .limit(1000);
-      final uid = Supabase.instance.client.auth.currentUser?.id;
-      final leaves = uid == null ? <Map<String, dynamic>>[] :
-          List<Map<String, dynamic>>.from(await Supabase.instance.client
-              .from('leave_requests')
-              .select('start_date,end_date,status,leave_type')
-              .eq('employee_id', uid)
-              .eq('status', 'approved')
-              .lte('start_date', '${end.subtract(const Duration(days: 1)).year}-${end.subtract(const Duration(days: 1)).month.toString().padLeft(2, '0')}-${end.subtract(const Duration(days: 1)).day.toString().padLeft(2, '0')}')
-              .gte('end_date', '${start.year}-${start.month.toString().padLeft(2, '0')}-01'));
-      // Include company-wide holidays and holidays for the employee's assigned branch.
-      String? branchId;
-      if (uid != null) {
-        final employee = await Supabase.instance.client
-            .from('employee_records')
-            .select('branch_id')
-            .eq('user_id', uid)
-            .maybeSingle();
-        branchId = employee?['branch_id']?.toString();
-      }
-      final allHolidays = List<Map<String, dynamic>>.from(
-          await Supabase.instance.client
-              .from('holidays')
-              .select('holiday_date,title,is_optional,branch_id')
-              .gte('holiday_date', '${start.year}-${start.month.toString().padLeft(2, '0')}-01')
-              .lt('holiday_date', '${end.year}-${end.month.toString().padLeft(2, '0')}-01'));
+      final startKey = '${start.year}-${start.month.toString().padLeft(2, '0')}-01';
+      final endExclusiveKey = '${end.year}-${end.month.toString().padLeft(2, '0')}-01';
+      final lastDayKey = '${end.subtract(const Duration(days: 1)).year}-${end.subtract(const Duration(days: 1)).month.toString().padLeft(2, '0')}-${end.subtract(const Duration(days: 1)).day.toString().padLeft(2, '0')}';
+
+      final baseResults = await Future.wait<dynamic>([
+        uid == null ? Future.value(<Map<String, dynamic>>[]) :
+            client.from('attendance_sessions').select('id,clock_in,clock_out')
+                .eq('user_id', uid)
+                .gte('clock_in', start.toUtc().toIso8601String())
+                .lt('clock_in', end.toUtc().toIso8601String())
+                .order('clock_in', ascending: true).limit(1000),
+        uid == null ? Future.value(<Map<String, dynamic>>[]) :
+            client.from('leave_requests').select('start_date,end_date,status,leave_type')
+                .eq('employee_id', uid).eq('status', 'approved')
+                .lte('start_date', lastDayKey).gte('end_date', startKey),
+        uid == null ? Future.value(null) :
+            client.from('employee_records').select('branch_id').eq('user_id', uid).maybeSingle(),
+        client.from('holidays').select('holiday_date,title,is_optional,branch_id')
+            .gte('holiday_date', startKey).lt('holiday_date', endExclusiveKey),
+        uid == null ? Future.value(<Map<String, dynamic>>[]) :
+            client.from('shift_assignments').select('work_date,shift_id')
+                .eq('employee_id', uid).gte('work_date', startKey).lt('work_date', endExclusiveKey),
+        uid == null ? Future.value(null) :
+            client.from('employee_default_shifts').select('shift_id,effective_from')
+                .eq('employee_id', uid).maybeSingle(),
+        uid == null ? Future.value(<Map<String, dynamic>>[]) :
+            client.from('employee_default_shift_history').select('shift_id,effective_from')
+                .eq('employee_id', uid)
+                .then((v) => List<Map<String, dynamic>>.from(v))
+                .catchError((_) => <Map<String, dynamic>>[]),
+        uid == null ? Future.value(null) :
+            client.from('employee_weekly_off').select('weekdays').eq('employee_id', uid).maybeSingle(),
+      ]);
+
+      if (!mounted || seq != _monthLoadSeq) return;
+
+      final rows = List<Map<String, dynamic>>.from(baseResults[0] as List);
+      final leaves = List<Map<String, dynamic>>.from(baseResults[1] as List);
+      final branchId = (baseResults[2] as Map?)?['branch_id']?.toString();
+      final allHolidays = List<Map<String, dynamic>>.from(baseResults[3] as List);
       final holidays = allHolidays.where((holiday) =>
           holiday['branch_id'] == null ||
-          (branchId != null && holiday['branch_id'].toString() == branchId))
-          .toList();
-      final shifts = uid == null ? <Map<String, dynamic>>[] :
-          List<Map<String, dynamic>>.from(await Supabase.instance.client
-              .from('shift_assignments')
-              .select('work_date,shift_id')
-              .eq('employee_id', uid)
-              .gte('work_date', '${start.year}-${start.month.toString().padLeft(2, '0')}-01')
-              .lt('work_date', '${end.year}-${end.month.toString().padLeft(2, '0')}-01'));
-      // Recurring assignment: fill each day on/after effective date unless
-      // a specific one-day shift overrides it. Weekly-off/holiday/leave labels
-      // take precedence in the calendar status calculation below.
-      if (uid != null) {
-        final recurring = await Supabase.instance.client
-            .from('employee_default_shifts')
-            .select('shift_id,effective_from')
-            .eq('employee_id', uid).maybeSingle();
-        if (recurring != null) {
-          final effective = DateTime.tryParse('${recurring['effective_from']}');
-          if (effective != null) {
-            final dayCount = DateTime(start.year, start.month + 1, 0).day;
-            for (var day = 1; day <= dayCount; day++) {
-              final date = DateTime(start.year, start.month, day);
-              final key = '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
-              if (!date.isBefore(effective) && !shifts.any((s) => s['work_date'] == key)) {
-                shifts.add({'work_date': key, 'shift_id': recurring['shift_id']});
-              }
-            }
+          (branchId != null && holiday['branch_id'].toString() == branchId)).toList();
+      final shifts = List<Map<String, dynamic>>.from(baseResults[4] as List);
+      final recurring = baseResults[5] as Map<String, dynamic>?;
+      final history = List<Map<String, dynamic>>.from(baseResults[6] as List);
+      final weeklyOff = baseResults[7] as Map<String, dynamic>?;
+
+      // Build recurring timeline matching smarthrFillRecurringShifts (history + current).
+      final timeline = <({DateTime date, String shiftId, int rank})>[];
+      for (final h in history) {
+        final sid = h['shift_id']?.toString();
+        final eff = DateTime.tryParse('${h['effective_from']}');
+        if (sid != null && eff != null) {
+          timeline.add((date: DateTime(eff.year, eff.month, eff.day), shiftId: sid, rank: 0));
+        }
+      }
+      if (recurring != null) {
+        final sid = recurring['shift_id']?.toString();
+        final eff = DateTime.tryParse('${recurring['effective_from']}');
+        if (sid != null && eff != null) {
+          timeline.add((date: DateTime(eff.year, eff.month, eff.day), shiftId: sid, rank: 1));
+        }
+      }
+      if (timeline.isNotEmpty) {
+        timeline.sort((a, b) { final c = a.date.compareTo(b.date); return c != 0 ? c : a.rank.compareTo(b.rank); });
+        final existingDates = shifts.map((s) => s['work_date']?.toString()).toSet();
+        final dayCount = DateTime(start.year, start.month + 1, 0).day;
+        for (var day = 1; day <= dayCount; day++) {
+          final date = DateTime(start.year, start.month, day);
+          final key = '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+          if (existingDates.contains(key)) continue;
+          String? matchedShiftId;
+          for (final c in timeline) {
+            if (c.date.isAfter(date)) break;
+            matchedShiftId = c.shiftId;
+          }
+          if (matchedShiftId != null) {
+            shifts.add({'work_date': key, 'shift_id': matchedShiftId});
           }
         }
       }
+
       // Fetch templates separately; no PostgREST foreign-key relationship required.
       final shiftIds = shifts.map((s) => s['shift_id']?.toString())
           .whereType<String>().toSet().toList();
       final templates = shiftIds.isEmpty ? <Map<String, dynamic>>[] :
-          List<Map<String, dynamic>>.from(await Supabase.instance.client
+          List<Map<String, dynamic>>.from(await client
               .from('shift_templates')
               .select('id,name,start_time,end_time')
               .inFilter('id', shiftIds));
       final templateMap = <String, Map<String, dynamic>>{
         for (final t in templates) t['id'].toString(): t,
       };
-      final weeklyOff = uid == null ? null : await Supabase.instance.client
-          .from('employee_weekly_off')
-          .select('weekdays')
-          .eq('employee_id', uid)
-          .maybeSingle();
-      if (mounted) {
+      if (mounted && seq == _monthLoadSeq) {
         setState(() {
         weeklyOffDays = (weeklyOff?['weekdays'] as List<dynamic>? ?? [])
             .whereType<num>().map((n) => n.toInt()).toList();
         monthShifts = shifts;
         shiftTemplates = templateMap;
-        monthRecords = List<Map<String, dynamic>>.from(rows);
+        monthRecords = rows;
         monthLeaves = leaves;
         monthHolidays = holidays;
       });
       }
     } catch (e) {
-      if (mounted) setState(() => monthError = 'Unable to load calendar: ${smartHrErrorMessage(e)}');
+      if (mounted && seq == _monthLoadSeq) setState(() => monthError = 'Unable to load calendar: ${smartHrErrorMessage(e)}');
     } finally {
-      if (mounted) setState(() => monthBusy = false);
+      if (mounted && seq == _monthLoadSeq) setState(() => monthBusy = false);
     }
   }
 
@@ -195,9 +218,21 @@ class _AttendancePageState extends State<AttendancePage> {
     loadMonth();
   }
 
+  String _leaveStatusLabel(Map<String, dynamic> leave) {
+    final raw = (leave['leave_type']?.toString() ?? '').toLowerCase().trim();
+    return switch (raw) {
+      'casual' || 'casual leave' => 'Casual Leave',
+      'sick' || 'sick leave' => 'Sick Leave',
+      'earned' || 'earned leave' => 'Earned Leave',
+      'unpaid' || 'unpaid leave' => 'Unpaid Leave',
+      'comp_off' || 'comp off' => 'Comp Off',
+      _ => 'Leave',
+    };
+  }
+
   Map<String, int> monthlySummary() {
     final counts = <String, int>{
-      'Present': 0, 'Open': 0, 'Casual Leave': 0, 'Sick Leave': 0, 'Earned Leave': 0, 'Unpaid Leave': 0, 'Comp Off': 0, 'Holiday': 0,
+      'Present': 0, 'Open': 0, 'Casual Leave': 0, 'Sick Leave': 0, 'Earned Leave': 0, 'Unpaid Leave': 0, 'Comp Off': 0, 'Leave': 0, 'Holiday': 0,
       'Weekly off': 0, 'Absent': 0, 'No record': 0,
       'Future shifts': 0,
     };
@@ -226,7 +261,7 @@ class _AttendancePageState extends State<AttendancePage> {
           ? (sessions.any((r) => r['clock_out'] == null) ? 'Open' : 'Present')
           : holiday ? 'Holiday'
           : weeklyOffDays.contains(date.weekday) ? 'Weekly off'
-          : approvedLeave != null ? 'Leave'
+          : approvedLeave != null ? _leaveStatusLabel(approvedLeave)
           : future ? (scheduled ? 'Future shifts' : '')
           : scheduled && date.isBefore(DateTime(today.year, today.month, today.day)) ? 'Absent' : 'No record';
       if (counts.containsKey(status)) counts[status] = counts[status]! + 1;
@@ -238,7 +273,7 @@ class _AttendancePageState extends State<AttendancePage> {
   String _csvCell(Object? value) {
     final v = (value ?? '').toString();
     // Quote every cell; neutralize spreadsheet formula injection.
-    final safe = RegExp(r'^[\s]*[=+@\-]').hasMatch(v) ? "'$v" : v;
+    final safe = (RegExp(r'^[\s]*[=+@\-]').hasMatch(v) || v.startsWith('\t') || v.startsWith('\r')) ? "'$v" : v;
     return '"${safe.replaceAll('"', '""')}"';
   }
 
@@ -269,7 +304,7 @@ class _AttendancePageState extends State<AttendancePage> {
             ? (sessions.any((r) => r['clock_out'] == null) ? 'Open' : 'Present')
             : holiday ? 'Holiday'
             : weeklyOffDays.contains(date.weekday) ? 'Weekly off'
-            : approvedLeave != null ? 'Leave'
+            : approvedLeave != null ? _leaveStatusLabel(approvedLeave)
             : future ? (scheduled ? 'Future shifts' : 'Future')
             : scheduled && date.isBefore(DateTime(today.year, today.month, today.day)) ? 'Absent' : 'No record';
         final ins = sessions.map((r) => DateTime.tryParse('${r['clock_in']}')?.toLocal())
@@ -528,7 +563,7 @@ class _AttendancePageState extends State<AttendancePage> {
           ? (sessions.any((r) => r['clock_out'] == null) ? 'Open' : 'Present')
           : holiday ? 'Holiday'
           : weeklyOff ? 'Weekly off'
-          : approvedLeave != null ? 'Leave'
+          : approvedLeave != null ? _leaveStatusLabel(approvedLeave)
           : isFuture ? (scheduled ? 'Shift' : '')
           : scheduled && !isToday ? 'Absent' : 'No record';
       final displayLabel = label == 'Present' && (metrics?['late'] ?? 0) > 0

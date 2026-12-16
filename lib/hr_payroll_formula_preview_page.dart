@@ -27,6 +27,7 @@ class _HrPayrollFormulaPreviewPageState extends State<HrPayrollFormulaPreviewPag
   String? selectedEmployee;
   List<Map<String, dynamic>> rows = [];
   final Map<String, String> names = {};
+  final Map<String, String> employeeCodes = {};
   String get monthKey => '${month.year}-${month.month.toString().padLeft(2, '0')}-01';
   double? numValue(dynamic v) {
     if (v == null) return null;
@@ -45,35 +46,71 @@ class _HrPayrollFormulaPreviewPageState extends State<HrPayrollFormulaPreviewPag
     setState(() { busy = true; error = null; selectedEmployee = null; rows = []; status = null; });
     String? loadedStatus;
     try {
-      final runs = await db.from('payroll_runs')
-          .select('id,status,created_at').eq('pay_month', requestedMonth)
-          .order('created_at', ascending: false).limit(1);
-      final found = <Map<String, dynamic>>[];
-      if (runs.isNotEmpty) {
-        loadedStatus = runs.first['status']?.toString();
-        final runId = runs.first['id'];
+      final runFuture = () async {
+        final runs = await db.from('payroll_runs')
+            .select('id,status,created_at').eq('pay_month', requestedMonth)
+            .order('created_at', ascending: false).limit(1);
+        final found = <Map<String, dynamic>>[];
+        if (runs.isNotEmpty) {
+          loadedStatus = runs.first['status']?.toString();
+          final runId = runs.first['id'];
+          for (var offset = 0; ; offset += 500) {
+            final batch = await db.from('payroll_items')
+                .select('employee_id,basic,hra,allowances,deductions,bonus,incentive,arrears,overtime_pay,gross,net,attended_days,expected_work_days,attendance_prorated')
+                .eq('run_id', runId).order('employee_id').range(offset, offset + 499);
+            found.addAll(List<Map<String, dynamic>>.from(batch));
+            if (batch.length < 500) break;
+          }
+        }
+        return found;
+      }();
+
+      final namesFuture = () async {
+        final displayNames = <String, String>{};
         for (var offset = 0; ; offset += 500) {
-          final batch = await db.from('payroll_items')
-              .select('employee_id,basic,hra,allowances,deductions,bonus,incentive,arrears,overtime_pay,gross,net,attended_days,expected_work_days,attendance_prorated')
-              .eq('run_id', runId).order('employee_id').range(offset, offset + 499);
-          found.addAll(List<Map<String, dynamic>>.from(batch));
+          final batch = await db.from('profiles')
+              .select('id,full_name').order('id').range(offset, offset + 499);
+          for (final r in batch) {
+            displayNames[r['id'].toString()] = (r['full_name'] ?? r['id']).toString();
+          }
           if (batch.length < 500) break;
         }
-      }
-      final displayNames = <String, String>{};
-      for (var offset = 0; ; offset += 500) {
-        final batch = await db.from('profiles')
-            .select('id,full_name').order('id').range(offset, offset + 499);
-        for (final r in batch) {
-          displayNames[r['id'].toString()] = (r['full_name'] ?? r['id']).toString();
+        return displayNames;
+      }();
+
+      final codesFuture = () async {
+        final codes = <String, String>{};
+        try {
+          for (var offset = 0; ; offset += 500) {
+            final batch = await db.from('employee_records')
+                .select('user_id,employee_code').order('user_id')
+                .range(offset, offset + 499);
+            for (final r in batch) {
+              final code = r['employee_code']?.toString().trim() ?? '';
+              if (code.isNotEmpty) codes[r['user_id'].toString()] = code;
+            }
+            if (batch.length < 500) break;
+          }
+        } catch (_) {
+          // Never fall back to exposing raw UUIDs if employee_code is unavailable.
         }
-        if (batch.length < 500) break;
-      }
+        return codes;
+      }();
+
+      final settled = await Future.wait<dynamic>([
+        runFuture,
+        namesFuture,
+        codesFuture,
+      ]);
       if (!mounted || request != _requestVersion) return;
+      final found = settled[0] as List<Map<String, dynamic>>;
+      final displayNames = settled[1] as Map<String, String>;
+      final codes = settled[2] as Map<String, String>;
       setState(() {
         rows = found;
         status = loadedStatus;
         names..clear()..addAll(displayNames);
+        employeeCodes..clear()..addAll(codes);
       });
     } catch (e) {
       if (mounted && request == _requestVersion) setState(() => error = smartHrErrorMessage(e));
@@ -128,7 +165,8 @@ class _HrPayrollFormulaPreviewPageState extends State<HrPayrollFormulaPreviewPag
     final id = r['employee_id']?.toString() ?? '';
     if (selectedEmployee != null && r['employee_id'].toString() != selectedEmployee) return false;
     final query = employeeQuery.trim().toLowerCase();
-    if (query.isNotEmpty && !id.toLowerCase().contains(query) &&
+    if (query.isNotEmpty &&
+        !(employeeCodes[id] ?? '').toLowerCase().contains(query) &&
         !(names[id] ?? '').toLowerCase().contains(query)) {
       return false;
     }
@@ -138,7 +176,15 @@ class _HrPayrollFormulaPreviewPageState extends State<HrPayrollFormulaPreviewPag
     return categories.contains(filter);
   }
 
-  String csvCell(Object? v) => '"${(v ?? '').toString().replaceAll('"', '""')}"';
+  String csvCell(Object? v) {
+    var content = (v ?? '').toString();
+    final trimmed = content.trimLeft();
+    if ((content.isNotEmpty && '\t\r'.contains(content[0])) ||
+        (trimmed.isNotEmpty && '=+-@'.contains(trimmed[0]))) {
+      content = "'$content";
+    }
+    return '"${content.replaceAll('"', '""')}"';
+  }
 
   Future<void> copyReviewCsv() async {
     final selected = rows.where(matchesFilter);
@@ -147,7 +193,7 @@ class _HrPayrollFormulaPreviewPageState extends State<HrPayrollFormulaPreviewPag
         'overtime_pay','deductions','stored_gross','stored_net','review_categories','review_detail']
           .map(csvCell).join(','),
       for (final r in selected)
-        [monthKey, r['employee_id'], names[r['employee_id'].toString()],
+        [monthKey, employeeCodes[r['employee_id'].toString()] ?? 'ID unavailable', names[r['employee_id'].toString()],
           r['basic'],r['hra'],r['allowances'],r['bonus'],r['incentive'],r['arrears'],r['overtime_pay'],
           r['deductions'],r['gross'],r['net'],reviewCategories(r).join(' | '),issueDetail(r)]
             .map(csvCell).join(','),
@@ -187,11 +233,11 @@ class _HrPayrollFormulaPreviewPageState extends State<HrPayrollFormulaPreviewPag
         ]),
       Row(children: [
         IconButton(icon: const Icon(Icons.chevron_left), tooltip: 'Previous month',
-          onPressed: () { month = DateTime(month.year, month.month - 1); load(); }),
+          onPressed: busy ? null : () { month = DateTime(month.year, month.month - 1); load(); }),
         Expanded(child: Text(_displayMonth(month), textAlign: TextAlign.center,
           style: Theme.of(context).textTheme.titleLarge)),
         IconButton(icon: const Icon(Icons.chevron_right), tooltip: 'Next month',
-          onPressed: () { month = DateTime(month.year, month.month + 1); load(); }),
+          onPressed: busy ? null : () { month = DateTime(month.year, month.month + 1); load(); }),
       ]),
       const SmartHrReviewNotice(message: 'Arithmetic review only. Verify leave, deductions and policy before approving payroll.'),
       const SizedBox(height: 12),

@@ -45,6 +45,8 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
   bool preferencesLoaded = false;
   bool canReviewRequests = false;
   String? preferencesWarning;
+  Map<String, String> employeeNames = {};
+  Map<String, String> employeeCodes = {};
 
   @override
   void initState() {
@@ -139,7 +141,46 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
       if (!reviewer) {
         throw StateError('Only authorized HR, managers or administrators can review requests.');
       }
-      final results = await Future.wait([
+      final accountsFuture = () async {
+        // Account approvals are restricted to Super Admin by the existing UI/RLS.
+        // Do not block leave/OT inbox if this account cannot read profiles.
+        final pendingAccounts = <Map<String, dynamic>>[];
+        bool accountsUnavailable = false;
+        try {
+          if (actorRole == 'super_admin' && requestedView == 'pending') {
+            final accounts = await db.from('profiles')
+                .select('id,full_name,role,status')
+                .eq('status', 'pending').order('id').limit(200);
+            pendingAccounts.addAll(List<Map<String, dynamic>>.from(accounts));
+          }
+        } catch (_) {
+          // Leave/OT inbox remains usable even when profiles access is restricted.
+          accountsUnavailable = true;
+        }
+        return (accounts: pendingAccounts, unavailable: accountsUnavailable);
+      }();
+      final directoryFuture = () async {
+        final names = <String, String>{};
+        final codes = <String, String>{};
+        try {
+          final profiles = await db.from('profiles').select('id,full_name').limit(1000);
+          for (final p in profiles) {
+            final pid = p['id']?.toString();
+            if (pid != null) names[pid] = p['full_name']?.toString() ?? 'Employee';
+          }
+        } catch (_) {}
+        try {
+          final records = await db.from('employee_records').select('user_id,employee_code').limit(2000);
+          for (final r in records) {
+            final uid = r['user_id']?.toString();
+            final code = r['employee_code']?.toString().trim() ?? '';
+            if (uid != null && code.isNotEmpty) codes[uid] = code;
+          }
+        } catch (_) {}
+        return (names: names, codes: codes);
+      }();
+
+      final settled = await Future.wait<dynamic>([
         (requestedView == 'pending'
             ? leaveQuery.eq('status', 'pending')
             : leaveQuery.neq('status', 'pending'))
@@ -148,24 +189,13 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
             ? overtimeQuery.eq('status', 'pending')
             : overtimeQuery.neq('status', 'pending'))
           .order('work_date', ascending: false).limit(200),
+        accountsFuture,
+        directoryFuture,
       ]);
-      // Account approvals are restricted to Super Admin by the existing UI/RLS.
-      // Do not block leave/OT inbox if this account cannot read profiles.
-      List<Map<String, dynamic>> pendingAccounts = [];
-      bool accountsUnavailable = false;
-      try {
-        final profile = await db.from('profiles')
-            .select('role').eq('id', db.auth.currentUser!.id).maybeSingle();
-        if (profile?['role'] == 'super_admin' && requestedView == 'pending') {
-          final accounts = await db.from('profiles')
-              .select('id,full_name,role,status')
-              .eq('status', 'pending').order('id').limit(200);
-          pendingAccounts = List<Map<String, dynamic>>.from(accounts);
-        }
-      } catch (_) {
-        // Leave/OT inbox remains usable even when profiles access is restricted.
-        accountsUnavailable = true;
-      }
+      final acctData = settled[2] as ({List<Map<String, dynamic>> accounts, bool unavailable});
+      final dirData = settled[3] as ({Map<String, String> names, Map<String, String> codes});
+      final pendingAccounts = acctData.accounts;
+      final accountsUnavailable = acctData.unavailable;
       if (!mounted || request != generation ||
           db.auth.currentUser?.id != sessionUserId) {
         return;
@@ -174,9 +204,11 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
         canReviewRequests = reviewer;
         registrations = pendingAccounts;
         accountLookupFailed = accountsUnavailable;
+        employeeNames = dirData.names;
+        employeeCodes = dirData.codes;
         lastUpdated = DateTime.now();
-        leave = List<Map<String, dynamic>>.from(results[0]);
-        overtime = List<Map<String, dynamic>>.from(results[1]);
+        leave = List<Map<String, dynamic>>.from(settled[0] as List);
+        overtime = List<Map<String, dynamic>>.from(settled[1] as List);
       });
     } catch (e) {
       if (mounted && request == generation &&
@@ -330,6 +362,17 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
     }
   }
 
+  String _employeeLabel(Object? rawId) {
+    final id = rawId?.toString() ?? '';
+    if (id.isEmpty) return 'Unknown';
+    final name = employeeNames[id];
+    final code = employeeCodes[id];
+    if (name != null && code != null) return '$name ($code)';
+    if (name != null) return name;
+    if (code != null) return code;
+    return 'Employee';
+  }
+
   /// Inspect one request without changing its status or granting new permissions.
   Future<void> showRequestDetails(Map<String, dynamic> request,
       {required bool isLeave}) async {
@@ -338,8 +381,13 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
             'end_date', 'reason', 'created_at']
         : <String>['id', 'employee_id', 'status', 'work_date', 'minutes',
             'reason', 'created_at'];
-    final lines = fields.map((key) =>
-        '${key.replaceAll('_', ' ')}: ${request[key] ?? 'Not available'}').join('\n');
+    final lines = fields.map((key) {
+      final val = key == 'employee_id'
+          ? _employeeLabel(request[key])
+          : (request[key] ?? 'Not available');
+      final label = key == 'employee_id' ? 'employee' : key.replaceAll('_', ' ');
+      return '$label: $val';
+    }).join('\n');
     final pending = request['status']?.toString().toLowerCase() == 'pending';
     if (!mounted) return;
     await showDialog<void>(context: context, builder: (dialogContext) =>
@@ -351,7 +399,7 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
             onPressed: () async {
               final kind = isLeave ? 'leave' : 'overtime';
               final id = request['id']?.toString() ?? 'Unknown';
-              final employee = request['employee_id']?.toString() ?? 'Unknown';
+              final employee = _employeeLabel(request['employee_id']);
               final created = DateTime.tryParse(
                   request['created_at']?.toString() ?? '');
               final age = created == null || created.isAfter(DateTime.now())
@@ -419,7 +467,8 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
     // Spreadsheet applications may interpret user-entered values as formulas.
     // Prefix dangerous leading characters before exporting to CSV.
     final trimmed = text.trimLeft();
-    final safe = trimmed.isNotEmpty && '=+-@'.contains(trimmed[0])
+    final safe = (text.isNotEmpty && '\t\r'.contains(text[0])) ||
+            (trimmed.isNotEmpty && '=+-@'.contains(trimmed[0]))
         ? "'$text" : text;
     return '"${safe.replaceAll('"', '""')}"';
   }
@@ -439,17 +488,19 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
       return DateTime.now().difference(created).inDays;
     }
     for (final row in leaveRows) {
-      add(['leave', row['id'], row['employee_id'], row['status'],
+      final eid = row['employee_id']?.toString() ?? '';
+      add(['leave', row['id'], employeeCodes[eid] ?? employeeNames[eid] ?? 'ID unavailable', row['status'],
         row['start_date'], '${row['leave_type'] ?? ''} to ${row['end_date'] ?? ''}',
         row['reason'], row['created_at'], row['status'] == 'pending' ? age(row) : null, triageLabel(row)]);
     }
     for (final row in overtimeRows) {
-      add(['overtime', row['id'], row['employee_id'], row['status'],
+      final eid = row['employee_id']?.toString() ?? '';
+      add(['overtime', row['id'], employeeCodes[eid] ?? employeeNames[eid] ?? 'ID unavailable', row['status'],
         row['work_date'], '${row['minutes'] ?? ''} minutes', row['reason'],
         row['created_at'], row['status'] == 'pending' ? age(row) : null, triageLabel(row)]);
     }
     for (final row in accountRows) {
-      add(['employee_account', row['id'], row['id'], 'pending', '',
+      add(['employee_account', row['id'], row['full_name'] ?? 'Pending user', 'pending', '',
         '${row['full_name'] ?? ''} (${row['role'] ?? ''})', '', '', '', 'Date unknown']);
     }
     return '\uFEFF${lines.join('\r\n')}\r\n';
@@ -489,7 +540,8 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
       }
       final query = search.trim().toLowerCase();
       if (query.isEmpty) return true;
-      return [r['employee_id'], r['id'], r['full_name'], r['role'], r['reason'], r['leave_type'],
+      final eid = r['employee_id']?.toString() ?? '';
+      return [employeeNames[eid], employeeCodes[eid], r['id'], r['full_name'], r['role'], r['reason'], r['leave_type'],
         r['start_date'], r['end_date'], r['work_date'], r['status']]
           .any((v) => (v?.toString().toLowerCase() ?? '').contains(query));
     }
@@ -810,7 +862,7 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
             Card(child: ListTile(
               leading: const Icon(Icons.event_available_outlined),
               title: Text('${r['leave_type'] ?? 'Leave'} • ${r['start_date']} – ${r['end_date']}'),
-              subtitle: Text('Status: ${r['status'] ?? 'Unknown'} • Employee: ${r['employee_id'] ?? 'Unknown'}\n${r['reason'] ?? ''}\n${view == 'pending' ? 'Pending age' : 'Age since creation'}: ${requestAgeDays(r)?.toString() ?? 'Unknown'} days'),
+              subtitle: Text('Status: ${r['status'] ?? 'Unknown'} • ${_employeeLabel(r['employee_id'])}\n${r['reason'] ?? ''}\n${view == 'pending' ? 'Pending age' : 'Age since creation'}: ${requestAgeDays(r)?.toString() ?? 'Unknown'} days'),
               isThreeLine: true,
               trailing: const Icon(Icons.info_outline),
               onTap: () => showRequestDetails(r, isLeave: true),
@@ -825,7 +877,7 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
             Card(child: ListTile(
               leading: const Icon(Icons.more_time_outlined),
               title: Text('OT • ${r['work_date'] ?? 'Date unknown'}'),
-              subtitle: Text('Status: ${r['status'] ?? 'Unknown'} • Employee: ${r['employee_id'] ?? 'Unknown'} • '
+              subtitle: Text('Status: ${r['status'] ?? 'Unknown'} • ${_employeeLabel(r['employee_id'])} • '
                 '${r['minutes'] ?? '?'} minutes\n${r['reason'] ?? ''}\n${view == 'pending' ? 'Pending age' : 'Age since creation'}: ${requestAgeDays(r)?.toString() ?? 'Unknown'} days'),
               isThreeLine: true,
               trailing: const Icon(Icons.info_outline),

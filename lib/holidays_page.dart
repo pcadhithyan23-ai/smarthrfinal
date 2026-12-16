@@ -43,21 +43,21 @@ class _HolidaysPageState extends State<HolidaysPage> {
   Future<void> refresh() async {
     if (mounted) setState(() { loading = true; error = null; });
     try {
+      final user = api.auth.currentUser;
+      if (!widget.canManage && user == null) throw StateError('Sign in required');
+      final results = await Future.wait<dynamic>([
+        widget.canManage
+            ? Future.value(null)
+            : api.from('employee_records').select('branch_id').eq('user_id', user!.id).maybeSingle(),
+        api.from('holidays').select('id,holiday_date,title,branch_id,is_optional').order('holiday_date'),
+        api.from('branches').select('id,name').eq('active', true).order('name'),
+      ]);
       if (!widget.canManage) {
-        final user = api.auth.currentUser;
-        if (user == null) throw StateError('Sign in required');
-        final record = await api.from('employee_records').select('branch_id').eq('user_id', user.id).maybeSingle();
+        final record = results[0] as Map<String, dynamic>?;
         employeeBranchId = record?['branch_id']?.toString();
       }
-      final h = await api
-          .from('holidays')
-          .select('id,holiday_date,title,branch_id,is_optional')
-          .order('holiday_date');
-      final b = await api
-          .from('branches')
-          .select('id,name')
-          .eq('active', true)
-          .order('name');
+      final h = results[1] as List;
+      final b = results[2] as List;
       if (mounted) {
         setState(() {
           holidays = List<Map<String, dynamic>>.from(h);
@@ -112,6 +112,7 @@ class _HolidaysPageState extends State<HolidaysPage> {
   }
 
   Future<void> create() async {
+    if (!mounted) return;
     if (title.text.trim().length < 2) {
       message('Enter a holiday name');
       return;
@@ -124,6 +125,7 @@ class _HolidaysPageState extends State<HolidaysPage> {
         'p_branch_id': branchId,
         'p_optional': optional
       });
+      if (!mounted) return;
       title.clear();
       await refresh();
       message('Holiday saved');
@@ -150,9 +152,10 @@ class _HolidaysPageState extends State<HolidaysPage> {
                       onPressed: () => Navigator.pop(c, true),
                       child: const Text('Delete'))
                 ]));
-    if (ok != true) return;
+    if (ok != true || !mounted) return;
     try {
       await api.rpc('remove_holiday', params: {'p_id': id});
+      if (!mounted) return;
       await refresh();
       message('Holiday deleted');
     } catch (e) {
@@ -189,7 +192,7 @@ class _HolidaysPageState extends State<HolidaysPage> {
     await showDialog<void>(context: context, builder: (dialogContext) => StatefulBuilder(
       builder: (context, updateDialog) => AlertDialog(
         title: const Row(children: [Icon(Icons.event_available_outlined, color: Color(0xFF2563EB)), SizedBox(width: 10), Expanded(child: Text('Add Holiday'))]),
-        content: SizedBox(width: 420, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        content: SizedBox(width: (MediaQuery.of(dialogContext).size.width - 64).clamp(260.0, 420.0).toDouble(), child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
           const Align(alignment: Alignment.centerLeft, child: Text('Holiday details', style: TextStyle(fontWeight: FontWeight.w600))),
           const SizedBox(height: 12),
           SmartHrKeyboardField(controller: title, maxLength: 120, textInputAction: TextInputAction.done,
@@ -201,11 +204,11 @@ class _HolidaysPageState extends State<HolidaysPage> {
             }, decoration: const InputDecoration(labelText: 'Holiday name', border: OutlineInputBorder())),
           const SizedBox(height: 10),
           OutlinedButton.icon(onPressed: () async {
-            final selected = await showDatePicker(context: context, initialDate: date, firstDate: DateTime(2020), lastDate: DateTime(2100));
-            if (selected != null) updateDialog(() => date = selected);
+            final selected = await showDatePicker(context: dialogContext, initialDate: date, firstDate: DateTime(2020), lastDate: DateTime(2100));
+            if (selected != null && dialogContext.mounted) updateDialog(() => date = selected);
           }, icon: const Icon(Icons.calendar_month_outlined), label: Text('Date: ${iso(date)}')),
           const SizedBox(height: 10),
-          DropdownButtonFormField<String>(initialValue: branchId, isExpanded: true,
+          DropdownButtonFormField<String>(initialValue: branchId == null || branches.any((b) => b['id'].toString() == branchId) ? branchId : null, isExpanded: true,
             decoration: const InputDecoration(labelText: 'Branch', border: OutlineInputBorder()),
             items: [const DropdownMenuItem<String>(value: null, child: Text('All Branches')),
               ...branches.map((b) => DropdownMenuItem<String>(value: b['id'].toString(), child: Text(b['name'].toString())))],
@@ -233,12 +236,13 @@ class _HolidaysPageState extends State<HolidaysPage> {
 
   static const months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
   Widget employeeView() {
-    final allRecords = filteredHolidays;
+    final allRecords = filteredHolidays.where((h) => DateTime.tryParse(h['holiday_date'].toString()) != null).toList();
     final today = DateTime.now();
     final start = DateTime(today.year, today.month, today.day);
-    final upcoming = allRecords.where((h) => !DateTime.parse(h['holiday_date'].toString()).isBefore(start)).toList();
+    final upcoming = allRecords.where((h) => !(DateTime.tryParse(h['holiday_date'].toString())?.isBefore(start) ?? true)).toList();
     upcoming.sort((a,b) => a['holiday_date'].toString().compareTo(b['holiday_date'].toString()));
     final next = upcoming.isEmpty ? null : upcoming.first;
+    final nextDate = next == null ? null : DateTime.tryParse(next['holiday_date'].toString());
     final records = upcomingOnly ? upcoming : allRecords;
     return Scaffold(
       appBar: AppBar(title: const Text('My Holidays'), actions: [IconButton(onPressed: refresh, icon: const Icon(Icons.refresh))]),
@@ -246,10 +250,10 @@ class _HolidaysPageState extends State<HolidaysPage> {
         Container(padding: const EdgeInsets.all(22), decoration: BoxDecoration(borderRadius: BorderRadius.circular(20), gradient: const LinearGradient(colors: [Color(0xFF146B91), Color(0xFF159BBA)])), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('UPCOMING HOLIDAY', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.bold)),
           const SizedBox(height: 12), Text(next == null ? 'No upcoming holidays in this view' : next['title'].toString(), style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)),
-          if (next != null) ...[
+          if (next != null && nextDate != null) ...[
             Text('${next['holiday_date']}  •  ${branchName(next)}', style: const TextStyle(color: Colors.white)),
             const SizedBox(height: 8),
-            Text('${DateTime.parse(next['holiday_date'].toString()).difference(start).inDays} days to go', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+            Text('${nextDate.difference(start).inDays} days to go', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
           ],
         ])),
         const SizedBox(height: 18),
@@ -261,8 +265,15 @@ class _HolidaysPageState extends State<HolidaysPage> {
         const SizedBox(height: 12), Text('${records.length} holidays', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
         if (records.isEmpty) const Padding(padding: EdgeInsets.all(20), child: Text('No holidays for this period.')),
         for (var i = 0; i < records.length; i++) ...[
-          if (i == 0 || DateTime.parse(records[i]['holiday_date'].toString()).month != DateTime.parse(records[i-1]['holiday_date'].toString()).month) Padding(padding: const EdgeInsets.only(top: 18, bottom: 8), child: Text(months[DateTime.parse(records[i]['holiday_date'].toString()).month-1], style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
-          Card(child: ListTile(contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4), leading: Container(width: 48, height: 52, decoration: BoxDecoration(color: const Color(0xFFE8F1FF), borderRadius: BorderRadius.circular(10)), alignment: Alignment.center, child: Text('${DateTime.parse(records[i]['holiday_date'].toString()).day}', style: const TextStyle(fontSize: 22, color: Color(0xFF095CB9), fontWeight: FontWeight.bold))), title: Text(records[i]['title'].toString(), style: const TextStyle(fontWeight: FontWeight.w700)), subtitle: Text('${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][DateTime.parse(records[i]['holiday_date'].toString()).weekday-1]} • ${branchName(records[i])}'), trailing: Chip(label: Text(records[i]['is_optional'] == true ? 'Optional' : DateTime.parse(records[i]['holiday_date'].toString()).isBefore(start) ? 'Past' : 'Upcoming')))),
+          Builder(builder: (_) {
+            final curDate = DateTime.tryParse(records[i]['holiday_date'].toString()) ?? start;
+            final prevDate = i == 0 ? null : DateTime.tryParse(records[i-1]['holiday_date'].toString());
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (i == 0 || prevDate == null || curDate.month != prevDate.month)
+                Padding(padding: const EdgeInsets.only(top: 18, bottom: 8), child: Text(months[curDate.month - 1], style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
+              Card(child: ListTile(contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4), leading: Container(width: 48, height: 52, decoration: BoxDecoration(color: const Color(0xFFE8F1FF), borderRadius: BorderRadius.circular(10)), alignment: Alignment.center, child: Text('${curDate.day}', style: const TextStyle(fontSize: 22, color: Color(0xFF095CB9), fontWeight: FontWeight.bold))), title: Text(records[i]['title'].toString(), style: const TextStyle(fontWeight: FontWeight.w700)), subtitle: Text('${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][curDate.weekday - 1]} • ${branchName(records[i])}'), trailing: Chip(label: Text(records[i]['is_optional'] == true ? 'Optional' : curDate.isBefore(start) ? 'Past' : 'Upcoming')))),
+            ]);
+          }),
         ],
       ]),
     );
@@ -305,7 +316,7 @@ class _HolidaysPageState extends State<HolidaysPage> {
               decoration: const InputDecoration(labelText: 'Year', border: OutlineInputBorder(), isDense: true),
               items: List.generate(11, (i) => DateTime.now().year - 5 + i).map((y) => DropdownMenuItem(value: y, child: Text('$y'))).toList(),
               onChanged: (v) => setState(() { viewingYear = v ?? viewingYear; page = 0; }))),
-            SizedBox(width: 240, child: DropdownButtonFormField<String>(initialValue: filterBranchId, isExpanded: true,
+            SizedBox(width: 240, child: DropdownButtonFormField<String>(initialValue: filterBranchId == null || branches.any((b) => b['id'].toString() == filterBranchId) ? filterBranchId : null, isExpanded: true,
               decoration: const InputDecoration(labelText: 'Branch', border: OutlineInputBorder(), isDense: true),
               items: [const DropdownMenuItem<String>(value: null, child: Text('All Branches')),
                 ...branches.map((b) => DropdownMenuItem<String>(value: b['id'].toString(), child: Text(b['name'].toString(), overflow: TextOverflow.ellipsis)))],
@@ -330,13 +341,13 @@ class _HolidaysPageState extends State<HolidaysPage> {
                 DataColumn(label: Text('Action'))],
               rows: visible.asMap().entries.map((entry) {
                 final h = entry.value;
-                final d = DateTime.parse(h['holiday_date'].toString());
+                final parsedDate = DateTime.tryParse(h['holiday_date'].toString());
                 const days = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
                 final system = h['id'].toString().startsWith('national-');
                 return DataRow(cells: [
                   DataCell(Text('${currentPage * pageSize + entry.key + 1}')),
-                  DataCell(Text('${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}')),
-                  DataCell(Text(days[d.weekday - 1])),
+                  DataCell(Text(parsedDate == null ? '${h['holiday_date'] ?? '—'}' : '${parsedDate.day.toString().padLeft(2, '0')}/${parsedDate.month.toString().padLeft(2, '0')}/${parsedDate.year}')),
+                  DataCell(Text(parsedDate == null ? '—' : days[parsedDate.weekday - 1])),
                   DataCell(SizedBox(width: 190, child: Text(h['title'].toString()))),
                   DataCell(Chip(label: Text(h['is_optional'] == true ? 'Optional' : 'Holiday'),
                     backgroundColor: h['is_optional'] == true ? const Color(0xffede7ff) : const Color(0xffd9fae7))),

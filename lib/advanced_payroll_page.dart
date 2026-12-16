@@ -23,13 +23,20 @@ class _AdvancedPayrollPageState extends State<AdvancedPayrollPage> {
   final Map<String,String> branchLabels = {};
   final Map<String,String> departmentLabels = {};
   @override void initState(){super.initState();load();}
-  Future<void> load() async {setState(()=>busy=true);try {
+  Future<void> load() async {if(!mounted)return;setState(()=>busy=true);try {
     final q=db.from('payroll_extra_payments').select();
-    final data=await (widget.kind=='Payment History'?q:q.eq('kind',widget.kind)).order('created_at',ascending:false);
-    final p=widget.admin
-        ? List<Map<String,dynamic>>.from(await db.from('profiles')
-            .select('id,full_name').eq('status','active').order('full_name'))
-        : <Map<String,dynamic>>[];
+    final dataFuture=(widget.kind=='Payment History'?q:q.eq('kind',widget.kind)).order('created_at',ascending:false);
+    final peopleFuture=widget.admin
+        ? db.from('profiles').select('id,full_name').eq('status','active').order('full_name')
+            .then((v)=>List<Map<String,dynamic>>.from(v))
+        : Future.value(<Map<String,dynamic>>[]);
+    final branchesFuture=db.from('branches').select('id,name').then((v)=>List<Map<String,dynamic>>.from(v)).catchError((_)=><Map<String,dynamic>>[]);
+    final deptsFuture=db.from('departments').select('id,name').then((v)=>List<Map<String,dynamic>>.from(v)).catchError((_)=><Map<String,dynamic>>[]);
+    final settled=await Future.wait<dynamic>([dataFuture, peopleFuture, branchesFuture, deptsFuture]);
+    final data=settled[0] as List;
+    final p=settled[1] as List<Map<String,dynamic>>;
+    final bs=settled[2] as List<Map<String,dynamic>>;
+    final ds=settled[3] as List<Map<String,dynamic>>;
     if (p.isNotEmpty) {
       final codes = <String,String>{};
       for (var i=0; i<p.length; i+=100) {
@@ -55,20 +62,16 @@ class _AdvancedPayrollPageState extends State<AdvancedPayrollPage> {
         person['employee_code']=codes[person['id'].toString()]??'';
       }
     }
-    try {
-      final bs=await db.from('branches').select('id,name');
-      for(final b in bs) { branchLabels[b['id'].toString()]=b['name'].toString(); }
-    } catch (_) {}
-    try {
-      final ds=await db.from('departments').select('id,name');
-      for(final d in ds) { departmentLabels[d['id'].toString()]=d['name'].toString(); }
-    } catch (_) {}
-    if(mounted)setState((){rows=List<Map<String,dynamic>>.from(data);people=List<Map<String,dynamic>>.from(p);selected.removeWhere((id)=>!rows.any((r)=>r['id'].toString()==id));error=null;});
+    final nextBranches=<String,String>{};
+    for(final b in bs) { nextBranches[b['id'].toString()]=b['name'].toString(); }
+    final nextDepts=<String,String>{};
+    for(final d in ds) { nextDepts[d['id'].toString()]=d['name'].toString(); }
+    if(mounted)setState((){branchLabels..clear()..addAll(nextBranches);departmentLabels..clear()..addAll(nextDepts);rows=List<Map<String,dynamic>>.from(data);people=List<Map<String,dynamic>>.from(p);selected.removeWhere((id)=>!rows.any((r)=>r['id'].toString()==id));error=null;});
   }catch(e){if(mounted)setState(()=>error='Unable to load payments. Check payroll setup.');}finally{if(mounted)setState(()=>busy=false);}}
   String name(dynamic id)=>people.where((p)=>p['id']==id).firstOrNull?['full_name']?.toString()??'Employee';
-  Future<void> run(Future<void> Function() f) async {if(busy)return;setState(()=>busy=true);try{await f();await load();}catch(e){if(mounted)setState(()=>error=smartHrErrorMessage(e));}finally{if(mounted)setState(()=>busy=false);}}
+  Future<void> run(Future<void> Function() f) async {if(!mounted||busy)return;setState(()=>busy=true);try{await f();if(mounted)await load();}catch(e){if(mounted)setState(()=>error=smartHrErrorMessage(e));}finally{if(mounted)setState(()=>busy=false);}}
   Future<void> create() async {if(people.isEmpty)return;String? employee; String employeeQuery='',mode='Separate'; final amount=TextEditingController(),reason=TextEditingController();DateTime period=DateTime.now();
-    final ok=await showDialog<bool>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,refresh)=>AlertDialog(title:Text('New ${widget.kind}'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[TextField(autofocus:true,decoration:const InputDecoration(labelText:'Search employee name or ID',prefixIcon:Icon(Icons.search)),onChanged:(v)=>refresh((){employeeQuery=v.trim().toLowerCase();employee=null;})),if(employeeQuery.isNotEmpty)...[const SizedBox(height:8),SizedBox(height:180,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[for(final p in people.where((p)=>('${p['full_name']??''} ${p['employee_code']??''}').toLowerCase().contains(employeeQuery)).take(20))ListTile(dense:true,title:Text('${p['full_name']??'Employee'}'),subtitle:Text('${p['employee_code']??''}'),trailing:employee==p['id'].toString()?const Icon(Icons.check_circle,color:Colors.green):null,onTap:()=>refresh(()=>employee=p['id'].toString()))]))),if(employee!=null)const Text('Employee confirmed',style:TextStyle(color:Colors.green))],TextField(controller:amount,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Amount (INR)')),TextField(controller:reason,decoration:const InputDecoration(labelText:'Reason / type')),DropdownButtonFormField<String>(initialValue:mode,items:const ['Separate','With salary'].map((v)=>DropdownMenuItem(value:v,child:Text(v))).toList(),onChanged:(v)=>refresh(()=>mode=v!)),TextButton(onPressed:()async{final d=await showDatePicker(context:ctx,initialDate:period,firstDate:DateTime(2020),lastDate:DateTime(2100));if(d!=null)refresh(()=>period=d);},child:Text('Period: ${period.year}-${period.month}'))])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Save'))])));
+    final ok=await showDialog<bool>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,refresh)=>AlertDialog(title:Text('New ${widget.kind}'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[TextField(autofocus:true,decoration:const InputDecoration(labelText:'Search employee name or ID',prefixIcon:Icon(Icons.search)),onChanged:(v)=>refresh((){employeeQuery=v.trim().toLowerCase();employee=null;})),if(employeeQuery.isNotEmpty)...[const SizedBox(height:8),SizedBox(height:180,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[for(final p in people.where((p)=>('${p['full_name']??''} ${p['employee_code']??''}').toLowerCase().contains(employeeQuery)).take(20))ListTile(dense:true,title:Text('${p['full_name']??'Employee'}'),subtitle:Text('${p['employee_code']??''}'),trailing:employee==p['id'].toString()?const Icon(Icons.check_circle,color:Colors.green):null,onTap:()=>refresh(()=>employee=p['id'].toString()))]))),if(employee!=null)const Text('Employee confirmed',style:TextStyle(color:Colors.green))],TextField(controller:amount,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Amount (INR)')),TextField(controller:reason,decoration:const InputDecoration(labelText:'Reason / type')),DropdownButtonFormField<String>(initialValue:mode,items:const ['Separate','With salary'].map((v)=>DropdownMenuItem(value:v,child:Text(v))).toList(),onChanged:(v){if(v!=null)refresh(()=>mode=v);}),TextButton(onPressed:()async{final d=await showDatePicker(context:ctx,initialDate:period,firstDate:DateTime(2020),lastDate:DateTime(2100));if(d!=null&&ctx.mounted)refresh(()=>period=d);},child:Text('Period: ${period.year}-${period.month}'))])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Save'))])));
     final a=double.tryParse(amount.text);final r=reason.text.trim();smarthrDisposeLater([amount,reason]);if(ok!=true||employee==null||a==null||!a.isFinite||a<=0||r.isEmpty)return;
     await run(()async{await db.rpc('extra_create',params:{'p_employee':employee!,'p_kind':widget.kind,'p_amount':a,'p_period':DateTime(period.year,period.month).toIso8601String().substring(0,10),'p_reason':r,'p_mode':mode});});}
   Future<void> bulkCreate() async {
@@ -85,6 +88,7 @@ class _AdvancedPayrollPageState extends State<AdvancedPayrollPage> {
       reasons[id]=TextEditingController(text:widget.kind);
     }
     bool saving=false;
+    bool anySaved=false;
     Future<void> saveOne(String id, StateSetter refresh, BuildContext dialogCtx) async {
       if (saving) return;
       final amount=double.tryParse(amounts[id]!.text.trim());
@@ -96,6 +100,7 @@ class _AdvancedPayrollPageState extends State<AdvancedPayrollPage> {
       refresh(() => saving = true);
       try {
         await db.rpc('extra_create',params:{'p_employee':id,'p_kind':widget.kind,'p_amount':amount,'p_period':DateTime(period.year,period.month).toIso8601String().substring(0,10),'p_reason':reason,'p_mode':mode});
+        anySaved = true;
         if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('${name(id)} saved successfully.')));
       } catch(e) {
         if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(smartHrErrorMessage(e))));
@@ -106,12 +111,15 @@ class _AdvancedPayrollPageState extends State<AdvancedPayrollPage> {
     try {
       final ok=await showDialog<bool>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,refresh)=>AlertDialog(
         title:Text('Bulk ${widget.kind} Update'),
-        content:SizedBox(width:720,height:560,child:Column(mainAxisSize:MainAxisSize.min,children:[
+        content:SizedBox(
+          width:(MediaQuery.of(ctx).size.width-64).clamp(260.0,720.0).toDouble(),
+          height:(MediaQuery.of(ctx).size.height*0.72).clamp(300.0,560.0).toDouble(),
+          child:Column(mainAxisSize:MainAxisSize.min,children:[
           TextField(decoration:const InputDecoration(labelText:'Search employee name or ID',prefixIcon:Icon(Icons.search)),onChanged:(v)=>refresh(()=>query=v.trim().toLowerCase())),
           const SizedBox(height:8),
           Wrap(spacing:8,runSpacing:8,children:[
-            SizedBox(width:190,child:DropdownButtonFormField<String>(initialValue:branch,decoration:const InputDecoration(labelText:'Branch',isDense:true),items:[const DropdownMenuItem(value:'All',child:Text('All branches')), ...branchLabels.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis)))],onChanged:(v)=>refresh(()=>branch=v??'All'))),
-            SizedBox(width:190,child:DropdownButtonFormField<String>(initialValue:department,decoration:const InputDecoration(labelText:'Department',isDense:true),items:[const DropdownMenuItem(value:'All',child:Text('All departments')), ...departmentLabels.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis)))],onChanged:(v)=>refresh(()=>department=v??'All'))),
+            SizedBox(width:190,child:DropdownButtonFormField<String>(initialValue:branch=='All'||branchLabels.containsKey(branch)?branch:'All',decoration:const InputDecoration(labelText:'Branch',isDense:true),items:[const DropdownMenuItem(value:'All',child:Text('All branches')), ...branchLabels.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis)))],onChanged:(v)=>refresh(()=>branch=v??'All'))),
+            SizedBox(width:190,child:DropdownButtonFormField<String>(initialValue:department=='All'||departmentLabels.containsKey(department)?department:'All',decoration:const InputDecoration(labelText:'Department',isDense:true),items:[const DropdownMenuItem(value:'All',child:Text('All departments')), ...departmentLabels.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis)))],onChanged:(v)=>refresh(()=>department=v??'All'))),
             SizedBox(width:150,child:DropdownButtonFormField<String>(initialValue:mode,decoration:const InputDecoration(labelText:'Payment mode',isDense:true),items:const [DropdownMenuItem(value:'Separate',child:Text('Separate')),DropdownMenuItem(value:'With salary',child:Text('With salary'))],onChanged:(v)=>refresh(()=>mode=v??'Separate'))),
           ]),
           const SizedBox(height:8),
@@ -128,11 +136,14 @@ class _AdvancedPayrollPageState extends State<AdvancedPayrollPage> {
               Row(children:[Expanded(child:TextField(controller:amounts[id],keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(labelText:'Amount (INR)',isDense:true,border:OutlineInputBorder()))),const SizedBox(width:8),Expanded(child:TextField(controller:reasons[id],decoration:const InputDecoration(labelText:'Remarks',isDense:true,border:OutlineInputBorder()))),IconButton(tooltip:'Save this employee',onPressed:saving?null:()=>saveOne(id, refresh, ctx),icon:const Icon(Icons.save_outlined))])
             ])));
           })])),
-          TextButton(onPressed:()async{final d=await showDatePicker(context:ctx,initialDate:period,firstDate:DateTime(2020),lastDate:DateTime(2100));if(d!=null)refresh(()=>period=DateTime(d.year,d.month));},child:Text('Payroll period: ${period.year}-${period.month.toString().padLeft(2,'0')}')),
+          TextButton(onPressed:()async{final d=await showDatePicker(context:ctx,initialDate:period,firstDate:DateTime(2020),lastDate:DateTime(2100));if(d!=null&&ctx.mounted)refresh(()=>period=DateTime(d.year,d.month));},child:Text('Payroll period: ${period.year}-${period.month.toString().padLeft(2,'0')}')),
         ])),
         actions:[TextButton(onPressed:saving?null:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:saving||chosen.isEmpty?null:(){final cv=double.tryParse(commonAmount.text.trim())??0;if(cv>0){for(final id in chosen){if((double.tryParse(amounts[id]!.text.trim())??0)==0)amounts[id]!.text=commonAmount.text.trim();}}Navigator.pop(ctx,true);},child:Text('Save All (${chosen.length})'))],
       )));
-      if(ok!=true||chosen.isEmpty)return;
+      if(ok!=true||chosen.isEmpty){
+        if(anySaved&&mounted) await load();
+        return;
+      }
       final payload=<Map<String,dynamic>>[];
       for(final id in chosen){
         final amount=double.tryParse(amounts[id]!.text.trim());

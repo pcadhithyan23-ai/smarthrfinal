@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'smarthr_error_messages.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
@@ -6,7 +7,15 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 /// Self-service GPS attendance for every active role. Uses the same server RPCs
 /// as My Attendance; never inserts or edits attendance rows directly.
 class DashboardPunchCard extends StatefulWidget {
-  const DashboardPunchCard({super.key});
+  const DashboardPunchCard({
+    super.key,
+    this.onAttendanceChanged,
+    this.refreshTick = 0,
+  });
+
+  final VoidCallback? onAttendanceChanged;
+  final int refreshTick;
+
   @override
   State<DashboardPunchCard> createState() => _DashboardPunchCardState();
 }
@@ -14,19 +23,41 @@ class DashboardPunchCard extends StatefulWidget {
 class _DashboardPunchCardState extends State<DashboardPunchCard> {
   bool busy = false;
   bool loading = true;
+  bool isError = false;
   String? message;
   Map<String, dynamic>? session;
+  Timer? _clockTimer;
 
   @override
   void initState() {
     super.initState();
     refresh();
+    _clockTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant DashboardPunchCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshTick != widget.refreshTick) {
+      refresh();
+    }
+  }
+
+  @override
+  void dispose() {
+    _clockTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> refresh() async {
     final uid = Supabase.instance.client.auth.currentUser?.id;
-    if (uid == null) return;
-    if (mounted) setState(() { loading = true; message = null; });
+    if (uid == null) {
+      if (mounted) setState(() => loading = false);
+      return;
+    }
+    if (mounted) setState(() { loading = true; message = null; isError = false; });
     try {
       final row = await Supabase.instance.client.from('attendance_sessions')
           .select('id,clock_in,clock_out')
@@ -34,7 +65,7 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
           .limit(1).maybeSingle();
       if (mounted) setState(() => session = row);
     } catch (e) {
-      if (mounted) setState(() => message = 'Unable to load attendance: ${smartHrErrorMessage(e)}');
+      if (mounted) setState(() { isError = true; message = 'Unable to load attendance: ${smartHrErrorMessage(e)}'; });
     } finally {
       if (mounted) setState(() => loading = false);
     }
@@ -66,7 +97,7 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
 
   Future<void> punch(bool clockIn) async {
     if (busy || loading) return;
-    setState(() { busy = true; message = null; });
+    setState(() { busy = true; message = null; isError = false; });
     try {
       final position = await location();
       await Supabase.instance.client.rpc(clockIn ? 'gps_clock_in' : 'gps_clock_out', params: {
@@ -75,11 +106,17 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
         'p_accuracy_m': position.accuracy,
       });
       await refresh();
-      if (mounted) setState(() => message = clockIn ? 'Punch in recorded successfully.' : 'Punch out recorded successfully.');
+      widget.onAttendanceChanged?.call();
+      if (mounted) {
+        setState(() {
+          isError = false;
+          message = clockIn ? 'Punch in recorded successfully.' : 'Punch out recorded successfully.';
+        });
+      }
     } on PostgrestException catch (e) {
-      if (mounted) setState(() => message = smartHrErrorMessage(e));
+      if (mounted) setState(() { isError = true; message = smartHrErrorMessage(e); });
     } catch (e) {
-      if (mounted) setState(() => message = 'Punch failed: ${smartHrErrorMessage(e)}');
+      if (mounted) setState(() { isError = true; message = 'Punch failed: ${smartHrErrorMessage(e)}'; });
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -111,8 +148,10 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
           const Icon(Icons.location_on_rounded, color: Color(0xFF0758B8)),
           const SizedBox(width: 7),
           const Expanded(child: Text("Today's Attendance", style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
-          IconButton(tooltip: 'Refresh attendance', onPressed: busy ? null : refresh,
-            icon: const Icon(Icons.refresh, size: 20)),
+          IconButton(tooltip: 'Refresh attendance', onPressed: busy ? null : () async {
+            await refresh();
+            widget.onAttendanceChanged?.call();
+          }, icon: const Icon(Icons.refresh, size: 20)),
         ]),
         const SizedBox(height: 8),
         Text(timeOf(DateTime.now().toIso8601String()), style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: Color(0xFF0A2B5A))),
@@ -142,7 +181,9 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
             style: const TextStyle(fontSize: 12)),
         ],
         if (message != null) Padding(padding: const EdgeInsets.only(top: 8),
-          child: Text(message!, style: TextStyle(fontSize: 12, color: theme.colorScheme.error))),
+          child: Text(message!, style: TextStyle(fontSize: 12,
+            color: isError ? theme.colorScheme.error : const Color(0xFF007A3D),
+            fontWeight: isError ? FontWeight.normal : FontWeight.w600))),
       ]),
     );
   }

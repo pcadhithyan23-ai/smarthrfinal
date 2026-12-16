@@ -1,12 +1,12 @@
 {
-    "name": "smarthr",
-    "short_name": "smarthr",
+    "name": "SmartHr — Attendance & Payroll",
+    "short_name": "SmartHr",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "background_color": "#081F43",
+    "theme_color": "#0756B8",
+    "description": "SmartHr Attendance, Leave, Shift & Payroll Management System.",
+    "orientation": "any",
     "prefer_related_applications": false,
     "icons": [
         {

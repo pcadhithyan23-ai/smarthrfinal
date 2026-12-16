@@ -19,11 +19,15 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
   Future<void> refresh() async {
     if(mounted)setState(()=>loading=true);
     try {
-      final rows = await db.from('company_announcements').select('id,title,message,item_type,event_date,event_time,venue,target_type,created_at').eq('is_published',true).order('created_at',ascending:false).limit(100);
-      if(widget.admin){
-        final b=await db.from('branches').select('id,name').eq('active',true).order('name');
-        final d=await db.from('departments').select('id,name').eq('active',true).order('name');
-        branches=List<Map<String,dynamic>>.from(b); departments=List<Map<String,dynamic>>.from(d);
+      final results = await Future.wait<dynamic>([
+        db.from('company_announcements').select('id,title,message,item_type,event_date,event_time,venue,target_type,created_at').eq('is_published',true).order('created_at',ascending:false).limit(100),
+        if (widget.admin) db.from('branches').select('id,name').eq('active',true).order('name'),
+        if (widget.admin) db.from('departments').select('id,name').eq('active',true).order('name'),
+      ]);
+      final rows = results[0] as List;
+      if (widget.admin) {
+        branches = List<Map<String,dynamic>>.from(results[1] as List);
+        departments = List<Map<String,dynamic>>.from(results[2] as List);
       }
       if(mounted)setState(()=>items=List<Map<String,dynamic>>.from(rows));
     } catch(e){ if(mounted)setState(()=>error='Unable to load announcements. ${smartHrErrorMessage(e)}'); }
@@ -34,32 +38,33 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
   Future<void> createItem() async {
     final title=TextEditingController(), message=TextEditingController(), venue=TextEditingController();
     String type='announcement', target='all'; String? branchId, departmentId; DateTime date=DateTime.now(); TimeOfDay time=TimeOfDay.now(); String? failure;
+    bool publishing = false;
     await showDialog<void>(context:context,barrierDismissible:false,builder:(ctx)=>StatefulBuilder(builder:(ctx,change)=>AlertDialog(
       title:const Row(children:[Icon(Icons.campaign_outlined,color:Color(0xFF0756B8)),SizedBox(width:10),Expanded(child:Text('Create announcement / event'))]),
       content:SizedBox(width:520,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
-        DropdownButtonFormField<String>(initialValue:type,decoration:const InputDecoration(labelText:'Type'),items:const [DropdownMenuItem(value:'announcement',child:Text('Announcement')),DropdownMenuItem(value:'event',child:Text('Event'))],onChanged:saving?null:(v)=>change(()=>type=v??'announcement')),
+        DropdownButtonFormField<String>(initialValue:type,decoration:const InputDecoration(labelText:'Type'),items:const [DropdownMenuItem(value:'announcement',child:Text('Announcement')),DropdownMenuItem(value:'event',child:Text('Event'))],onChanged:publishing?null:(v)=>change(()=>type=v??'announcement')),
         TextField(controller:title,decoration:const InputDecoration(labelText:'Title *',hintText:'Enter a clear title'),maxLength:120),
         TextField(controller:message,decoration:const InputDecoration(labelText:'Message *'),maxLines:4,maxLength:1000),
         if(type=='event')...[
-          ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.calendar_today_outlined),title:const Text('Event date'),subtitle:Text(dateLabel(date.toIso8601String())),onTap:()async{final d=await showDatePicker(context:ctx,initialDate:date,firstDate:DateTime.now().subtract(const Duration(days:1)),lastDate:DateTime(2100));if(d!=null)change(()=>date=d);}),
-          ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.access_time),title:const Text('Event time'),subtitle:Text(time.format(ctx)),onTap:()async{final t=await showTimePicker(context:ctx,initialTime:time);if(t!=null)change(()=>time=t);}),
+          ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.calendar_today_outlined),title:const Text('Event date'),subtitle:Text(dateLabel(date.toIso8601String())),onTap:()async{final d=await showDatePicker(context:ctx,initialDate:date,firstDate:DateTime.now().subtract(const Duration(days:1)),lastDate:DateTime(2100));if(d!=null&&ctx.mounted)change(()=>date=d);}),
+          ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.access_time),title:const Text('Event time'),subtitle:Text(time.format(ctx)),onTap:()async{final t=await showTimePicker(context:ctx,initialTime:time);if(t!=null&&ctx.mounted)change(()=>time=t);}),
           TextField(controller:venue,decoration:const InputDecoration(labelText:'Venue / meeting link (optional)')),
         ],
-        const SizedBox(height:8),DropdownButtonFormField<String>(initialValue:target,decoration:const InputDecoration(labelText:'Send to'),items:const [DropdownMenuItem(value:'all',child:Text('All active employees')),DropdownMenuItem(value:'branch',child:Text('Selected branch')),DropdownMenuItem(value:'department',child:Text('Selected department'))],onChanged:(v)=>change(()=>target=v??'all')),
-        if(target=='branch')DropdownButtonFormField<String>(initialValue:branchId,decoration:const InputDecoration(labelText:'Branch'),items:branches.map((b)=>DropdownMenuItem(value:'${b['id']}',child:Text('${b['name']}'))).toList(),onChanged:(v)=>change(()=>branchId=v)),
-        if(target=='department')DropdownButtonFormField<String>(initialValue:departmentId,decoration:const InputDecoration(labelText:'Department'),items:departments.map((d)=>DropdownMenuItem(value:'${d['id']}',child:Text('${d['name']}'))).toList(),onChanged:(v)=>change(()=>departmentId=v)),
+        const SizedBox(height:8),DropdownButtonFormField<String>(initialValue:target,decoration:const InputDecoration(labelText:'Send to'),items:const [DropdownMenuItem(value:'all',child:Text('All active employees')),DropdownMenuItem(value:'branch',child:Text('Selected branch')),DropdownMenuItem(value:'department',child:Text('Selected department'))],onChanged:publishing?null:(v)=>change(()=>target=v??'all')),
+        if(target=='branch')DropdownButtonFormField<String>(initialValue:branchId,decoration:const InputDecoration(labelText:'Branch'),items:branches.map((b)=>DropdownMenuItem(value:'${b['id']}',child:Text('${b['name']}'))).toList(),onChanged:publishing?null:(v)=>change(()=>branchId=v)),
+        if(target=='department')DropdownButtonFormField<String>(initialValue:departmentId,decoration:const InputDecoration(labelText:'Department'),items:departments.map((d)=>DropdownMenuItem(value:'${d['id']}',child:Text('${d['name']}'))).toList(),onChanged:publishing?null:(v)=>change(()=>departmentId=v)),
         if(failure!=null)Padding(padding:const EdgeInsets.only(top:8),child:Text(failure!,style:const TextStyle(color:Colors.red))),
       ]))),
-      actions:[TextButton(onPressed:saving?null:()=>Navigator.pop(ctx),child:const Text('Cancel')),FilledButton.icon(onPressed:saving?null:()async{
+      actions:[TextButton(onPressed:publishing?null:()=>Navigator.pop(ctx),child:const Text('Cancel')),FilledButton.icon(onPressed:publishing?null:()async{
         if(title.text.trim().isEmpty||message.text.trim().isEmpty){change(()=>failure='Enter both title and message.');return;}
         if(target=='branch'&&branchId==null){change(()=>failure='Select a branch.');return;}
         if(target=='department'&&departmentId==null){change(()=>failure='Select a department.');return;}
-        change((){saving=true;failure=null;});
+        change((){publishing=true;failure=null;});
         try{
           await db.from('company_announcements').insert({'title':title.text.trim(),'message':message.text.trim(),'item_type':type,'event_date':type=='event'?date.toIso8601String().substring(0,10):null,'event_time':type=='event'?'${time.hour.toString().padLeft(2,'0')}:${time.minute.toString().padLeft(2,'0')}:00':null,'venue':type=='event'?venue.text.trim():null,'target_type':target,'branch_id':target=='branch'?branchId:null,'department_id':target=='department'?departmentId:null,'is_published':true});
           if(ctx.mounted)Navigator.pop(ctx); await refresh(); if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Published. Notifications sent to the selected audience.')));
-        }catch(e){change((){saving=false;failure='Could not publish. ${smartHrErrorMessage(e)}';});}
-      },icon:saving?const SizedBox(width:16,height:16,child:CircularProgressIndicator(strokeWidth:2)):const Icon(Icons.send_rounded),label:Text(saving?'Publishing…':'Publish'))]
+        }catch(e){if(ctx.mounted)change((){publishing=false;failure='Could not publish. ${smartHrErrorMessage(e)}';});}
+      },icon:publishing?const SizedBox(width:16,height:16,child:CircularProgressIndicator(strokeWidth:2)):const Icon(Icons.send_rounded),label:Text(publishing?'Publishing…':'Publish'))]
     )));
     smarthrDisposeLater([title,message,venue]);
   }

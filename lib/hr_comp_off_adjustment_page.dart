@@ -1,3 +1,4 @@
+import 'smarthr_error_messages.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -17,6 +18,7 @@ class _HrCompOffAdjustmentPageState extends State<HrCompOffAdjustmentPage> {
   double? _balance;
   bool _loading = false;
   bool _saving = false;
+  int _selectionSeq = 0;
   String? _error;
 
   @override
@@ -27,26 +29,31 @@ class _HrCompOffAdjustmentPageState extends State<HrCompOffAdjustmentPage> {
   Future<void> _loadEmployees() async {
     setState(() { _loading = true; _error = null; });
     try {
-      final data = await _client.from('profiles').select('id,full_name').order('full_name');
+      final data = await _client.from('profiles').select('id,full_name').order('full_name').limit(1000);
       _employees = List<Map<String, dynamic>>.from(data);
       if (_employeeId == null && _employees.isNotEmpty) _employeeId = _employees.first['id'].toString();
       await _loadSelected();
-    } catch (e) { if (mounted) setState(() => _error = e.toString()); }
+    } catch (e) { if (mounted) setState(() => _error = smartHrErrorMessage(e)); }
     finally { if (mounted) setState(() => _loading = false); }
   }
 
   Future<void> _loadSelected() async {
     final id = _employeeId;
     if (id == null) return;
+    final seq = ++_selectionSeq;
     try {
-      final value = await _client.rpc('smarthr_comp_off_balance', params: {'p_employee_id': id});
-      final history = await _client.rpc('smarthr_comp_off_adjustment_history', params: {'p_employee_id': id});
-      if (!mounted) return;
+      final res = await Future.wait<dynamic>([
+        _client.rpc('smarthr_comp_off_balance', params: {'p_employee_id': id}),
+        _client.rpc('smarthr_comp_off_adjustment_history', params: {'p_employee_id': id}),
+      ]);
+      if (!mounted || seq != _selectionSeq || id != _employeeId) return;
+      final value = res[0];
+      final history = res[1];
       setState(() {
-        _balance = (value as num).toDouble();
-        _history = List<Map<String, dynamic>>.from(history);
+        _balance = (value as num?)?.toDouble() ?? 0.0;
+        _history = List<Map<String, dynamic>>.from(history as List);
       });
-    } catch (e) { if (mounted) setState(() => _error = e.toString()); }
+    } catch (e) { if (mounted && seq == _selectionSeq) setState(() => _error = smartHrErrorMessage(e)); }
   }
 
   Future<void> _save() async {
@@ -64,7 +71,7 @@ class _HrCompOffAdjustmentPageState extends State<HrCompOffAdjustmentPage> {
       _reason.clear();
       await _loadSelected();
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Comp Off balance updated.')));
-    } catch (e) { if (mounted) setState(() => _error = e.toString()); }
+    } catch (e) { if (mounted) setState(() => _error = smartHrErrorMessage(e)); }
     finally { if (mounted) setState(() => _saving = false); }
   }
 
@@ -98,11 +105,14 @@ class _HrCompOffAdjustmentPageState extends State<HrCompOffAdjustmentPage> {
         const Text('Adjustment history', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
         const SizedBox(height: 8),
         if (_history.isEmpty) const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('No manual adjustments for this employee.'))),
-        ..._history.map((r) => Card(child: ListTile(
-          leading: Icon((r['adjustment_days'] as num).toDouble() >= 0 ? Icons.add_circle_outline : Icons.remove_circle_outline),
-          title: Text('${(r['adjustment_days'] as num).toDouble() > 0 ? '+' : ''}${(r['adjustment_days'] as num).toStringAsFixed(2)} day(s)'),
-          subtitle: Text('${r['reason']}\nBy ${r['adjusted_by_name']} · ${r['created_at']}'), isThreeLine: true,
-        ))),
+        ..._history.map((r) {
+          final days = (num.tryParse('${r['adjustment_days'] ?? 0}') ?? 0).toDouble();
+          return Card(child: ListTile(
+            leading: Icon(days >= 0 ? Icons.add_circle_outline : Icons.remove_circle_outline),
+            title: Text('${days > 0 ? '+' : ''}${days.toStringAsFixed(2)} day(s)'),
+            subtitle: Text('${r['reason']}\nBy ${r['adjusted_by_name']} · ${r['created_at']}'), isThreeLine: true,
+          ));
+        }),
       ])),
     );
   }

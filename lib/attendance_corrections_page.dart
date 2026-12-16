@@ -33,24 +33,38 @@ class _AttendanceCorrectionsPageState extends State<AttendanceCorrectionsPage> {
   void dispose() { reason.dispose(); super.dispose(); }
 
   Future<void> load() async {
+    if (!mounted) return;
     setState(() => busy = true);
     try {
       final client = Supabase.instance.client;
-      final result = await client.from('attendance_corrections')
-          .select('id,session_id,employee_id,requested_clock_in,requested_clock_out,reason,status,created_at,correction_type,requested_attendance_date,requested_punch_time,reviewed_by,reviewed_at')
-          .order('created_at', ascending: false).limit(100);
+      final uid = client.auth.currentUser?.id;
+      final base = await Future.wait([
+        client.from('attendance_corrections')
+            .select('id,session_id,employee_id,requested_clock_in,requested_clock_out,reason,status,created_at,correction_type,requested_attendance_date,requested_punch_time,reviewed_by,reviewed_at')
+            .order('created_at', ascending: false).limit(100),
+        uid == null
+            ? Future.value(<Map<String, dynamic>>[])
+            : client.from('attendance_sessions')
+                .select('id,clock_in,clock_out')
+                .eq('user_id', uid)
+                .order('clock_in', ascending: false).limit(100),
+      ]);
+      final result = base[0];
+      final own = base[1];
       if (widget.canReview) {
         final ids = result.map((r) => r['employee_id']?.toString())
             .whereType<String>().where((id) => id.isNotEmpty).toSet().toList();
         final names = <String, Map<String, String>>{};
         if (ids.isNotEmpty) {
-          // The human-readable employee ID lives in employee_records.employee_code,
-          // not profiles.employee_id (which may not exist in this schema).
-          // Fetch profile and employee record separately so a missing code does not
-          // hide a valid name, and never display an auth UUID as an employee ID.
-          final profiles = await client.from('profiles')
-              .select('id,full_name').inFilter('id', ids);
-          for (final profile in profiles) {
+          final lookups = await Future.wait<List<Map<String, dynamic>>>([
+            client.from('profiles').select('id,full_name').inFilter('id', ids)
+                .then((v) => List<Map<String, dynamic>>.from(v))
+                .catchError((_) => <Map<String, dynamic>>[]),
+            client.from('employee_records').select('user_id,employee_code').inFilter('user_id', ids)
+                .then((v) => List<Map<String, dynamic>>.from(v))
+                .catchError((_) => <Map<String, dynamic>>[]),
+          ]);
+          for (final profile in lookups[0]) {
             final uid = profile['id']?.toString();
             if (uid == null) continue;
             final name = profile['full_name']?.toString().trim() ?? '';
@@ -59,9 +73,7 @@ class _AttendanceCorrectionsPageState extends State<AttendanceCorrectionsPage> {
               'id': 'Not assigned',
             };
           }
-          final records = await client.from('employee_records')
-              .select('user_id,employee_code').inFilter('user_id', ids);
-          for (final record in records) {
+          for (final record in lookups[1]) {
             final uid = record['user_id']?.toString();
             if (uid == null) continue;
             final code = record['employee_code']?.toString().trim() ?? '';
@@ -72,9 +84,6 @@ class _AttendanceCorrectionsPageState extends State<AttendanceCorrectionsPage> {
         }
         employeeNames = names;
       }
-      final own = await client.from('attendance_sessions')
-          .select('id,clock_in,clock_out')
-          .order('clock_in', ascending: false).limit(100);
       if (mounted) setState(() { requests = List<Map<String,dynamic>>.from(result); sessions = List<Map<String,dynamic>>.from(own); message = null; });
     } catch (e) { if (mounted) setState(() => message = 'Unable to load: ${smartHrErrorMessage(e)}'); }
     finally { if (mounted) setState(() => busy = false); }
@@ -85,7 +94,7 @@ class _AttendanceCorrectionsPageState extends State<AttendanceCorrectionsPage> {
     final day = await showDatePicker(context: context, firstDate: DateTime(2020), lastDate: current.add(const Duration(days: 1)), initialDate: current);
     if (day == null || !mounted) return;
     final time = await showTimePicker(context: context, initialTime: TimeOfDay.now());
-    if (time == null) return;
+    if (time == null || !mounted) return;
     setState(() { final value = DateTime(day.year,day.month,day.day,time.hour,time.minute); if (isStart) { start = value; } else { end = value; } });
   }
 
@@ -98,6 +107,7 @@ class _AttendanceCorrectionsPageState extends State<AttendanceCorrectionsPage> {
   }
 
   Future<void> submit() async {
+    if (busy) return;
     final validReason = reason.text.trim().length >= 10;
     final validType = correctionType == 'edit_both'
         ? selectedSession != null && start != null && end != null && end!.isAfter(start!)
@@ -117,6 +127,7 @@ class _AttendanceCorrectionsPageState extends State<AttendanceCorrectionsPage> {
         'p_out': end?.toUtc().toIso8601String(),
         'p_reason': reason.text.trim(),
       });
+      if (!mounted) return;
       reason.clear(); selectedSession = null; _sessionResetKey++; start = null; end = null; punchTime = null;
       await load();
       if (mounted) setState(() => message = 'Request submitted for review.');
@@ -130,12 +141,16 @@ class _AttendanceCorrectionsPageState extends State<AttendanceCorrectionsPage> {
     setState(() => busy = true);
     try {
       await Supabase.instance.client.rpc('review_attendance_correction_v04', params: {'p_request_id':id,'p_approve':approve});
+      if (!mounted) return;
       await load();
     } catch (e) { if (mounted) setState(() => message = 'Review failed: ${smartHrErrorMessage(e)}'); }
     finally { if (mounted) setState(() => busy = false); }
   }
 
-  String fmt(dynamic value) => DateTime.tryParse(value.toString())?.toLocal().toString().split('.').first ?? value.toString();
+  String fmt(dynamic value) {
+    if (value == null) return '—';
+    return DateTime.tryParse(value.toString())?.toLocal().toString().split('.').first ?? value.toString();
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -226,8 +241,13 @@ class _AttendanceCorrectionsPageState extends State<AttendanceCorrectionsPage> {
               ]),
               const SizedBox(height: 8),
               Text('Type: ${r['correction_type'] ?? 'Punch correction'}'),
-              Text('Date / In: ${fmt(r['requested_clock_in'])}'),
-              Text('Out: ${fmt(r['requested_clock_out'])}'),
+              if (r['correction_type'] == 'missing_in' || r['correction_type'] == 'missing_out') ...[
+                Text('Attendance date: ${r['requested_attendance_date'] ?? '—'}'),
+                Text('Requested punch time: ${fmt(r['requested_punch_time'])}'),
+              ] else ...[
+                Text('Date / In: ${fmt(r['requested_clock_in'])}'),
+                Text('Out: ${fmt(r['requested_clock_out'])}'),
+              ],
               const SizedBox(height: 6),
               Text('Reason: ${r['reason']?.toString().trim().isNotEmpty == true ? r['reason'] : 'Not provided'}'),
               if (widget.canReview && isPending) ...[

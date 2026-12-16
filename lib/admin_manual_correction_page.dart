@@ -40,6 +40,7 @@ class _AdminManualCorrectionPageState
 
   bool dayChosen = false;
   bool loading = false;
+  int _monthSeq = 0;
 
   @override
   void initState() {
@@ -83,30 +84,33 @@ class _AdminManualCorrectionPageState
     });
 
     try {
-      final rows = await db
-          .from('profiles')
-          .select('id,full_name')
-          .order('full_name')
-          .limit(1000);
+      final results = await Future.wait<List<Map<String, dynamic>>>([
+        db
+            .from('profiles')
+            .select('id,full_name')
+            .order('full_name')
+            .limit(1000)
+            .then((v) => List<Map<String, dynamic>>.from(v)),
+        // Human-readable employee IDs are stored separately from auth UUIDs.
+        // Search still works by name if the records query is unavailable.
+        db
+            .from('employee_records')
+            .select('user_id,employee_code')
+            .limit(2000)
+            .then((v) => List<Map<String, dynamic>>.from(v))
+            .catchError((_) => <Map<String, dynamic>>[]),
+      ]);
 
-      final loaded = List<Map<String, dynamic>>.from(rows);
-      // Human-readable employee IDs are stored separately from auth UUIDs.
-      // Search still works by name if the records query is unavailable.
-      try {
-        final records = await db.from('employee_records')
-            .select('user_id,employee_code').limit(2000);
-        final codes = <String, String>{};
-        for (final record in records) {
-          final userId = record['user_id']?.toString();
-          if (userId != null) {
-            codes[userId] = record['employee_code']?.toString() ?? '';
-          }
+      final loaded = results[0];
+      final codes = <String, String>{};
+      for (final record in results[1]) {
+        final userId = record['user_id']?.toString();
+        if (userId != null) {
+          codes[userId] = record['employee_code']?.toString() ?? '';
         }
-        for (final employee in loaded) {
-          employee['employee_code'] = codes[employee['id']?.toString()] ?? '';
-        }
-      } catch (_) {
-        // No raw UUID fallback is displayed as an employee code.
+      }
+      for (final employee in loaded) {
+        employee['employee_code'] = codes[employee['id']?.toString()] ?? '';
       }
       if (!mounted) return;
       setState(() { employees = loaded; });
@@ -123,6 +127,7 @@ class _AdminManualCorrectionPageState
 
   Future<void> loadMonth() async {
     if (employeeId == null) return;
+    final seq = ++_monthSeq;
 
     setState(() {
       loading = true;
@@ -151,7 +156,7 @@ class _AdminManualCorrectionPageState
           .order('clock_in', ascending: false)
           .limit(1000);
 
-      if (!mounted) return;
+      if (!mounted || seq != _monthSeq) return;
 
       setState(() {
         monthSessions =
@@ -162,11 +167,11 @@ class _AdminManualCorrectionPageState
         selectDay(selectedDate.day);
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && seq == _monthSeq) {
         setState(() => error = 'Cannot load attendance: ${smartHrErrorMessage(e)}');
       }
     } finally {
-      if (mounted) {
+      if (mounted && seq == _monthSeq) {
         setState(() => loading = false);
       }
     }
@@ -456,7 +461,7 @@ class _AdminManualCorrectionPageState
     try {
       if (uiTab == 1) {
         final result = await db.from('attendance_corrections')
-            .select('id,employee_id,session_id,requested_clock_in,requested_clock_out,reason,status,created_at')
+            .select('id,employee_id,session_id,correction_type,requested_attendance_date,requested_clock_in,requested_clock_out,requested_punch_time,reason,status,created_at')
             .order('created_at', ascending: false).limit(300);
         if (mounted) setState(() => correctionRequests = List<Map<String, dynamic>>.from(result));
       } else if (uiTab == 2) {
@@ -482,7 +487,12 @@ class _AdminManualCorrectionPageState
     if (confirmed != true || !mounted) return;
     setState(() { loadingActivity = true; activityError = null; });
     try {
-      await db.rpc('review_attendance_correction', params: {'p_request_id': id, 'p_approve': approve});
+      try {
+        await db.rpc('review_attendance_correction_v04', params: {'p_request_id': id, 'p_approve': approve});
+      } on PostgrestException catch (rpcErr) {
+        if (rpcErr.code != 'PGRST202' && rpcErr.code != '42883') rethrow;
+        await db.rpc('review_attendance_correction', params: {'p_request_id': id, 'p_approve': approve});
+      }
       if (!mounted) return;
       setState(() => loadingActivity = false);
       await loadActivity();
@@ -524,8 +534,14 @@ class _AdminManualCorrectionPageState
                 Row(children: [Expanded(child: Text('${emp?['full_name'] ?? 'Employee'}  •  ${emp?['employee_code'] ?? 'Code not assigned'}',
                   style: const TextStyle(fontWeight: FontWeight.bold))), Chip(label: Text(status))]),
                 Text('Requested: ${readableDate(r['created_at'])}'),
-                Text('Clock In: ${readableDate(r['requested_clock_in'])}'),
-                Text('Clock Out: ${readableDate(r['requested_clock_out'])}'),
+                Text('Type: ${r['correction_type'] ?? 'Punch correction'}'),
+                if (r['correction_type'] == 'missing_in' || r['correction_type'] == 'missing_out') ...[
+                  Text('Attendance date: ${r['requested_attendance_date'] ?? '—'}'),
+                  Text('Requested punch time: ${readableDate(r['requested_punch_time'])}'),
+                ] else ...[
+                  Text('Clock In: ${readableDate(r['requested_clock_in'])}'),
+                  Text('Clock Out: ${readableDate(r['requested_clock_out'])}'),
+                ],
                 Text('Reason: ${r['reason'] ?? '—'}'),
                 if (isPending) Align(alignment: Alignment.centerRight, child: Wrap(spacing: 8, children: [
                   OutlinedButton(onPressed: loadingActivity ? null : () => reviewRequest('${r['id']}', false), child: const Text('Reject')),
@@ -798,8 +814,14 @@ class _AdminManualCorrectionPageState
               DataCell(Text(startAt == null ? '—' : formatTime(startAt))),
               DataCell(Text(endAt == null ? '—' : formatTime(endAt))),
               DataCell(Text(endAt == null ? 'Missing Out' : 'Present')),
-              DataCell(IconButton(icon: const Icon(Icons.edit_outlined, color: Color(0xFF0864F8)), tooltip: 'Edit record', onPressed: loading || startAt == null ? null : () {
-                setState(() {visibleMonth = DateTime(startAt.year, startAt.month);});
+              DataCell(IconButton(icon: const Icon(Icons.edit_outlined, color: Color(0xFF0864F8)), tooltip: 'Edit record', onPressed: loading || startAt == null ? null : () async {
+                final targetMonth = DateTime(startAt.year, startAt.month);
+                final monthChanged = targetMonth.year != visibleMonth.year || targetMonth.month != visibleMonth.month;
+                if (monthChanged) {
+                  setState(() { visibleMonth = targetMonth; });
+                  await loadMonth();
+                  if (!mounted) return;
+                }
                 selectDay(startAt.day);
                 setState(() { sessionId = session['id'].toString(); inTime = TimeOfDay.fromDateTime(startAt);
                   if (endAt != null) outTime = TimeOfDay.fromDateTime(endAt);

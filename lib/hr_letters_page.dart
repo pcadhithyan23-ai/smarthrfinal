@@ -22,39 +22,49 @@ class _HrLettersPageState extends State<HrLettersPage> {
   @override
   void initState(){super.initState(); load();}
   Future<void> load() async {
+    if (!mounted) return;
     setState(() {busy=true; error=null;});
     try {
-      final all=<Map<String,dynamic>>[];
-      for(var offset=0;;offset+=100){
-        var q=db.from('hr_letters').select();
-        if(widget.employeeId!=null) q=q.eq('employee_id',widget.employeeId!);
-        final page=await q.order('created_at',ascending:false).order('id').range(offset,offset+99);
-        all.addAll(List<Map<String,dynamic>>.from(page)); if(page.length<100) break;
-      }
-      final p=<Map<String,dynamic>>[];
-      if(widget.admin){for(var offset=0;;offset+=100){
-        final page=await db.from('profiles').select('id,full_name,status,employee_records!employee_records_user_id_fkey(employee_code)').order('id').range(offset,offset+99);
-        p.addAll(List<Map<String,dynamic>>.from(page)); if(page.length<100) break;
-      }}
-      if(mounted)setState((){letters=all;people=p;});
+      final lettersFuture = () async {
+        final all=<Map<String,dynamic>>[];
+        for(var offset=0;;offset+=100){
+          var q=db.from('hr_letters').select();
+          if(widget.employeeId!=null) q=q.eq('employee_id',widget.employeeId!);
+          final page=await q.order('created_at',ascending:false).order('id').range(offset,offset+99);
+          all.addAll(List<Map<String,dynamic>>.from(page)); if(page.length<100||all.length>=1000) break;
+        }
+        return all;
+      }();
+      final peopleFuture = () async {
+        final p=<Map<String,dynamic>>[];
+        if(widget.admin){for(var offset=0;;offset+=100){
+          final page=await db.from('profiles').select('id,full_name,status,employee_records!employee_records_user_id_fkey(employee_code)').order('id').range(offset,offset+99);
+          p.addAll(List<Map<String,dynamic>>.from(page)); if(page.length<100||p.length>=1000) break;
+        }}
+        return p;
+      }();
+      final settled = await Future.wait<List<Map<String,dynamic>>>([lettersFuture, peopleFuture]);
+      if(mounted)setState((){letters=settled[0];people=settled[1];});
     }catch(e){if(mounted)setState(()=>error='Unable to load HR letters. Check connection and database setup.');}
     finally{if(mounted)setState(()=>busy=false);}
   }
-  String person(String id){for(final p in people){if(p['id']==id){final r=p['employee_records']; final code=r is Map?r['employee_code']:null;return '${p['full_name'] ?? 'Employee'} ${code??''}';}}return id;}
+  String person(String id){for(final p in people){if(p['id']==id){final r=p['employee_records']; final code=r is Map?r['employee_code']:null;return '${p['full_name'] ?? 'Employee'} ${code??''}';}}return 'Employee';}
   void message(String s){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(s)));}
   Future<void> issue() async {
+    final uid = db.auth.currentUser?.id;
     String? employee=widget.employeeId; String type=types.first, subject='',reason=''; DateTime date=DateTime.now(); PlatformFile? file; String query=''; bool saving=false; String? failure;
-    await showDialog<void>(context:context,barrierDismissible:false,builder:(ctx)=>StatefulBuilder(builder:(ctx,change)=>AlertDialog(title:const Text('Issue HR Letter'),content:SizedBox(width:520,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+    await showDialog<void>(context:context,barrierDismissible:false,builder:(ctx)=>StatefulBuilder(builder:(ctx,change)=>AlertDialog(title:const Text('Issue HR Letter'),content:SizedBox(width:(MediaQuery.of(ctx).size.width-64).clamp(260.0,520.0).toDouble(),child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
       TextField(decoration:const InputDecoration(labelText:'Search employee name / ID'),onChanged:(v)=>change(()=>query=v.toLowerCase())),
-      DropdownButtonFormField<String>(isExpanded:true,initialValue:employee,decoration:const InputDecoration(labelText:'Employee'),items:people.where((p)=>p['id']==employee||(p['status']=='active'&&person(p['id'].toString()).toLowerCase().contains(query))).map((p)=>DropdownMenuItem(value:p['id'].toString(),child:Text(person(p['id'].toString()),overflow:TextOverflow.ellipsis))).toList(),onChanged:saving?null:(v)=>change(()=>employee=v)),
-      DropdownButtonFormField<String>(initialValue:type,items:types.map((t)=>DropdownMenuItem(value:t,child:Text(t))).toList(),onChanged:saving?null:(v)=>change(()=>type=v!)),
+      DropdownButtonFormField<String>(isExpanded:true,initialValue:people.any((p)=>p['id'].toString()==employee)?employee:null,decoration:const InputDecoration(labelText:'Employee'),items:people.where((p)=>p['id']==employee||(p['status']=='active'&&person(p['id'].toString()).toLowerCase().contains(query))).map((p)=>DropdownMenuItem(value:p['id'].toString(),child:Text(person(p['id'].toString()),overflow:TextOverflow.ellipsis))).toList(),onChanged:saving?null:(v)=>change(()=>employee=v)),
+      DropdownButtonFormField<String>(initialValue:type,items:types.map((t)=>DropdownMenuItem(value:t,child:Text(t))).toList(),onChanged:saving?null:(v){if(v!=null)change(()=>type=v);}),
       TextField(decoration:const InputDecoration(labelText:'Subject'),onChanged:(v)=>subject=v),TextField(decoration:const InputDecoration(labelText:'Reason / remarks (required)'),maxLines:3,onChanged:(v)=>reason=v),
-      TextButton.icon(onPressed:saving?null:()async{final d=await showDatePicker(context:ctx,initialDate:date,firstDate:DateTime(2000),lastDate:DateTime(2100));if(d!=null)change(()=>date=d);},icon:const Icon(Icons.calendar_today),label:Text(date.toIso8601String().substring(0,10))),
-      OutlinedButton.icon(onPressed:saving?null:()async{final r=await FilePicker.platform.pickFiles(type:FileType.custom,allowedExtensions:['pdf'],withData:true);if(r!=null)change(()=>file=r.files.single);},icon:const Icon(Icons.upload_file),label:Text(file?.name??'Upload PDF (max 10 MB)')),
+      TextButton.icon(onPressed:saving?null:()async{final d=await showDatePicker(context:ctx,initialDate:date,firstDate:DateTime(2000),lastDate:DateTime(2100));if(d!=null&&ctx.mounted)change(()=>date=d);},icon:const Icon(Icons.calendar_today),label:Text(date.toIso8601String().substring(0,10))),
+      OutlinedButton.icon(onPressed:saving?null:()async{final r=await FilePicker.platform.pickFiles(type:FileType.custom,allowedExtensions:['pdf'],withData:true);if(r!=null&&r.files.isNotEmpty&&ctx.mounted)change(()=>file=r.files.first);},icon:const Icon(Icons.upload_file),label:Text(file?.name??'Upload PDF (max 10 MB)')),
       if(failure!=null)Text(failure!,style:const TextStyle(color:Colors.red)),
     ]))),actions:[TextButton(onPressed:saving?null:()=>Navigator.pop(ctx),child:const Text('Cancel')),FilledButton(onPressed:saving?null:()async{
+      if(uid==null){change(()=>failure='Session expired. Sign in again.');return;}
       final bytes=file?.bytes; if(employee==null||subject.trim().isEmpty||reason.trim().isEmpty||bytes==null||bytes.length>10485760||bytes.length<5||String.fromCharCodes(bytes.take(5))!='%PDF-'){change(()=>failure=employee==null?'Select an employee.':subject.trim().isEmpty?'Enter a subject.':reason.trim().isEmpty?'Enter a reason or remarks.':'Choose a valid PDF under 10 MB.');return;}
-      change((){saving=true;failure=null;});try{final path='$employee/${db.auth.currentUser!.id}/${DateTime.now().microsecondsSinceEpoch}.pdf';await db.storage.from('hr-letters').uploadBinary(path,bytes,fileOptions:const FileOptions(contentType:'application/pdf'));await db.from('hr_letters').insert({'employee_id':employee,'letter_type':type,'subject':subject.trim(),'reason':reason.trim(),'issue_date':date.toIso8601String().substring(0,10),'pdf_path':path});if(ctx.mounted)Navigator.pop(ctx);await load();}catch(e){if(ctx.mounted)change((){saving=false;failure='Could not issue letter. Check connection and permissions.';});}
+      change((){saving=true;failure=null;});String? uploadedPath;try{final path='$employee/$uid/${DateTime.now().microsecondsSinceEpoch}.pdf';await db.storage.from('hr-letters').uploadBinary(path,bytes,fileOptions:const FileOptions(contentType:'application/pdf'));uploadedPath=path;await db.from('hr_letters').insert({'employee_id':employee,'letter_type':type,'subject':subject.trim(),'reason':reason.trim(),'issue_date':date.toIso8601String().substring(0,10),'pdf_path':path});if(ctx.mounted)Navigator.pop(ctx);await load();}catch(e){if(uploadedPath!=null){await db.storage.from('hr-letters').remove([uploadedPath]).catchError((_)=><FileObject>[]); }if(ctx.mounted)change((){saving=false;failure='Could not issue letter. Check connection and permissions.';});}
     },child:Text(saving?'Issuing…':'Issue Letter'))])));
   }
   Future<void> action(Map<String,dynamic> l,String action) async {
@@ -71,7 +81,7 @@ class _HrLettersPageState extends State<HrLettersPage> {
           Expanded(child: Text(isReply ? 'Submit explanation' : isWithdraw ? 'Withdraw HR letter' : 'Acknowledge HR letter')),
         ]),
         content: SizedBox(
-          width: 440,
+          width: (MediaQuery.of(ctx).size.width - 64).clamp(260.0, 440.0).toDouble(),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('${l['letter_type'] ?? 'HR Letter'}', style: Theme.of(ctx).textTheme.labelLarge),
             const SizedBox(height: 4),
@@ -104,9 +114,9 @@ class _HrLettersPageState extends State<HrLettersPage> {
         ],
       ),
     );
-    if(ok!=true)return;try{await db.rpc('hr_letter_action',params:{'p_id':l['id'],'p_action':action,'p_reply':action=='reply'?reply:null});await load();}catch(e){message('Unable to complete action.');}
+    if(ok!=true||!mounted)return;try{await db.rpc('hr_letter_action',params:{'p_id':l['id'],'p_action':action,'p_reply':action=='reply'?reply:null});await load();}catch(e){message('Unable to complete action.');}
   }
-  Future<void> open(Map<String,dynamic> l)async{try{final url=await db.storage.from('hr-letters').createSignedUrl(l['pdf_path'].toString(),120);if(!await launchUrl(Uri.parse(url),mode:LaunchMode.externalApplication))message('Unable to open PDF.');}catch(e){message('Unable to open PDF.');}}
+  Future<void> open(Map<String,dynamic> l)async{try{final url=await db.storage.from('hr-letters').createSignedUrl(l['pdf_path'].toString(),120);final uri=Uri.tryParse(url);if(uri==null||!uri.isScheme('https')||!await launchUrl(uri,mode:LaunchMode.externalApplication))message('Unable to open PDF.');}catch(e){message('Unable to open PDF.');}}
   @override Widget build(BuildContext context) => Theme(data:phase19Theme(context),child:Builder(builder:buildContent));
  Widget buildContent(BuildContext context){final visible=letters.where((l)=>(filter=='All'||l['letter_type']==filter)&&('${l['subject']} ${l['reason']} ${widget.admin?person(l['employee_id'].toString()):''}'.toLowerCase().contains(search))).toList();return Scaffold(appBar:AppBar(title:Text(widget.admin?'HR Letters':'My HR Letters'),actions:[IconButton(onPressed:busy?null:load,icon:const Icon(Icons.refresh)),if(widget.admin)IconButton(onPressed:busy?null:issue,icon:const Icon(Icons.add),tooltip:'Issue letter')]),floatingActionButton:widget.admin?FloatingActionButton.extended(onPressed:busy?null:issue,icon:const Icon(Icons.note_add_outlined),label:const Text('Issue letter')):null,body:busy?const Center(child:CircularProgressIndicator()):error!=null?Center(child:Text(error!)):ListView(padding:const EdgeInsets.all(16),children:[
     Card(child:Padding(padding:const EdgeInsets.all(16),child:Row(children:[const Icon(Icons.description_outlined,size:36,color:Color(0xFF0756B8)),const SizedBox(width:12),Expanded(child:Text(widget.admin?'Employee letter history':'Your official HR letters',style:Theme.of(context).textTheme.titleLarge)),Text('${letters.length} total')]))),

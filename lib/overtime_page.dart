@@ -47,33 +47,31 @@ class _OvertimePageState extends State<OvertimePage> {
         final ids = fetched.map((r) => r['employee_id']?.toString())
             .whereType<String>().where((id) => id.isNotEmpty).toSet().toList();
         if (ids.isNotEmpty) {
-          // Match the existing correction page's user_id -> employee_code mapping.
-          // Failure of either lookup must not hide the OT requests.
-          try {
-            final profiles = await client.from('profiles')
-                .select('id,full_name').inFilter('id', ids);
-            for (final profile in profiles) {
-              final id = profile['id']?.toString();
-              if (id == null) continue;
-              final name = profile['full_name']?.toString().trim() ?? '';
-              details[id] = {
-                'name': name.isEmpty ? 'Name unavailable' : name,
-                'code': 'Not assigned',
-              };
-            }
-          } catch (_) { /* Keep the approval list available. */ }
-          try {
-            final records = await client.from('employee_records')
-                .select('user_id,employee_code').inFilter('user_id', ids);
-            for (final record in records) {
-              final id = record['user_id']?.toString();
-              if (id == null) continue;
-              final code = record['employee_code']?.toString().trim() ?? '';
-              details.putIfAbsent(id, () => {
-                'name': 'Name unavailable', 'code': 'Not assigned',
-              })['code'] = code.isEmpty ? 'Not assigned' : code;
-            }
-          } catch (_) { /* Keep the approval list available. */ }
+          final lookups = await Future.wait<List<Map<String, dynamic>>>([
+            client.from('profiles').select('id,full_name').inFilter('id', ids)
+                .then((v) => List<Map<String, dynamic>>.from(v))
+                .catchError((_) => <Map<String, dynamic>>[]),
+            client.from('employee_records').select('user_id,employee_code').inFilter('user_id', ids)
+                .then((v) => List<Map<String, dynamic>>.from(v))
+                .catchError((_) => <Map<String, dynamic>>[]),
+          ]);
+          for (final profile in lookups[0]) {
+            final id = profile['id']?.toString();
+            if (id == null) continue;
+            final name = profile['full_name']?.toString().trim() ?? '';
+            details[id] = {
+              'name': name.isEmpty ? 'Name unavailable' : name,
+              'code': 'Not assigned',
+            };
+          }
+          for (final record in lookups[1]) {
+            final id = record['user_id']?.toString();
+            if (id == null) continue;
+            final code = record['employee_code']?.toString().trim() ?? '';
+            details.putIfAbsent(id, () => {
+              'name': 'Name unavailable', 'code': 'Not assigned',
+            })['code'] = code.isEmpty ? 'Not assigned' : code;
+          }
         }
       }
       // If a user reviews their own request, account metadata may help
@@ -104,6 +102,7 @@ class _OvertimePageState extends State<OvertimePage> {
   }
 
   Future<void> submit() async {
+    if (busy) return;
     final value = int.tryParse(minutes.text.trim());
     if (value == null ||
         value < 15 ||
@@ -113,13 +112,14 @@ class _OvertimePageState extends State<OvertimePage> {
           () => error = 'Enter 15–720 minutes and a reason (3+ characters).');
       return;
     }
-    setState(() => busy = true);
+    setState(() { busy = true; error = null; });
     try {
       await Supabase.instance.client.rpc('request_overtime', params: {
         'p_date': date.toIso8601String().substring(0, 10),
         'p_minutes': value,
         'p_reason': reason.text.trim()
       });
+      if (!mounted) return;
       reason.clear();
       await refresh();
     } catch (e) {
@@ -130,7 +130,7 @@ class _OvertimePageState extends State<OvertimePage> {
   }
 
   Future<void> review(String id, bool approved) async {
-    if (!widget.canReview) return;
+    if (busy || !widget.canReview) return;
     final request = rows.where((r) => r['id']?.toString() == id).toList();
     if (request.isEmpty || request.first['status']?.toString().toLowerCase() != 'pending') return;
     if (request.first['employee_id']?.toString() == Supabase.instance.client.auth.currentUser?.id) {
@@ -191,22 +191,35 @@ class _OvertimePageState extends State<OvertimePage> {
     }
 
     final confirmed = await confirmSmartHrReview(context, subject: 'OT request', approve: approved);
-    if (!confirmed || !mounted) return;
-    setState(() => busy = true);
+    if (!confirmed || !mounted || busy) return;
+    setState(() { busy = true; error = null; });
     try {
       final client = Supabase.instance.client;
-      // Store HR's optional choice while the request is still pending.
-      // The database trigger creates credit only when review_overtime changes
-      // the status to approved; it removes credit for rejection/non-Comp-Off.
-      await client.from('overtime_requests').update({
-        'settlement_type': approved ? settlement : null,
-        'comp_off_credit_days': approved ? creditDays : null,
-      }).eq('id', id).eq('status', 'pending');
-
-      await client.rpc('review_overtime', params: {'p_id': id, 'p_approve': approved});
+      // Atomically approve/reject and save Comp Off settlement via SECURITY DEFINER RPC
+      // so client-side RLS does not block HR/Admin updates on overtime_requests.
+      await client.rpc('review_overtime_with_settlement', params: {
+        'p_id': id,
+        'p_approve': approved,
+        'p_settlement_type': approved ? settlement : null,
+        'p_comp_off_credit_days': approved ? creditDays : null,
+      });
       await refresh();
     } catch (e) {
-      if (mounted) setState(() => error = smartHrErrorMessage(e));
+      final raw = '$e';
+      if (mounted) {
+        if (raw.contains('review_overtime_with_settlement') &&
+            (raw.contains('PGRST202') ||
+                raw.contains('Could not find') ||
+                raw.contains('does not exist'))) {
+          setState(() => error =
+              'Database update needed: run PHASE121_OVERTIME_SETTLEMENT_RPC.sql in Supabase SQL Editor and retry.');
+        } else if (raw.toLowerCase().contains('not authorized')) {
+          setState(() => error =
+              'Only an active HR or Super Admin account can approve or reject OT requests.');
+        } else {
+          setState(() => error = smartHrErrorMessage(e));
+        }
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }

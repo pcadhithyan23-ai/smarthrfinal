@@ -73,38 +73,89 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
       final start = DateTime(month.year, month.month);
       final end = DateTime(month.year, month.month + 1);
       String day(DateTime d) => '${d.year}-${d.month.toString().padLeft(2,'0')}-${d.day.toString().padLeft(2,'0')}';
-      final shifts = await fetchAll('shift_assignments',
-        'employee_id,work_date,shift_templates(start_time,end_time,grace_minutes)',
-        'work_date', day(start), day(end));
-      // Recurring shifts follow the same effective-shift resolution as the other reports.
-      await smarthrFillRecurringShifts(client, shifts, from: start, to: DateTime(end.year, end.month, end.day - 1));
-      final reviews = await fetchAll('attendance_exception_reviews',
-        'employee_id,work_date,decision,note,reviewed_at,reviewed_by', 'work_date', day(start), day(end));
       // Include preceding evening and following morning for overnight shifts.
       final punchStart = start.subtract(const Duration(days: 1)).toUtc().toIso8601String();
       final punchEnd = end.add(const Duration(days: 1)).toUtc().toIso8601String();
-      final sessions = await fetchAll('attendance_sessions', 'user_id,clock_in,clock_out',
-        'clock_in', punchStart, punchEnd);
-      final profiles = <String,String>{};
-      for (var offset = 0; ; offset += 500) {
-        final batch = await client.from('profiles').select('id,full_name').order('id').range(offset, offset + 499);
-        for (final p in batch) { profiles[p['id'].toString()] = (p['full_name'] ?? 'Unnamed').toString(); }
-        if (batch.length < 500) break;
-      }
-      final units = await Future.wait([
+
+      final shiftsFuture = fetchAll(
+        'shift_assignments',
+        'employee_id,work_date,shift_templates(start_time,end_time,grace_minutes)',
+        'work_date',
+        day(start),
+        day(end),
+      );
+      final reviewsFuture = fetchAll(
+        'attendance_exception_reviews',
+        'employee_id,work_date,decision,note,reviewed_at,reviewed_by',
+        'work_date',
+        day(start),
+        day(end),
+      );
+      final sessionsFuture = fetchAll(
+        'attendance_sessions',
+        'user_id,clock_in,clock_out',
+        'clock_in',
+        punchStart,
+        punchEnd,
+      );
+      final profilesFuture = () async {
+        final profiles = <String, String>{};
+        for (var offset = 0; ; offset += 500) {
+          final batch = await client.from('profiles').select('id,full_name').order('id').range(offset, offset + 499);
+          for (final p in batch) { profiles[p['id'].toString()] = (p['full_name'] ?? 'Unnamed').toString(); }
+          if (batch.length < 500) break;
+        }
+        return profiles;
+      }();
+      final assignmentsFuture = () async {
+        final assignments = <String, Map<String,dynamic>>{};
+        var withCode = true;
+        try {
+          for (var offset = 0; ; offset += 500) {
+            final batch = await client.from('employee_records')
+                .select('user_id,branch_id,department_id,employee_code')
+                .order('user_id').range(offset, offset + 499);
+            for (final record in batch) {
+              assignments[record['user_id'].toString()] = Map<String,dynamic>.from(record);
+            }
+            if (batch.length < 500) break;
+          }
+        } catch (_) {
+          withCode = false;
+        }
+        if (!withCode) {
+          assignments.clear();
+          for (var offset = 0; ; offset += 500) {
+            final batch = await client.from('employee_records')
+                .select('user_id,branch_id,department_id')
+                .order('user_id').range(offset, offset + 499);
+            for (final record in batch) {
+              assignments[record['user_id'].toString()] = Map<String,dynamic>.from(record);
+            }
+            if (batch.length < 500) break;
+          }
+        }
+        return assignments;
+      }();
+
+      final settled = await Future.wait<dynamic>([
+        shiftsFuture,
+        reviewsFuture,
+        sessionsFuture,
+        profilesFuture,
         client.from('branches').select('id,name').order('name'),
         client.from('departments').select('id,name').order('name'),
+        assignmentsFuture,
       ]);
-      final assignments = <String, Map<String,dynamic>>{};
-      for (var offset = 0; ; offset += 500) {
-        final batch = await client.from('employee_records')
-            .select('user_id,branch_id,department_id')
-            .order('user_id').range(offset, offset + 499);
-        for (final record in batch) {
-          assignments[record['user_id'].toString()] = Map<String,dynamic>.from(record);
-        }
-        if (batch.length < 500) break;
-      }
+
+      final shifts = settled[0] as List<Map<String, dynamic>>;
+      // Recurring shifts follow the same effective-shift resolution as the other reports.
+      await smarthrFillRecurringShifts(client, shifts, from: start, to: DateTime(end.year, end.month, end.day - 1));
+      final reviews = settled[1] as List<Map<String, dynamic>>;
+      final sessions = settled[2] as List<Map<String, dynamic>>;
+      final profiles = settled[3] as Map<String, String>;
+      final units = <List<dynamic>>[settled[4] as List<dynamic>, settled[5] as List<dynamic>];
+      final assignments = settled[6] as Map<String, Map<String,dynamic>>;
       final byUser = <String,List<Map<String,dynamic>>>{};
       for (final s in sessions) { byUser.putIfAbsent(s['user_id'].toString(), () => []).add(s); }
       final byKey = <String,Map<String,dynamic>>{};
@@ -133,8 +184,11 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
         final early = matched.every((s) => s['clock_out'] != null) && ends.isNotEmpty && ends.last.isBefore(finish);
         if (!late && !early) continue;
         final review = byKey['$id|$date'];
+        final code = assignments[id]?['employee_code']?.toString().trim() ?? '';
         result.add({
-          'employee': profiles[id] ?? id, 'id': id, 'date': date,
+          'employee': profiles[id] ?? 'Unnamed', 'id': id,
+          'employee_code': code.isNotEmpty ? code : 'Not assigned',
+          'date': date,
           'branch_id': assignments[id]?['branch_id']?.toString(),
           'department_id': assignments[id]?['department_id']?.toString(),
           'issue': [if (late) 'Late in', if (early) 'Early out'].join(' + '),
@@ -274,7 +328,7 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           field('Employee', row['employee']),
-          field('Employee ID', row['id']),
+          field('Employee ID', row['employee_code'] ?? 'Not assigned'),
           field('Work date', row['date']),
           field('Branch', unitName(branches, row['branch_id'])),
           field('Department', unitName(departments, row['department_id'])),
@@ -306,14 +360,18 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
 
   String csvCell(Object? value) {
     final raw = value?.toString() ?? '';
-    final safe = RegExp(r'^[=+@\-\t\r]').hasMatch(raw) ? "'$raw" : raw;
+    final trimmed = raw.trimLeft();
+    final safe = (raw.isNotEmpty && '\t\r'.contains(raw[0])) ||
+            (trimmed.isNotEmpty && '=+-@'.contains(trimmed[0]))
+        ? "'$raw"
+        : raw;
     return '"${safe.replaceAll('"', '""')}"';
   }
 
   Future<void> exportVisible(List<Map<String, dynamic>> rows) async {
     final values = <List<Object?>>[
       ['Employee', 'Employee ID', 'Branch', 'Department', 'Work date', 'Exception', 'Review status', 'HR note', 'Reviewed at'],
-      for (final r in rows) [r['employee'], r['id'], unitName(branches,r['branch_id']), unitName(departments,r['department_id']), r['date'], r['issue'], r['status'], r['note'], r['reviewed_at']],
+      for (final r in rows) [r['employee'], r['employee_code'] ?? 'Not assigned', unitName(branches,r['branch_id']), unitName(departments,r['department_id']), r['date'], r['issue'], r['status'], r['note'], r['reviewed_at']],
       [],
       ['Note', 'Provisional shift-based exceptions. Not payroll-approved. Open sessions and missing punches excluded.'],
     ];

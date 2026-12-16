@@ -1,8 +1,10 @@
 import 'dart:async';
-import 'hr_letters_page.dart';
-import 'helpdesk_page.dart';
-import 'payroll_page.dart';
-import 'announcements_events_page.dart';
+import 'attendance_page.dart' deferred as attendance_page;
+import 'attendance_corrections_page.dart' deferred as att_corr_page;
+import 'hr_letters_page.dart' deferred as hr_letters_page;
+import 'helpdesk_page.dart' deferred as helpdesk_page;
+import 'payroll_page.dart' deferred as payroll_page;
+import 'announcements_events_page.dart' deferred as announcements_page;
 import 'smarthr_error_messages.dart';
 import 'smarthr_theme.dart';
 import 'package:flutter/material.dart';
@@ -10,8 +12,19 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Private, server-created notification inbox. No client INSERT permission.
 class SmartHrNotificationPage extends StatefulWidget {
-  const SmartHrNotificationPage({super.key, this.admin = false});
+  const SmartHrNotificationPage({
+    super.key,
+    this.admin = false,
+    this.canHrLetters = false,
+    this.canHelpdesk = false,
+    this.canAnnouncements = false,
+    this.canAttendance = false,
+  });
   final bool admin;
+  final bool canHrLetters;
+  final bool canHelpdesk;
+  final bool canAnnouncements;
+  final bool canAttendance;
   @override
   State<SmartHrNotificationPage> createState() => _SmartHrNotificationPageState();
 }
@@ -23,6 +36,7 @@ class _SmartHrNotificationPageState extends State<SmartHrNotificationPage> {
   String inboxFilter = 'all';
   bool markingRead = false;
   String? error;
+  int _refreshSeq = 0;
   RealtimeChannel? channel;
 
   @override
@@ -54,27 +68,38 @@ class _SmartHrNotificationPageState extends State<SmartHrNotificationPage> {
   }
 
   Future<void> refresh() async {
+    final uid = db.auth.currentUser?.id;
     if (!mounted) return;
+    if (uid == null) {
+      setState(() { loading = false; error = 'Please sign in again.'; });
+      return;
+    }
+    final seq = ++_refreshSeq;
     setState(() { loading = true; error = null; });
     try {
       final rows = await db.from('smarthr_notifications')
-        .select('id,title,body,event_type,created_at,read_at').eq('recipient_id', db.auth.currentUser!.id)
+        .select('id,title,body,event_type,created_at,read_at').eq('recipient_id', uid)
         .order('created_at', ascending: false).limit(100);
-      if (mounted) setState(() => items = List<Map<String,dynamic>>.from(rows));
+      if (mounted && seq == _refreshSeq) {
+        setState(() => items = List<Map<String,dynamic>>.from(rows));
+      }
     } catch (e) {
-      if (mounted) setState(() => error = 'Unable to load notifications. ${smartHrErrorMessage(e)}');
+      if (mounted && seq == _refreshSeq) {
+        setState(() => error = 'Unable to load notifications. ${smartHrErrorMessage(e)}');
+      }
     } finally {
-      if (mounted) setState(() => loading = false);
+      if (mounted && seq == _refreshSeq) setState(() => loading = false);
     }
   }
 
   Future<void> markRead(String id) async {
-    if (markingRead) return;
+    final uid = db.auth.currentUser?.id;
+    if (markingRead || uid == null) return;
     setState(() => markingRead = true);
     try {
       await db.from('smarthr_notifications')
         .update({'read_at': DateTime.now().toUtc().toIso8601String()})
-        .eq('id', id).isFilter('read_at', null);
+        .eq('id', id).eq('recipient_id', uid).isFilter('read_at', null);
       await refresh();
     } catch (e) {
       if (mounted) setState(() => error = 'Could not mark notification read: ${smartHrErrorMessage(e)}');
@@ -84,9 +109,11 @@ class _SmartHrNotificationPageState extends State<SmartHrNotificationPage> {
   }
 
   Future<void> markAll() async {
+    final uid = db.auth.currentUser?.id;
+    if (markingRead || uid == null) return;
     setState(() => markingRead = true);
     try {
-      await db.from('smarthr_notifications').update({'read_at': DateTime.now().toUtc().toIso8601String()}).eq('recipient_id', db.auth.currentUser!.id).isFilter('read_at', null);
+      await db.from('smarthr_notifications').update({'read_at': DateTime.now().toUtc().toIso8601String()}).eq('recipient_id', uid).isFilter('read_at', null);
       await refresh();
     } catch (_) { if (mounted) setState(() => error = 'Unable to mark notifications read.'); }
     finally { if (mounted) setState(() => markingRead = false); }
@@ -163,8 +190,37 @@ class _SmartHrNotificationPageState extends State<SmartHrNotificationPage> {
                     if (unread) await markRead('${n['id']}');
                     if (!context.mounted) return;
                     final event = '${n['event_type']}';
-                    final Widget? page = event == 'hr_letter' ? HrLettersPage(admin: widget.admin) : event == 'helpdesk' ? HelpdeskPage(admin: widget.admin) : event == 'payroll_extra' ? PayrollPage(admin: widget.admin) : (event == 'announcement' || event == 'company_event') ? AnnouncementsEventsPage(admin: widget.admin) : null;
-                    if (page != null) await Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+                    Widget? page;
+                    try {
+                      if (event == 'hr_letter') {
+                        await hr_letters_page.loadLibrary();
+                        page = hr_letters_page.HrLettersPage(admin: widget.canHrLetters);
+                      } else if (event == 'helpdesk') {
+                        await helpdesk_page.loadLibrary();
+                        page = helpdesk_page.HelpdeskPage(admin: widget.canHelpdesk);
+                      } else if (event == 'payroll_extra') {
+                        await payroll_page.loadLibrary();
+                        page = payroll_page.PayrollPage(admin: false, canDistributeSalary: false);
+                      } else if (event == 'announcement' || event == 'company_event') {
+                        await announcements_page.loadLibrary();
+                        page = announcements_page.AnnouncementsEventsPage(admin: widget.canAnnouncements);
+                      } else if (event == 'attendance_late_in' || event == 'attendance_early_out') {
+                        await att_corr_page.loadLibrary();
+                        page = att_corr_page.AttendanceCorrectionsPage(canReview: false);
+                      } else if (event.startsWith('attendance')) {
+                        await attendance_page.loadLibrary();
+                        page = attendance_page.AttendancePage();
+                      }
+                    } catch (_) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Unable to open screen. Check your connection and try again.')),
+                        );
+                      }
+                      return;
+                    }
+                    if (!context.mounted) return;
+                    if (page != null) await Navigator.push(context, MaterialPageRoute(builder: (_) => page!));
                   },
                   child: Padding(padding: const EdgeInsets.all(14), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Container(padding: const EdgeInsets.all(11), decoration: BoxDecoration(
@@ -188,35 +244,6 @@ class _SmartHrNotificationPageState extends State<SmartHrNotificationPage> {
   }
 }
 
-class SmartHrNotificationBell extends StatefulWidget {
-  const SmartHrNotificationBell({super.key, required this.admin});
-  final bool admin;
-  @override State<SmartHrNotificationBell> createState() => _SmartHrNotificationBellState();
-}
-class _SmartHrNotificationBellState extends State<SmartHrNotificationBell> {
-  final db = Supabase.instance.client;
-  int count = 0;
-  Timer? timer;
-  RealtimeChannel? channel;
-  @override void initState() {
-    super.initState(); refresh();
-    final uid = db.auth.currentUser?.id;
-    if (uid != null) {
-      channel = db.channel('dashboard-bell-$uid').onPostgresChanges(event: PostgresChangeEvent.all, schema: 'public', table: 'smarthr_notifications', filter: PostgresChangeFilter(type: PostgresChangeFilterType.eq, column: 'recipient_id', value: uid), callback: (_) => refresh()).subscribe();
-      timer = Timer.periodic(const Duration(seconds: 15), (_) => refresh());
-    }
-  }
-  Future<void> refresh() async {
-    final uid = db.auth.currentUser?.id;
-    if (uid == null) return;
-    try {
-      final rows = await db.from('smarthr_notifications').select('id').eq('recipient_id', uid).isFilter('read_at', null).limit(100);
-      if (mounted) setState(() => count = rows.length);
-    } catch (_) {}
-  }
-  @override void dispose() { timer?.cancel(); final c = channel; if (c != null) db.removeChannel(c); super.dispose(); }
-  @override Widget build(BuildContext context) => IconButton(tooltip: 'Notifications', icon: Badge(backgroundColor: Colors.red, isLabelVisible: count > 0, label: Text(count >= 100 ? '99+' : '$count'), child: const Icon(Icons.notifications_outlined)), onPressed: () async {
-    await Navigator.push(context, MaterialPageRoute(builder: (_) => SmartHrNotificationPage(admin: widget.admin)));
-    if (mounted) refresh();
-  });
+class SmartHrNotificationBellPlaceholder extends SizedBox {
+  const SmartHrNotificationBellPlaceholder({super.key}) : super.shrink();
 }

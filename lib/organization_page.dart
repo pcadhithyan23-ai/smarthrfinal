@@ -56,7 +56,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
           const SizedBox(width: 10),
           Expanded(child: Text(row == null ? 'Add $editingSection' : 'Edit $editingSection')),
         ]),
-        content: SizedBox(width: 420, child: Column(mainAxisSize: MainAxisSize.min, children: [
+        content: SizedBox(width: 420, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
           SmartHrKeyboardField(controller: controller, maxLength: 100,
             decoration: const InputDecoration(labelText: 'Name', border: OutlineInputBorder())),
           if (editingTable == 'branches') ...[
@@ -75,7 +75,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
           ],
           SwitchListTile(title: const Text('Active'), value: active,
             onChanged: saving ? null : (v) => update(() => active = v)),
-        ])),
+        ]))),
         actions: [
           TextButton(onPressed: saving ? null : () => Navigator.pop(ctx), child: const Text('Cancel')),
           FilledButton(onPressed: saving ? null : () async {

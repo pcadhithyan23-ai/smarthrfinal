@@ -12,7 +12,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 class LeavePage extends StatefulWidget {
   final bool canReview;
-  const LeavePage({super.key, required this.canReview});
+  final bool canManageCompOff;
+  const LeavePage({super.key, required this.canReview, this.canManageCompOff = false});
   @override
   State<LeavePage> createState() => _LeavePageState();
 }
@@ -33,6 +34,7 @@ class _LeavePageState extends State<LeavePage> {
   @override void initState() { super.initState(); refresh(); }
   @override void dispose() { reason.dispose(); super.dispose(); }
   Future<void> refresh() async {
+    if (!mounted) return;
     setState(() {busy=true; error=null;});
     try {
       final rows = await client.from('leave_requests').select('id,employee_id,leave_type,start_date,end_date,reason,status,created_at').order('created_at',ascending:false).limit(100);
@@ -45,7 +47,7 @@ class _LeavePageState extends State<LeavePage> {
           final value = await client.rpc('smarthr_comp_off_balance', params: {
             'p_employee_id': client.auth.currentUser!.id,
           });
-          fetchedCompOffBalance = (value as num).toDouble();
+          if (value is num) fetchedCompOffBalance = value.toDouble();
         } catch (e) {
           fetchedCompOffBalanceError = smartHrErrorMessage(e);
         }
@@ -54,49 +56,48 @@ class _LeavePageState extends State<LeavePage> {
         final ids = rows.map((r) => r['employee_id']?.toString())
             .whereType<String>().where((id) => id.isNotEmpty).toSet().toList();
         if (ids.isNotEmpty) {
-          try {
-            final yearStart = DateTime(DateTime.now().year, 1, 1), yearEnd = DateTime(DateTime.now().year, 12, 31);
-            String key(DateTime d) => '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-            final approved = await client.from('leave_requests').select('employee_id,leave_type,start_date,end_date')
+          final yearStart = DateTime(DateTime.now().year, 1, 1), yearEnd = DateTime(DateTime.now().year, 12, 31);
+          String key(DateTime d) => '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+          final lookups = await Future.wait<List<Map<String, dynamic>>>([
+            client.from('leave_requests').select('employee_id,leave_type,start_date,end_date')
                 .eq('status', 'approved').inFilter('employee_id', ids)
-                .lte('start_date', key(yearEnd)).gte('end_date', key(yearStart)).limit(2000);
-            for (final a in approved) {
-              final from = DateTime.tryParse('${a['start_date']}'), to = DateTime.tryParse('${a['end_date']}');
-              if (from == null || to == null) continue;
-              final first = from.isBefore(yearStart) ? yearStart : from, last = to.isAfter(yearEnd) ? yearEnd : to;
-              final days = last.difference(first).inDays + 1;
-              if (days <= 0) continue;
-              final byType = taken.putIfAbsent('${a['employee_id']}', () => <String, double>{});
-              final type = '${a['leave_type'] ?? 'leave'}';
-              byType[type] = (byType[type] ?? 0) + days;
-            }
-          } catch (_) { /* The indication is optional; requests still load without it. */ }
-          // A failed directory lookup should not hide leave requests.
-          try {
-            final profiles = await client.from('profiles')
-                .select('id,full_name').inFilter('id', ids);
-            for (final profile in profiles) {
-              final id = profile['id']?.toString();
-              if (id == null) continue;
-              final name = profile['full_name']?.toString().trim() ?? '';
-              directory[id] = {
-                'name': name.isEmpty ? 'Name unavailable' : name,
-                'code': 'Not assigned',
-              };
-            }
-          } catch (_) { /* Keep history visible even if RLS blocks profiles. */ }
-          try {
-            final records = await client.from('employee_records')
-                .select('user_id,employee_code').inFilter('user_id', ids);
-            for (final record in records) {
-              final id = record['user_id']?.toString();
-              if (id == null) continue;
-              final code = record['employee_code']?.toString().trim() ?? '';
-              directory.putIfAbsent(id, () => {
-                'name': 'Name unavailable', 'code': 'Not assigned',
-              })['code'] = code.isEmpty ? 'Not assigned' : code;
-            }
-          } catch (_) { /* Preserve leave history if employee codes are restricted. */ }
+                .lte('start_date', key(yearEnd)).gte('end_date', key(yearStart)).limit(2000)
+                .then((v) => List<Map<String, dynamic>>.from(v))
+                .catchError((_) => <Map<String, dynamic>>[]),
+            client.from('profiles').select('id,full_name').inFilter('id', ids)
+                .then((v) => List<Map<String, dynamic>>.from(v))
+                .catchError((_) => <Map<String, dynamic>>[]),
+            client.from('employee_records').select('user_id,employee_code').inFilter('user_id', ids)
+                .then((v) => List<Map<String, dynamic>>.from(v))
+                .catchError((_) => <Map<String, dynamic>>[]),
+          ]);
+          for (final a in lookups[0]) {
+            final from = DateTime.tryParse('${a['start_date']}'), to = DateTime.tryParse('${a['end_date']}');
+            if (from == null || to == null) continue;
+            final first = from.isBefore(yearStart) ? yearStart : from, last = to.isAfter(yearEnd) ? yearEnd : to;
+            final days = last.difference(first).inDays + 1;
+            if (days <= 0) continue;
+            final byType = taken.putIfAbsent('${a['employee_id']}', () => <String, double>{});
+            final leaveType = '${a['leave_type'] ?? 'leave'}';
+            byType[leaveType] = (byType[leaveType] ?? 0) + days;
+          }
+          for (final profile in lookups[1]) {
+            final id = profile['id']?.toString();
+            if (id == null) continue;
+            final name = profile['full_name']?.toString().trim() ?? '';
+            directory[id] = {
+              'name': name.isEmpty ? 'Name unavailable' : name,
+              'code': 'Not assigned',
+            };
+          }
+          for (final record in lookups[2]) {
+            final id = record['user_id']?.toString();
+            if (id == null) continue;
+            final code = record['employee_code']?.toString().trim() ?? '';
+            directory.putIfAbsent(id, () => {
+              'name': 'Name unavailable', 'code': 'Not assigned',
+            })['code'] = code.isEmpty ? 'Not assigned' : code;
+          }
         }
       }
       if(mounted) {
@@ -113,10 +114,11 @@ class _LeavePageState extends State<LeavePage> {
   }
   Future<void> pickDates() async {
     final range = await showDateRangePicker(context:context,firstDate:DateTime(2020),lastDate:DateTime(2035),initialDateRange:DateTimeRange(start:start,end:end));
-    if(range!=null) setState(() {start=range.start;end=range.end;});
+    if(range!=null && mounted) setState(() {start=range.start;end=range.end;});
   }
   String date(DateTime d)=>'${d.year.toString().padLeft(4,'0')}-${d.month.toString().padLeft(2,'0')}-${d.day.toString().padLeft(2,'0')}';
   Future<void> submit() async {
+    if (busy) return;
     if (end.isBefore(start)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('End date must not be before start date')));
@@ -127,11 +129,14 @@ class _LeavePageState extends State<LeavePage> {
         const SnackBar(content: Text('Please enter a reason for your leave')));
       return;
     }
+    setState(() { busy = true; error = null; });
     try {
       await client.rpc('submit_leave',params:{'p_type':type,'p_start':date(start),'p_end':date(end),'p_reason':reason.text});
+      if (!mounted) return;
       reason.clear(); await refresh();
       if(mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Leave request submitted')));
     } catch(e) {if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(smartHrErrorMessage(e))));}
+    finally { if (mounted) setState(() => busy = false); }
   }
   Future<void> review(String id, bool approve) async {
     final confirmed = await confirmSmartHrReview(context, subject: 'leave request', approve: approve);
@@ -139,6 +144,7 @@ class _LeavePageState extends State<LeavePage> {
     setState(() => busy = true);
     try {
       await client.rpc('review_leave', params: {'p_id': id, 'p_approve': approve});
+      if (!mounted) return;
       await refresh();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -195,7 +201,11 @@ class _LeavePageState extends State<LeavePage> {
             Text(() {
               final byType = leaveTaken['${r['employee_id']}'] ?? const <String, double>{};
               if (byType.isEmpty) return 'Leave taken this year: none approved yet';
-              final parts = byType.entries.map((e) => '${e.key[0].toUpperCase()}${e.key.substring(1)} ${e.value.toStringAsFixed(0)}').join('  |  ');
+              final parts = byType.entries.map((e) {
+                final k = e.key.trim();
+                final label = k.isEmpty ? 'Leave' : '${k[0].toUpperCase()}${k.substring(1)}';
+                return '$label ${e.value.toStringAsFixed(0)}';
+              }).join('  |  ');
               final total = byType.values.fold<double>(0, (a, b) => a + b).toStringAsFixed(0);
               return 'Leave taken this year (approved days): $parts  |  Total $total';
             }(), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
@@ -217,6 +227,16 @@ class _LeavePageState extends State<LeavePage> {
     );
   }
 
+  Future<void> _openCompOffTool(String tool) async {
+    final Widget page = switch (tool) {
+      'history' => const HrCompOffHistoryPage(),
+      'overview' => const HrCompOffBalanceOverviewPage(),
+      _ => const HrCompOffAdjustmentPage(),
+    };
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+    if (mounted) await refresh();
+  }
+
   @override
   Widget build(BuildContext context) {
     final pending = requests.where((r) => r['status'] == 'pending' && r['employee_id'] != client.auth.currentUser?.id).toList();
@@ -226,10 +246,9 @@ class _LeavePageState extends State<LeavePage> {
       (historyFilter == 'all' || r['status'] == historyFilter)).toList();
     return Scaffold(
       appBar: AppBar(title: const Text('Leave Management'), actions: [
-        if (widget.canReview) PopupMenuButton<String>(
+        if (widget.canReview && widget.canManageCompOff) PopupMenuButton<String>(
           tooltip: 'Comp Off tools',
-          onSelected: (v) => Navigator.push(context, MaterialPageRoute(
-            builder: (_) => v == 'history' ? const HrCompOffHistoryPage() : v == 'overview' ? const HrCompOffBalanceOverviewPage() : const HrCompOffAdjustmentPage())),
+          onSelected: _openCompOffTool,
           itemBuilder: (_) => const [
             PopupMenuItem(value: 'adjust', child: Text('Comp Off adjustments')),
             PopupMenuItem(value: 'history', child: Text('Comp Off history & reports')),
@@ -242,6 +261,39 @@ class _LeavePageState extends State<LeavePage> {
         padding: const EdgeInsets.all(16),
         children: [
           SmartHrSectionHeader(title: widget.canReview ? 'Leave Management' : 'My Leave', subtitle: 'Plan time off and track approvals', icon: Icons.event_available_rounded),
+          if (widget.canReview && widget.canManageCompOff) ...[
+            const SizedBox(height: 14),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Row(children: [
+                    Icon(Icons.account_balance_wallet_outlined, color: Color(0xFF0F9D83)),
+                    SizedBox(width: 8),
+                    Text('Comp Off Management', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                  ]),
+                  const SizedBox(height: 10),
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    FilledButton.icon(
+                      onPressed: () => _openCompOffTool('adjust'),
+                      icon: const Icon(Icons.tune_rounded, size: 18),
+                      label: const Text('Adjust balance'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => _openCompOffTool('overview'),
+                      icon: const Icon(Icons.groups_outlined, size: 18),
+                      label: const Text('Balance overview'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => _openCompOffTool('history'),
+                      icon: const Icon(Icons.history_rounded, size: 18),
+                      label: const Text('History & reports'),
+                    ),
+                  ]),
+                ]),
+              ),
+            ),
+          ],
           const SizedBox(height: 14),
           if (!widget.canReview) SmartHrReveal(delayMs: 60, child: Container(
             padding: const EdgeInsets.all(20),

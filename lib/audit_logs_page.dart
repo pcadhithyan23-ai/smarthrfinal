@@ -97,17 +97,20 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
       final loaded = List<Map<String, dynamic>>.from(data);
       final ids = loaded.expand((e) => [e['actor_id'], e['target_user_id']]).whereType<String>().toSet().toList();
       final client = Supabase.instance.client;
-      for (var i = 0; i < ids.length; i += 50) {
-        final batch = ids.skip(i).take(50).toList();
-        try {
-          final rows = await client.from('profiles').select('id,full_name').inFilter('id', batch);
-          for (final r in rows) { names['${r['id']}'] = '${r['full_name'] ?? ''}'; }
-        } catch (_) { /* Restricted profiles retain ID fallback. */ }
-        try {
-          final rows = await client.from('employee_records').select('user_id,employee_code').inFilter('user_id', batch);
-          for (final r in rows) { codes['${r['user_id']}'] = '${r['employee_code'] ?? ''}'; }
-        } catch (_) { /* Restricted records retain ID fallback. */ }
-      }
+      await Future.wait([
+        for (var i = 0; i < ids.length; i += 50)
+          () async {
+            final batch = ids.skip(i).take(50).toList();
+            try {
+              final rows = await client.from('profiles').select('id,full_name').inFilter('id', batch);
+              for (final r in rows) { names['${r['id']}'] = '${r['full_name'] ?? ''}'; }
+            } catch (_) { /* Restricted profiles retain ID fallback. */ }
+            try {
+              final rows = await client.from('employee_records').select('user_id,employee_code').inFilter('user_id', batch);
+              for (final r in rows) { codes['${r['user_id']}'] = '${r['employee_code'] ?? ''}'; }
+            } catch (_) { /* Restricted records retain ID fallback. */ }
+          }(),
+      ]);
       if (mounted) setState(() { events = loaded; page = 0; });
     } catch (e) {
       if (mounted) setState(() => error = 'Unable to load audit events. Check your role and connection.\n${smartHrErrorMessage(e)}');
@@ -126,7 +129,11 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
   // Escape quotes/newlines and prevent spreadsheet formula execution from log data.
   String _csvCell(Object? value) {
     var text = (value ?? '').toString().replaceAll('\r\n', ' ').replaceAll('\n', ' ').replaceAll('\r', ' ');
-    if (text.isNotEmpty && '=+-@\t'.contains(text[0])) text = "'$text";
+    final trimmed = text.trimLeft();
+    if ((text.isNotEmpty && '\t\r'.contains(text[0])) ||
+        (trimmed.isNotEmpty && '=+-@'.contains(trimmed[0]))) {
+      text = "'$text";
+    }
     return '"${text.replaceAll('"', '""')}"';
   }
 

@@ -51,6 +51,25 @@ class _HrPayrollReadinessPageState extends State<HrPayrollReadinessPage> {
   bool policySaving = false;
   String? policyMessage;
   bool policyLoaded = false;
+  int _loadSeq = 0;
+
+  void _recomputeLeaveDates(Map<String, Map<String, Set<String>>> dayTypes) {
+    paidLeaveDates = {};
+    unpaidLeaveDates = {};
+    ambiguousLeaveDates = {};
+    for (final entry in dayTypes.entries) {
+      for (final day in entry.value.entries) {
+        final hasPaid = day.value.any(paidTypes.contains);
+        final hasUnpaid = day.value.any((t) => !paidTypes.contains(t));
+        final target = hasPaid && hasUnpaid
+            ? ambiguousLeaveDates
+            : hasPaid
+                ? paidLeaveDates
+                : unpaidLeaveDates;
+        target.putIfAbsent(entry.key, () => <String>{}).add(day.key);
+      }
+    }
+  }
 
   Widget _summaryTile(String label, String number, IconData icon) {
     return Container(
@@ -85,7 +104,8 @@ class _HrPayrollReadinessPageState extends State<HrPayrollReadinessPage> {
   }
 
   Future<void> savePolicy() async {
-    if (!canEditPolicy || policySaving || !policyLoaded) return;
+    final uid = db.auth.currentUser?.id;
+    if (!canEditPolicy || policySaving || !policyLoaded || uid == null) return;
     setState(() { policySaving = true; policyMessage = null; });
     try {
       for (final type in const ['casual','sick','earned','comp_off','unpaid']) {
@@ -93,7 +113,7 @@ class _HrPayrollReadinessPageState extends State<HrPayrollReadinessPage> {
           'leave_type': type,
           'is_paid': paidTypes.contains(type),
           'updated_at': DateTime.now().toUtc().toIso8601String(),
-          'updated_by': db.auth.currentUser!.id,
+          'updated_by': uid,
         }, onConflict: 'leave_type');
       }
       if (mounted) setState(() => policyMessage = 'Company policy saved.');
@@ -118,6 +138,7 @@ class _HrPayrollReadinessPageState extends State<HrPayrollReadinessPage> {
           ..addAll(policy.where((r) => r['is_paid'] == true)
               .map((r) => r['leave_type'].toString()));
         policyLoaded = true;
+        _recomputeLeaveDates(leaveTypesByDate);
       });
     } catch (e) {
       if (mounted) {
@@ -137,204 +158,229 @@ class _HrPayrollReadinessPageState extends State<HrPayrollReadinessPage> {
   void initState() { super.initState(); load(); loadPolicy(); }
 
   Future<void> load() async {
+    final seq = ++_loadSeq;
     setState(() { loading = true; selectedEmployee = null; error = null; coverageError = null; leaveError = null; });
     try {
-      final monthRuns = await db.from('payroll_runs')
-          .select('id,pay_month,status,created_at')
-          .eq('pay_month', monthKey)
-          .order('created_at', ascending: false);
-      final selected = monthRuns.isEmpty ? null : monthRuns.first['id'].toString();
-      final allItems = <Map<String, dynamic>>[];
-      if (selected != null) {
-        for (var offset = 0; ; offset += 500) {
-          final batch = await db.from('payroll_items')
-              .select('employee_id,attended_days,expected_work_days,attendance_prorated,approved_overtime_minutes')
-              .eq('run_id', selected).order('employee_id')
-              .range(offset, offset + 499);
-          allItems.addAll(List<Map<String, dynamic>>.from(batch));
-          if (batch.length < 500) break;
+      final start = DateTime(month.year, month.month, 1);
+      final end = DateTime(month.year, month.month + 1, 1);
+      final monthEndDay = DateTime(month.year, month.month + 1, 0);
+      String dayKey(DateTime d) =>
+          '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+      final runFuture = () async {
+        final monthRuns = await db.from('payroll_runs')
+            .select('id,pay_month,status,created_at')
+            .eq('pay_month', monthKey)
+            .order('created_at', ascending: false);
+        final selected = monthRuns.isEmpty ? null : monthRuns.first['id'].toString();
+        final allItems = <Map<String, dynamic>>[];
+        if (selected != null) {
+          for (var offset = 0; ; offset += 500) {
+            final batch = await db.from('payroll_items')
+                .select('employee_id,attended_days,expected_work_days,attendance_prorated,approved_overtime_minutes')
+                .eq('run_id', selected).order('employee_id')
+                .range(offset, offset + 499);
+            allItems.addAll(List<Map<String, dynamic>>.from(batch));
+            if (batch.length < 500) break;
+          }
         }
-      }
-      final displayNames = <String, String>{};
-      for (var offset = 0; ; offset += 500) {
-        final batch = await db.from('profiles')
-            .select('id,full_name').order('id').range(offset, offset + 499);
-        for (final p in batch) {
-          displayNames[p['id'].toString()] = (p['full_name'] ?? p['id']).toString();
-        }
-        if (batch.length < 500) break;
-      }
-      final codes = <String, String>{};
-      try {
+        return (runs: monthRuns, selected: selected, items: allItems);
+      }();
+
+      final namesFuture = () async {
+        final displayNames = <String, String>{};
         for (var offset = 0; ; offset += 500) {
-          final batch = await db.from('employee_records')
-              .select('user_id,employee_code').order('user_id')
-              .range(offset, offset + 499);
-          for (final row in batch) {
-            final code = row['employee_code']?.toString().trim() ?? '';
-            if (code.isNotEmpty) codes[row['user_id'].toString()] = code;
+          final batch = await db.from('profiles')
+              .select('id,full_name').order('id').range(offset, offset + 499);
+          for (final p in batch) {
+            displayNames[p['id'].toString()] = (p['full_name'] ?? p['id']).toString();
           }
           if (batch.length < 500) break;
         }
-      } catch (_) {
-        // HR may lack employee record read permission; never display UUID as code.
-      }
-      final leaveDays = <String, Set<String>>{};
-      final typedDays = <String, Map<String, Set<String>>>{};
-      final dayTypes = <String, Map<String, Set<String>>>{};
-      String? leaveLoadError;
-      try {
-        final start = DateTime(month.year, month.month, 1);
-        final end = DateTime(month.year, month.month + 1, 0);
-        String dateKey(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-        for (var offset = 0; ; offset += 500) {
-          final batch = await db.from('leave_requests')
-              .select('employee_id,start_date,end_date,leave_type')
-              .eq('status', 'approved')
-              .lte('start_date', dateKey(end))
-              .gte('end_date', dateKey(start))
-              .order('employee_id').range(offset, offset + 499);
-          for (final r in batch) {
-            final id = r['employee_id']?.toString();
-            final first = DateTime.tryParse(r['start_date']?.toString() ?? '');
-            final last = DateTime.tryParse(r['end_date']?.toString() ?? '');
-            if (id == null || first == null || last == null || last.isBefore(first)) continue;
-            var d = first.isBefore(start) ? start : first;
-            final stop = last.isAfter(end) ? end : last;
-            while (!d.isAfter(stop)) {
-              final date = dateKey(d);
-              leaveDays.putIfAbsent(id, () => <String>{}).add(date);
-              final kind = r['leave_type']?.toString() ?? 'unknown';
-              dayTypes.putIfAbsent(id, () => {})
-                  .putIfAbsent(date, () => <String>{}).add(kind);
-              typedDays.putIfAbsent(id, () => {})
-                  .putIfAbsent(kind, () => <String>{}).add(date);
-              d = d.add(const Duration(days: 1));
+        return displayNames;
+      }();
+
+      final codesFuture = () async {
+        final codes = <String, String>{};
+        try {
+          for (var offset = 0; ; offset += 500) {
+            final batch = await db.from('employee_records')
+                .select('user_id,employee_code').order('user_id')
+                .range(offset, offset + 499);
+            for (final row in batch) {
+              final code = row['employee_code']?.toString().trim() ?? '';
+              if (code.isNotEmpty) codes[row['user_id'].toString()] = code;
             }
+            if (batch.length < 500) break;
           }
-          if (batch.length < 500) break;
+        } catch (_) {
+          // HR may lack employee record read permission; never display UUID as code.
         }
-      } catch (e) {
-        leaveLoadError = 'Approved leave details unavailable: ${smartHrErrorMessage(e)}';
-      }
-      final weeklyOffs = <String, Set<int>>{};
-      final holidayDates = <String, Set<String>>{};
-      final employeeBranches = <String, String?>{};
-      final punches = <String, Set<String>>{};
-      final assigned = <String, Set<String>>{};
-      String? dayError;
-      try {
-        final start = DateTime(month.year, month.month, 1);
-        final end = DateTime(month.year, month.month + 1, 1);
-        String dayKey(DateTime d) =>
-            '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-        for (var offset = 0; ; offset += 500) {
-          final batch = await db.from('attendance_sessions')
-              .select('user_id,clock_in')
-              .gte('clock_in', start.toUtc().toIso8601String())
-              .lt('clock_in', end.toUtc().toIso8601String())
-              .order('clock_in').order('id').range(offset, offset + 499);
-          for (final row in batch) {
-            final id = row['user_id']?.toString();
-            final time = DateTime.tryParse(row['clock_in']?.toString() ?? '');
-            if (id != null && time != null) {
-              punches.putIfAbsent(id, () => <String>{}).add(dayKey(time.toLocal()));
+        return codes;
+      }();
+
+      final leaveFuture = () async {
+        final leaveDays = <String, Set<String>>{};
+        final typedDays = <String, Map<String, Set<String>>>{};
+        final dayTypes = <String, Map<String, Set<String>>>{};
+        String? leaveLoadError;
+        try {
+          for (var offset = 0; ; offset += 500) {
+            final batch = await db.from('leave_requests')
+                .select('employee_id,start_date,end_date,leave_type')
+                .eq('status', 'approved')
+                .lte('start_date', dayKey(monthEndDay))
+                .gte('end_date', dayKey(start))
+                .order('employee_id').range(offset, offset + 499);
+            for (final r in batch) {
+              final id = r['employee_id']?.toString();
+              final first = DateTime.tryParse(r['start_date']?.toString() ?? '');
+              final last = DateTime.tryParse(r['end_date']?.toString() ?? '');
+              if (id == null || first == null || last == null || last.isBefore(first)) continue;
+              var d = first.isBefore(start) ? start : first;
+              final stop = last.isAfter(monthEndDay) ? monthEndDay : last;
+              while (!d.isAfter(stop)) {
+                final date = dayKey(d);
+                leaveDays.putIfAbsent(id, () => <String>{}).add(date);
+                final kind = r['leave_type']?.toString() ?? 'unknown';
+                dayTypes.putIfAbsent(id, () => {})
+                    .putIfAbsent(date, () => <String>{}).add(kind);
+                typedDays.putIfAbsent(id, () => {})
+                    .putIfAbsent(kind, () => <String>{}).add(date);
+                d = DateTime(d.year, d.month, d.day + 1);
+              }
             }
+            if (batch.length < 500) break;
           }
-          if (batch.length < 500) break;
+        } catch (e) {
+          leaveLoadError = 'Approved leave details unavailable: ${smartHrErrorMessage(e)}';
         }
-        final explicitShiftRows = <Map<String, dynamic>>[];
-        for (var offset = 0; ; offset += 500) {
-          final batch = await db.from('shift_assignments')
-              .select('employee_id,work_date')
-              .gte('work_date', dayKey(start))
-              .lt('work_date', dayKey(end))
-              .order('work_date').order('id').range(offset, offset + 499);
-          for (final row in batch) {
-            final id = row['employee_id']?.toString();
-            final date = row['work_date']?.toString();
-            if (id != null && date != null) {
-              assigned.putIfAbsent(id, () => <String>{}).add(date);
-              explicitShiftRows.add({'employee_id': id, 'work_date': date});
+        return (days: leaveDays, typedDays: typedDays, dayTypes: dayTypes, error: leaveLoadError);
+      }();
+
+      final coverageFuture = () async {
+        var weeklyOffs = <String, Set<int>>{};
+        var holidayDates = <String, Set<String>>{};
+        var employeeBranches = <String, String?>{};
+        final punches = <String, Set<String>>{};
+        final assigned = <String, Set<String>>{};
+        String? dayError;
+        try {
+          final punchesFuture = () async {
+            for (var offset = 0; ; offset += 500) {
+              final batch = await db.from('attendance_sessions')
+                  .select('user_id,clock_in')
+                  .gte('clock_in', start.toUtc().toIso8601String())
+                  .lt('clock_in', end.toUtc().toIso8601String())
+                  .order('clock_in').order('id').range(offset, offset + 499);
+              for (final row in batch) {
+                final id = row['user_id']?.toString();
+                final time = DateTime.tryParse(row['clock_in']?.toString() ?? '');
+                if (id != null && time != null) {
+                  punches.putIfAbsent(id, () => <String>{}).add(dayKey(time.toLocal()));
+                }
+              }
+              if (batch.length < 500) break;
             }
+          }();
+          final explicitFuture = () async {
+            final explicitShiftRows = <Map<String, dynamic>>[];
+            for (var offset = 0; ; offset += 500) {
+              final batch = await db.from('shift_assignments')
+                  .select('employee_id,work_date')
+                  .gte('work_date', dayKey(start))
+                  .lt('work_date', dayKey(end))
+                  .order('work_date').order('id').range(offset, offset + 499);
+              for (final row in batch) {
+                final id = row['employee_id']?.toString();
+                final date = row['work_date']?.toString();
+                if (id != null && date != null) {
+                  assigned.putIfAbsent(id, () => <String>{}).add(date);
+                  explicitShiftRows.add({'employee_id': id, 'work_date': date});
+                }
+              }
+              if (batch.length < 500) break;
+            }
+            return explicitShiftRows;
+          }();
+
+          await punchesFuture;
+          final explicitShiftRows = await explicitFuture;
+          // Payroll must see the same effective recurring shifts as the attendance reports.
+          final explicitCount = explicitShiftRows.length;
+          final scheduleContext = await smarthrFillRecurringShifts(
+            db,
+            explicitShiftRows,
+            from: start,
+            to: DateTime(end.year, end.month, end.day - 1),
+          );
+          for (final row in explicitShiftRows.skip(explicitCount)) {
+            assigned.putIfAbsent(row['employee_id'].toString(), () => <String>{}).add(row['work_date'].toString());
           }
-          if (batch.length < 500) break;
+          weeklyOffs = scheduleContext.weeklyOff;
+          holidayDates = scheduleContext.holidays;
+          employeeBranches = scheduleContext.employeeBranch;
+        } catch (e) {
+          dayError = 'Attendance/shift day details unavailable: ${smartHrErrorMessage(e)}';
         }
-        // Payroll must see the same effective recurring shifts as the attendance reports.
-        final explicitCount = explicitShiftRows.length;
-        await smarthrFillRecurringShifts(db, explicitShiftRows, from: start, to: DateTime(end.year, end.month, end.day - 1));
-        for (final row in explicitShiftRows.skip(explicitCount)) {
-          assigned.putIfAbsent(row['employee_id'].toString(), () => <String>{}).add(row['work_date'].toString());
-        }
-        for (var offset = 0; ; offset += 500) {
-          final batch = await db.from('employee_weekly_off')
-              .select('employee_id,weekdays').order('employee_id')
-              .range(offset, offset + 499);
-          for (final r in batch) {
-            weeklyOffs[r['employee_id'].toString()] =
-              (r['weekdays'] as List? ?? []).whereType<num>()
-                  .map((v) => v.toInt()).toSet();
-          }
-          if (batch.length < 500) break;
-        }
-        final holidays = await db.from('holidays')
-            .select('holiday_date,branch_id,is_optional')
-            .gte('holiday_date', dayKey(start))
-            .lt('holiday_date', dayKey(end));
-        for (final r in holidays) {
-          if (r['is_optional'] == true) continue;
-          final date = r['holiday_date']?.toString();
-          if (date == null) continue;
-          final branch = r['branch_id']?.toString() ?? '*';
-          holidayDates.putIfAbsent(branch, () => <String>{}).add(date);
-        }
-        for (var offset = 0; ; offset += 500) {
-          final batch = await db.from('employee_records')
-              .select('user_id,branch_id').order('user_id')
-              .range(offset, offset + 499);
-          for (final r in batch) {
-            employeeBranches[r['user_id'].toString()] = r['branch_id']?.toString();
-          }
-          if (batch.length < 500) break;
-        }
-      } catch (e) {
-        dayError = 'Attendance/shift day details unavailable: ${smartHrErrorMessage(e)}';
-      }
-      if (!mounted) return;
+        return (
+          weeklyOffs: weeklyOffs,
+          holidayDates: holidayDates,
+          employeeBranches: employeeBranches,
+          punches: punches,
+          assigned: assigned,
+          error: dayError,
+        );
+      }();
+
+      final runResFuture = Future.wait<dynamic>([
+        runFuture,
+        namesFuture,
+        codesFuture,
+        leaveFuture,
+        coverageFuture,
+      ]);
+      final settled = await runResFuture;
+      if (!mounted || seq != _loadSeq) return;
+
+      final runData = settled[0] as ({List<Map<String, dynamic>> runs, String? selected, List<Map<String, dynamic>> items});
+      final displayNames = settled[1] as Map<String, String>;
+      final codes = settled[2] as Map<String, String>;
+      final leaveData = settled[3] as ({Map<String, Set<String>> days, Map<String, Map<String, Set<String>>> typedDays, Map<String, Map<String, Set<String>>> dayTypes, String? error});
+      final covData = settled[4] as ({
+        Map<String, Set<int>> weeklyOffs,
+        Map<String, Set<String>> holidayDates,
+        Map<String, String?> employeeBranches,
+        Map<String, Set<String>> punches,
+        Map<String, Set<String>> assigned,
+        String? error,
+      });
+
       setState(() {
         employeeCodes = codes;
-        runs = List<Map<String, dynamic>>.from(monthRuns);
-        runId = selected;
-        items = allItems;
+        runs = List<Map<String, dynamic>>.from(runData.runs);
+        runId = runData.selected;
+        items = runData.items;
         names = displayNames;
-        punchedDates = punches;
-        assignedDates = assigned;
-        coverageError = dayError;
-        this.weeklyOffs = weeklyOffs;
-        this.holidayDates = holidayDates;
-        this.employeeBranches = employeeBranches;
-        approvedCalendarLeaveDays = leaveDays.map((k, v) => MapEntry(k, v.length));
-        leaveError = leaveLoadError;
-        leaveTypesByDate = dayTypes;
-        leaveByType = typedDays.map((id, types) => MapEntry(id,
+        punchedDates = covData.punches;
+        assignedDates = covData.assigned;
+        coverageError = covData.error;
+        weeklyOffs = covData.weeklyOffs;
+        holidayDates = covData.holidayDates;
+        employeeBranches = covData.employeeBranches;
+        approvedCalendarLeaveDays = leaveData.days.map((k, v) => MapEntry(k, v.length));
+        leaveError = leaveData.error;
+        leaveTypesByDate = leaveData.dayTypes;
+        leaveByType = leaveData.typedDays.map((id, types) => MapEntry(id,
           types.map((kind, days) => MapEntry(kind, days.length))));
-        paidLeaveDates = {};
-        unpaidLeaveDates = {};
-        ambiguousLeaveDates = {};
-        for (final entry in dayTypes.entries) {
-          for (final day in entry.value.entries) {
-            final hasPaid = day.value.any(paidTypes.contains);
-            final hasUnpaid = day.value.any((t) => !paidTypes.contains(t));
-            final target = hasPaid && hasUnpaid ? ambiguousLeaveDates
-                : hasPaid ? paidLeaveDates : unpaidLeaveDates;
-            target.putIfAbsent(entry.key, () => <String>{}).add(day.key);
-          }
-        }
+        _recomputeLeaveDates(leaveData.dayTypes);
       });
     } catch (e) {
-      if (mounted) setState(() { error = smartHrErrorMessage(e); runs = []; items = []; runId = null; });
+      if (mounted && seq == _loadSeq) {
+        setState(() { error = smartHrErrorMessage(e); runs = []; items = []; runId = null; });
+      }
     } finally {
-      if (mounted) setState(() => loading = false);
+      if (mounted && seq == _loadSeq) setState(() => loading = false);
     }
   }
 
@@ -493,7 +539,7 @@ class _HrPayrollReadinessPageState extends State<HrPayrollReadinessPage> {
       if (reviewFilter == 'data' && !flagged) return false;
       if (reviewFilter == 'manual' && flagged) return false;
       if (search.isNotEmpty &&
-          !id.toLowerCase().contains(search) &&
+          !(employeeCodes[id] ?? '').toLowerCase().contains(search) &&
           !(names[id] ?? '').toLowerCase().contains(search)) {
         return false;
       }
@@ -502,7 +548,12 @@ class _HrPayrollReadinessPageState extends State<HrPayrollReadinessPage> {
   }
 
   String csvCell(Object? value) {
-    final content = (value ?? '').toString();
+    var content = (value ?? '').toString();
+    final trimmed = content.trimLeft();
+    if ((content.isNotEmpty && '\t\r'.contains(content[0])) ||
+        (trimmed.isNotEmpty && '=+-@'.contains(trimmed[0]))) {
+      content = "'$content";
+    }
     return '"${content.replaceAll('"', '""')}"';
   }
 
@@ -514,7 +565,7 @@ class _HrPayrollReadinessPageState extends State<HrPayrollReadinessPage> {
         'Payroll expected days', 'Exception categories', 'Warnings'],
       for (final item in filteredPayrollItems()) [
         '${month.year}-${month.month.toString().padLeft(2, '0')}',
-        value(item['employee_id']),
+        employeeCodes[value(item['employee_id'])] ?? 'ID unavailable',
         names[value(item['employee_id'])] ?? '',
         needsDataReview(item) ? 'Data review' : 'Manual review',
         eligibleAssignedDays(value(item['employee_id']))?.toString() ?? '',
@@ -556,11 +607,11 @@ class _HrPayrollReadinessPageState extends State<HrPayrollReadinessPage> {
         ]),
         Row(children: [
           IconButton(tooltip: 'Previous month', icon: const Icon(Icons.chevron_left),
-            onPressed: () { month = DateTime(month.year, month.month - 1); load(); }),
+            onPressed: loading ? null : () { month = DateTime(month.year, month.month - 1); load(); }),
           Expanded(child: Text(_displayMonth(month),
             textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleLarge)),
           IconButton(tooltip: 'Next month', icon: const Icon(Icons.chevron_right),
-            onPressed: () { month = DateTime(month.year, month.month + 1); load(); }),
+            onPressed: loading ? null : () { month = DateTime(month.year, month.month + 1); load(); }),
         ]),
         const SizedBox(height: 8),
         const SmartHrReviewNotice(message: 'Data load failures and missing policies must be resolved before payroll review. This screen does not authorize payroll approval.'),
@@ -584,6 +635,7 @@ class _HrPayrollReadinessPageState extends State<HrPayrollReadinessPage> {
             onChanged: !canEditPolicy || !policyLoaded ? null : (checked) => setState(() {
               if (checked == true) { paidTypes.add(type); }
               else { paidTypes.remove(type); }
+              _recomputeLeaveDates(leaveTypesByDate);
             }),
           )),
         if (canEditPolicy && policyLoaded)

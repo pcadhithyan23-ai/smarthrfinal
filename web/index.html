@@ -1,46 +1,210 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-  <!--
-    If you are serving your web app in a path other than the root, change the
-    href value below to reflect the base path you are serving from.
-
-    The path provided below has to start and end with a slash "/" in order for
-    it to work correctly.
-
-    For more details:
-    * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/base
-
-    This is a placeholder for base href that will be replaced by the value of
-    the `--base-href` argument provided to `flutter build`.
-  -->
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="A new Flutter project.">
+  <meta name="description" content="SmartHr Attendance and Payroll Management System">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta http-equiv="X-Content-Type-Options" content="nosniff">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="smarthr">
+  <meta name="apple-mobile-web-app-title" content="SmartHr">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
+
+  <!-- Preconnect to speed up backend & push/CanvasKit fetches -->
+  <link rel="preconnect" href="https://bzecekivnmdqdajrgvdk.supabase.co" crossorigin>
+  <link rel="dns-prefetch" href="https://bzecekivnmdqdajrgvdk.supabase.co">
+  <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+  <link rel="dns-prefetch" href="https://www.gstatic.com">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <title>smarthr</title>
+  <title>SmartHr — Attendance &amp; Payroll</title>
   <link rel="manifest" href="manifest.json">
+
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #081F43;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #smarthr-loader {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(135deg, #071A38 0%, #124D9C 55%, #087FC7 100%);
+      color: #ffffff;
+      z-index: 999999;
+      transition: opacity 0.25s ease;
+    }
+    .smarthr-brand {
+      font-size: 32px;
+      font-weight: 800;
+      letter-spacing: -0.5px;
+      margin-bottom: 16px;
+    }
+    .smarthr-brand span {
+      color: #60B6FF;
+    }
+    .smarthr-spinner {
+      width: 34px;
+      height: 34px;
+      border: 3px solid rgba(255, 255, 255, 0.22);
+      border-top-color: #ffffff;
+      border-radius: 50%;
+      animation: smarthr-spin 0.8s linear infinite;
+    }
+    .smarthr-hint {
+      margin-top: 12px;
+      font-size: 12px;
+      color: rgba(255, 255, 255, 0.8);
+      letter-spacing: 0.4px;
+      text-align: center;
+      padding: 0 16px;
+    }
+    #smarthr-reload-btn {
+      display: none;
+      margin-top: 16px;
+      padding: 8px 18px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      background: rgba(255, 255, 255, 0.14);
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    #smarthr-reload-btn:hover {
+      background: rgba(255, 255, 255, 0.24);
+    }
+    @keyframes smarthr-spin {
+      to { transform: rotate(360deg); }
+    }
+  </style>
 </head>
 <body>
-  <!--
-    You can customize the "flutter_bootstrap.js" script.
-    This is useful to provide a custom configuration to the Flutter loader
-    or to give the user feedback during the initialization process.
+  <div id="smarthr-loader" aria-label="Loading SmartHr">
+    <div class="smarthr-brand">Smart<span>Hr</span></div>
+    <div class="smarthr-spinner"></div>
+    <div id="smarthr-loader-hint" class="smarthr-hint">Loading workspace...</div>
+    <button id="smarthr-reload-btn" type="button" onclick="window.location.reload()">Reload</button>
+  </div>
 
-    For more details:
-    * https://docs.flutter.dev/platform-integration/web/initialization
-  -->
+  <script>
+    (function () {
+      var loaderDone = false;
+      var hintEl = document.getElementById('smarthr-loader-hint');
+      var reloadBtn = document.getElementById('smarthr-reload-btn');
+
+      // Remove any legacy Flutter service worker so fresh bundles are never stuck behind stale cache,
+      // while preserving firebase-messaging-sw.js for background push notifications.
+      if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+        navigator.serviceWorker.getRegistrations().then(function (regs) {
+          for (var i = 0; i < regs.length; i++) {
+            var r = regs[i];
+            var swUrl = (r.active && r.active.scriptURL) ||
+              (r.installing && r.installing.scriptURL) ||
+              (r.waiting && r.waiting.scriptURL) || '';
+            if (swUrl.indexOf('flutter_service_worker') !== -1) {
+              r.unregister();
+            }
+          }
+        }).catch(function () {});
+      }
+
+      var slowTimer = setTimeout(function () {
+        if (!loaderDone && hintEl) {
+          hintEl.textContent = 'Still loading modules, please wait...';
+        }
+      }, 8000);
+
+      var stallTimer = setTimeout(function () {
+        if (!loaderDone) {
+          if (hintEl) hintEl.textContent = 'Taking longer than usual. Click Reload to try again.';
+          if (reloadBtn) reloadBtn.style.display = 'inline-block';
+        }
+      }, 20000);
+
+      window.addEventListener('error', function (e) {
+        if (loaderDone) return;
+        var target = e && e.target;
+        if (target && target.tagName === 'SCRIPT') {
+          if (hintEl) hintEl.textContent = 'Failed to load an application script. Click Reload to retry.';
+          if (reloadBtn) reloadBtn.style.display = 'inline-block';
+        }
+      }, true);
+
+      // Remove instant splash as soon as Flutter renders its first frame.
+      function hideLoader() {
+        if (loaderDone) return;
+        loaderDone = true;
+        clearTimeout(slowTimer);
+        clearTimeout(stallTimer);
+        var el = document.getElementById('smarthr-loader');
+        if (!el) return;
+        el.style.opacity = '0';
+        setTimeout(function () {
+          if (el && el.parentNode) el.parentNode.removeChild(el);
+        }, 260);
+      }
+      window.addEventListener('flutter-first-frame', hideLoader, { once: true });
+
+      // Block context menu outside form inputs, View Source (Ctrl/Cmd+U), Save (Ctrl/Cmd+S),
+      // and common DevTools shortcuts (F12, Ctrl/Cmd+Shift+I/J/C/K/E/M).
+      document.addEventListener('contextmenu', function (e) {
+        var tag = e.target && e.target.tagName ? e.target.tagName.toUpperCase() : '';
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA') {
+          e.preventDefault();
+        }
+      }, true);
+
+      document.addEventListener('dragstart', function (e) {
+        var tag = e.target && e.target.tagName ? e.target.tagName.toUpperCase() : '';
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA') {
+          e.preventDefault();
+        }
+      }, true);
+
+      document.addEventListener('keydown', function (e) {
+        var key = (e.key || '').toLowerCase();
+        var code = e.keyCode || e.which || 0;
+        var ctrlOrMeta = e.ctrlKey || e.metaKey;
+
+        // F12
+        if (key === 'f12' || code === 123) {
+          e.preventDefault();
+          e.stopPropagation();
+          return false;
+        }
+        // Ctrl+U / Cmd+U / Ctrl+S / Cmd+S
+        if (ctrlOrMeta && (key === 'u' || key === 's')) {
+          e.preventDefault();
+          e.stopPropagation();
+          return false;
+        }
+        // Ctrl+Shift+I/J/C/K/E/M or Cmd+Option+I/J/C/U/S
+        if ((e.ctrlKey && e.shiftKey && (key === 'i' || key === 'j' || key === 'c' || key === 'k' || key === 'e' || key === 'm')) ||
+            (e.metaKey && e.altKey && (key === 'i' || key === 'j' || key === 'c' || key === 'u' || key === 's'))) {
+          e.preventDefault();
+          e.stopPropagation();
+          return false;
+        }
+      }, true);
+    })();
+  </script>
+
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

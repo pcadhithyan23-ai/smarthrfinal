@@ -1,18 +1,38 @@
 import 'smarthr_help_note.dart';
 import 'smarthr_theme.dart';
 import 'corporate_module_ui.dart';
-import 'hr_approval_inbox_page.dart';
-import 'hr_payroll_formula_preview_page.dart';
-import 'hr_payroll_audit_page.dart';
-import 'hr_payroll_readiness_page.dart';
+import 'hr_approval_inbox_page.dart' deferred as approval_inbox;
+import 'hr_payroll_formula_preview_page.dart' deferred as formula_preview;
+import 'hr_payroll_audit_page.dart' deferred as payroll_audit;
+import 'hr_payroll_readiness_page.dart' deferred as payroll_readiness;
 import 'package:flutter/material.dart';
-import 'hr_attendance_report_page.dart';
-import 'hr_daily_attendance_report_page.dart';
-import 'hr_exception_dashboard_page.dart';
-import 'admin_users_page.dart';
-import 'leave_page.dart';
-import 'overtime_page.dart';
+import 'hr_attendance_report_page.dart' deferred as att_report;
+import 'hr_daily_attendance_report_page.dart' deferred as daily_att_report;
+import 'hr_exception_dashboard_page.dart' deferred as exception_dash;
+import 'admin_users_page.dart' deferred as admin_users;
+import 'leave_page.dart' deferred as leave_page;
+import 'overtime_page.dart' deferred as overtime_page;
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+Future<void> _pushReportDeferred(
+  BuildContext context,
+  Future<void> Function() loadLib,
+  Widget Function() builder, {
+  VoidCallback? onAfter,
+}) async {
+  try {
+    await loadLib();
+    if (!context.mounted) return;
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => builder()));
+    onAfter?.call();
+  } catch (_) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Unable to load report screen. Please try again.')),
+      );
+    }
+  }
+}
 
 class HrReportsHubPage extends StatelessWidget {
   const HrReportsHubPage({super.key});
@@ -32,38 +52,32 @@ class HrReportsHubPage extends StatelessWidget {
           icon: Icons.today_outlined, title: 'Daily Attendance Report',
           description: 'Filter by status, branch, department and shift; export Excel, CSV or PDF',
           accent: const Color(0xFF0862E7),
-          onTap: () => Navigator.push(context, MaterialPageRoute(
-            builder: (_) => const HrDailyAttendanceReportPage()))),
+          onTap: () => _pushReportDeferred(context, daily_att_report.loadLibrary, () => daily_att_report.HrDailyAttendanceReportPage())),
         CorporateModuleTile(
           icon: Icons.calculate_outlined, title: 'Payroll Formula Review',
           description: 'Read-only salary component comparison',
           accent: const Color(0xFF6744C7),
-          onTap: () => Navigator.push(context, MaterialPageRoute(
-            builder: (_) => const HrPayrollFormulaPreviewPage()))),
+          onTap: () => _pushReportDeferred(context, formula_preview.loadLibrary, () => formula_preview.HrPayrollFormulaPreviewPage())),
         CorporateModuleTile(
           icon: Icons.rule_folder_outlined, title: 'Payroll Validation',
           description: 'Pre-approval checks for payroll runs',
           accent: const Color(0xFFD97706),
-          onTap: () => Navigator.push(context, MaterialPageRoute(
-            builder: (_) => const HrPayrollAuditPage()))),
+          onTap: () => _pushReportDeferred(context, payroll_audit.loadLibrary, () => payroll_audit.HrPayrollAuditPage())),
         CorporateModuleTile(
           icon: Icons.fact_check_outlined, title: 'Payroll Readiness',
           description: 'Attendance inputs and stored payroll checks',
           accent: const Color(0xFF0D9488),
-          onTap: () => Navigator.push(context, MaterialPageRoute(
-            builder: (_) => const HrPayrollReadinessPage()))),
+          onTap: () => _pushReportDeferred(context, payroll_readiness.loadLibrary, () => payroll_readiness.HrPayrollReadinessPage())),
         CorporateModuleTile(
           icon: Icons.calendar_month_outlined, title: 'Monthly Attendance',
           description: 'Hours, late/early entries and CSV export',
           accent: const Color(0xFF2563EB),
-          onTap: () => Navigator.push(context, MaterialPageRoute(
-            builder: (_) => const HrAttendanceReportPage()))),
+          onTap: () => _pushReportDeferred(context, att_report.loadLibrary, () => att_report.HrAttendanceReportPage())),
         CorporateModuleTile(
           icon: Icons.warning_amber_rounded, title: 'Attendance Exceptions',
           description: 'Attendance alerts, reviews and exports',
           accent: const Color(0xFFDB2777),
-          onTap: () => Navigator.push(context, MaterialPageRoute(
-            builder: (_) => const HrExceptionDashboardPage()))),
+          onTap: () => _pushReportDeferred(context, exception_dash.loadLibrary, () => exception_dash.HrExceptionDashboardPage())),
       ]),
     ]),
   );
@@ -133,40 +147,35 @@ class _HrNotificationsPageState extends State<HrNotificationsPage> {
           title: const Text('Employee account approvals'),
           subtitle: Text('Pending: ${widget.pendingApprovals?.toString() ?? 'Unavailable'}'),
           trailing: const Icon(Icons.chevron_right),
-          onTap: () => Navigator.push(context, MaterialPageRoute(
-            builder: (_) => const AdminUsersPage())),
+          onTap: () => _pushReportDeferred(context, admin_users.loadLibrary, () => admin_users.AdminUsersPage()),
         )),
       Card(child: ListTile(
         leading: const Icon(Icons.inbox_outlined),
         title: const Text('Approval Center'),
         subtitle: const Text('Review pending leave and overtime in one place'),
         trailing: const Icon(Icons.chevron_right),
-        onTap: () => Navigator.push(context, MaterialPageRoute(
-          builder: (_) => const HrApprovalInboxPage())).then((_) => refresh()),
+        onTap: () => _pushReportDeferred(context, approval_inbox.loadLibrary, () => approval_inbox.HrApprovalInboxPage(), onAfter: refresh),
       )),
       Card(child: ListTile(
         leading: const Icon(Icons.event_available_outlined),
         title: const Text('Leave requests'),
         subtitle: Text('Pending: ${pendingLeave?.toString() ?? 'Unavailable'}'),
         trailing: const Icon(Icons.chevron_right),
-        onTap: () => Navigator.push(context, MaterialPageRoute(
-          builder: (_) => const LeavePage(canReview: true))).then((_) => refresh()),
+        onTap: () => _pushReportDeferred(context, leave_page.loadLibrary, () => leave_page.LeavePage(canReview: true), onAfter: refresh),
       )),
       Card(child: ListTile(
         leading: const Icon(Icons.more_time_outlined),
         title: const Text('Overtime requests'),
         subtitle: Text('Pending: ${pendingOvertime?.toString() ?? 'Unavailable'}'),
         trailing: const Icon(Icons.chevron_right),
-        onTap: () => Navigator.push(context, MaterialPageRoute(
-          builder: (_) => const OvertimePage(canReview: true))).then((_) => refresh()),
+        onTap: () => _pushReportDeferred(context, overtime_page.loadLibrary, () => overtime_page.OvertimePage(canReview: true), onAfter: refresh),
       )),
       Card(child: ListTile(
         leading: const Icon(Icons.notification_important_outlined),
         title: const Text('Attendance exception alerts'),
         subtitle: const Text('View pending, overdue and high-volume exceptions'),
         trailing: const Icon(Icons.chevron_right),
-        onTap: () => Navigator.push(context, MaterialPageRoute(
-          builder: (_) => const HrExceptionDashboardPage())),
+        onTap: () => _pushReportDeferred(context, exception_dash.loadLibrary, () => exception_dash.HrExceptionDashboardPage()),
       )),
     ]),
   );

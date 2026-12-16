@@ -14,11 +14,19 @@ import 'package:file_picker/file_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart';
 import 'hr_attendance_report_page.dart';
+import 'admin_users_page.dart';
+import 'shifts_page.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class EmployeesPage extends StatefulWidget {
-  const EmployeesPage({super.key});
+  const EmployeesPage({
+    super.key,
+    this.canManageHrLetters = true,
+    this.canManageReports = true,
+  });
+  final bool canManageHrLetters;
+  final bool canManageReports;
   @override
   State<EmployeesPage> createState() => _EmployeesPageState();
 }
@@ -61,37 +69,45 @@ class _EmployeesPageState extends State<EmployeesPage> {
       error = null;
     });
     try {
-      // Load all accessible profiles in pages instead of silently stopping at 100.
-      final allProfiles = <Map<String, dynamic>>[];
-      const pageSize = 100;
-      for (var offset = 0; ; offset += pageSize) {
-        final page = await client
-            .from('profiles')
-            .select('id,full_name,role,status,employee_records!employee_records_user_id_fkey(*)')
-            .order('created_at', ascending: false)
-            .order('id', ascending: false)
-            .range(offset, offset + pageSize - 1);
-        if (!mounted || request != _loadRequest) return;
-        allProfiles.addAll(List<Map<String, dynamic>>.from(page));
-        if (page.length < pageSize) break;
-      }
-      final ownProfile = await client.from('profiles').select('role,status')
-          .eq('id', client.auth.currentUser!.id).maybeSingle();
-      final isSuperAdmin = ownProfile?['role'] == 'super_admin' && ownProfile?['status'] == 'active';
-      final units = await Future.wait([
+      final uid = client.auth.currentUser?.id;
+      final profilesFuture = () async {
+        // Load all accessible profiles in pages instead of silently stopping at 100.
+        final allProfiles = <Map<String, dynamic>>[];
+        const pageSize = 100;
+        for (var offset = 0; ; offset += pageSize) {
+          final page = await client
+              .from('profiles')
+              .select('id,full_name,role,status,employee_records!employee_records_user_id_fkey(*)')
+              .order('created_at', ascending: false)
+              .order('id', ascending: false)
+              .range(offset, offset + pageSize - 1);
+          if (!mounted || request != _loadRequest) return allProfiles;
+          allProfiles.addAll(List<Map<String, dynamic>>.from(page));
+          if (page.length < pageSize) break;
+        }
+        return allProfiles;
+      }();
+      final ownProfileFuture = uid == null
+          ? Future<Map<String, dynamic>?>.value(null)
+          : client.from('profiles').select('role,status').eq('id', uid).maybeSingle();
+      final settled = await Future.wait<dynamic>([
+        profilesFuture,
+        ownProfileFuture,
         client.from('branches').select('id,name').eq('active', true).order('name'),
         client.from('departments').select('id,name').eq('active', true).order('name'),
         client.from('designations').select('id,name').eq('active', true).order('name'),
       ]);
-      if (mounted && request == _loadRequest) {
-        setState(() {
+      if (!mounted || request != _loadRequest) return;
+      final allProfiles = settled[0] as List<Map<String, dynamic>>;
+      final ownProfile = settled[1] as Map<String, dynamic>?;
+      final isSuperAdmin = ownProfile?['role'] == 'super_admin' && ownProfile?['status'] == 'active';
+      setState(() {
         canRemoveEmployees = isSuperAdmin;
         people = allProfiles;
-        branches = List<Map<String, dynamic>>.from(units[0]);
-        departments = List<Map<String, dynamic>>.from(units[1]);
-        designations = List<Map<String, dynamic>>.from(units[2]);
+        branches = List<Map<String, dynamic>>.from(settled[2] as List);
+        departments = List<Map<String, dynamic>>.from(settled[3] as List);
+        designations = List<Map<String, dynamic>>.from(settled[4] as List);
       });
-      }
     } catch (e) {
       if (mounted && request == _loadRequest) setState(() => error = smartHrErrorMessage(e));
     } finally {
@@ -206,8 +222,9 @@ class _EmployeesPageState extends State<EmployeesPage> {
       final signedUrl = await client.storage
           .from('employee-private-documents')
           .createSignedUrl(storagePath, 60);
-      final uri = Uri.parse(signedUrl);
-      if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+      final uri = Uri.tryParse(signedUrl);
+      if (uri == null || !uri.isScheme('https') ||
+          !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
         throw Exception('Browser could not open the file');
       }
     } catch (e) {
@@ -716,6 +733,375 @@ class _EmployeesPageState extends State<EmployeesPage> {
     smarthrDisposeLater([note]);
   }
 
+  void _openBulkShiftAssignment() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const ShiftsPage(canManage: true, openBulkOnStart: true),
+      ),
+    ).then((_) {
+      if (mounted) load();
+    });
+  }
+
+  Future<void> bulkEmployeeAssignment() async {
+    final eligiblePeople = people.where((p) => p['status'] != 'removed').toList();
+    if (eligiblePeople.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No employees available for bulk assignment.')),
+      );
+      return;
+    }
+    const keepValue = '__keep__';
+    const unassignedFilter = '__unassigned__';
+    String query = '';
+    String fBranch = 'all';
+    String fDept = 'all';
+    String fDesig = 'all';
+
+    String branchChoice = keepValue;
+    String deptChoice = keepValue;
+    String desigChoice = keepValue;
+    String statusChoice = keepValue;
+    DateTime? bulkJoiningDate;
+    final selected = <String>{};
+    final codeControllers = <String, TextEditingController>{};
+
+    String? existingCode(Map<String, dynamic> person) {
+      final rec = person['employee_records'];
+      if (rec is! Map) return null;
+      final c = (rec['employee_code'] ?? '').toString().trim();
+      return c.length >= 2 ? c : null;
+    }
+
+    TextEditingController codeCtrlFor(String id) =>
+        codeControllers.putIfAbsent(id, TextEditingController.new);
+
+    bool matches(Map<String, dynamic> p) {
+      final rec = p['employee_records'] is Map
+          ? p['employee_records'] as Map
+          : const <String, dynamic>{};
+      final label = '${p['full_name'] ?? ''} ${rec['employee_code'] ?? ''}'.toLowerCase();
+      final b = rec['branch_id']?.toString();
+      final d = rec['department_id']?.toString();
+      final g = rec['designation_id']?.toString();
+      final bOk = fBranch == 'all' || (fBranch == unassignedFilter ? (b == null || b.isEmpty) : b == fBranch);
+      final dOk = fDept == 'all' || (fDept == unassignedFilter ? (d == null || d.isEmpty) : d == fDept);
+      final gOk = fDesig == 'all' || (fDesig == unassignedFilter ? (g == null || g.isEmpty) : g == fDesig);
+      return (query.isEmpty || label.contains(query)) && bOk && dOk && gOk;
+    }
+
+    List<DropdownMenuItem<String>> unitItems(
+      String keepLabel,
+      List<Map<String, dynamic>> units,
+    ) => [
+      DropdownMenuItem(value: keepValue, child: Text(keepLabel)),
+      const DropdownMenuItem(value: '', child: Text('Clear (Not assigned)')),
+      ...units.map((u) => DropdownMenuItem<String>(
+        value: u['id'].toString(),
+        child: Text(u['name']?.toString() ?? '-', overflow: TextOverflow.ellipsis),
+      )),
+    ];
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) {
+          final filtered = eligiblePeople.where(matches).toList();
+          final hasAnyChange = branchChoice != keepValue ||
+              deptChoice != keepValue ||
+              desigChoice != keepValue ||
+              statusChoice != keepValue ||
+              bulkJoiningDate != null;
+          return AlertDialog(
+            title: const Row(children: [
+              Icon(Icons.group_add_outlined, color: Color(0xFF0756B8)),
+              SizedBox(width: 10),
+              Expanded(child: Text('Bulk Employee Assignment')),
+            ]),
+            content: SizedBox(
+              width: (MediaQuery.of(ctx).size.width - 72).clamp(280.0, 720.0).toDouble(),
+              height: (MediaQuery.of(ctx).size.height * 0.80).clamp(360.0, 620.0).toDouble(),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Select employees and choose which fields to update. Any field left as "Keep existing" will stay unchanged.',
+                    style: TextStyle(fontSize: 12, color: Color(0xFF536684)),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    SizedBox(
+                      width: 220,
+                      child: DropdownButtonFormField<String>(
+                        initialValue: branchChoice,
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'Branch', isDense: true, border: OutlineInputBorder()),
+                        items: unitItems('Keep existing branch', branches),
+                        onChanged: (v) => update(() => branchChoice = v ?? keepValue),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 220,
+                      child: DropdownButtonFormField<String>(
+                        initialValue: deptChoice,
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'Department', isDense: true, border: OutlineInputBorder()),
+                        items: unitItems('Keep existing department', departments),
+                        onChanged: (v) => update(() => deptChoice = v ?? keepValue),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 220,
+                      child: DropdownButtonFormField<String>(
+                        initialValue: desigChoice,
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'Designation', isDense: true, border: OutlineInputBorder()),
+                        items: unitItems('Keep existing designation', designations),
+                        onChanged: (v) => update(() => desigChoice = v ?? keepValue),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 220,
+                      child: DropdownButtonFormField<String>(
+                        initialValue: statusChoice,
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'Employment status', isDense: true, border: OutlineInputBorder()),
+                        items: const [
+                          DropdownMenuItem(value: keepValue, child: Text('Keep existing status')),
+                          DropdownMenuItem(value: 'onboarding', child: Text('onboarding')),
+                          DropdownMenuItem(value: 'active', child: Text('active')),
+                          DropdownMenuItem(value: 'on_leave', child: Text('on_leave')),
+                          DropdownMenuItem(value: 'resigned', child: Text('resigned')),
+                          DropdownMenuItem(value: 'terminated', child: Text('terminated')),
+                        ],
+                        onChanged: (v) => update(() => statusChoice = v ?? keepValue),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final picked = await showDatePicker(
+                          context: ctx,
+                          initialDate: bulkJoiningDate ?? DateTime.now(),
+                          firstDate: DateTime(1980),
+                          lastDate: DateTime(2100),
+                        );
+                        if (picked != null && ctx.mounted) {
+                          update(() => bulkJoiningDate = picked);
+                        }
+                      },
+                      icon: const Icon(Icons.event, size: 18),
+                      label: Text(bulkJoiningDate == null
+                          ? 'Joining date: Keep existing'
+                          : 'Joining: ${bulkJoiningDate!.toIso8601String().substring(0, 10)}'),
+                    ),
+                    if (bulkJoiningDate != null)
+                      IconButton(
+                        tooltip: 'Keep existing joining dates',
+                        onPressed: () => update(() => bulkJoiningDate = null),
+                        icon: const Icon(Icons.close, size: 18),
+                      ),
+                  ]),
+                  const Divider(height: 18),
+                  TextField(
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.search),
+                      labelText: 'Search employee name or ID',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (v) => update(() => query = v.trim().toLowerCase()),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    SizedBox(
+                      width: 170,
+                      child: DropdownButtonFormField<String>(
+                        initialValue: fBranch,
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'Filter branch', isDense: true),
+                        items: [
+                          const DropdownMenuItem(value: 'all', child: Text('All branches')),
+                          const DropdownMenuItem(value: unassignedFilter, child: Text('Not assigned')),
+                          ...branches.map((u) => DropdownMenuItem(value: u['id'].toString(), child: Text(u['name']?.toString() ?? '-', overflow: TextOverflow.ellipsis))),
+                        ],
+                        onChanged: (v) => update(() => fBranch = v ?? 'all'),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 170,
+                      child: DropdownButtonFormField<String>(
+                        initialValue: fDept,
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'Filter dept', isDense: true),
+                        items: [
+                          const DropdownMenuItem(value: 'all', child: Text('All departments')),
+                          const DropdownMenuItem(value: unassignedFilter, child: Text('Not assigned')),
+                          ...departments.map((u) => DropdownMenuItem(value: u['id'].toString(), child: Text(u['name']?.toString() ?? '-', overflow: TextOverflow.ellipsis))),
+                        ],
+                        onChanged: (v) => update(() => fDept = v ?? 'all'),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 170,
+                      child: DropdownButtonFormField<String>(
+                        initialValue: fDesig,
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'Filter designation', isDense: true),
+                        items: [
+                          const DropdownMenuItem(value: 'all', child: Text('All designations')),
+                          const DropdownMenuItem(value: unassignedFilter, child: Text('Not assigned')),
+                          ...designations.map((u) => DropdownMenuItem(value: u['id'].toString(), child: Text(u['name']?.toString() ?? '-', overflow: TextOverflow.ellipsis))),
+                        ],
+                        onChanged: (v) => update(() => fDesig = v ?? 'all'),
+                      ),
+                    ),
+                  ]),
+                  Row(children: [
+                    TextButton(
+                      onPressed: filtered.isEmpty
+                          ? null
+                          : () => update(() => selected.addAll(filtered.map((p) => p['id'].toString()))),
+                      child: Text('Select all filtered (${filtered.length})'),
+                    ),
+                    TextButton(
+                      onPressed: selected.isEmpty ? null : () => update(selected.clear),
+                      child: const Text('Clear'),
+                    ),
+                    const Spacer(),
+                    Text('${selected.length} selected', style: const TextStyle(fontWeight: FontWeight.w700)),
+                  ]),
+                  Expanded(
+                    child: filtered.isEmpty
+                        ? const Center(child: Text('No matching employees'))
+                        : ListView.builder(
+                            itemCount: filtered.length,
+                            itemBuilder: (_, idx) {
+                              final p = filtered[idx];
+                              final id = p['id'].toString();
+                              final rec = p['employee_records'] is Map
+                                  ? p['employee_records'] as Map
+                                  : const <String, dynamic>{};
+                              final code = existingCode(p);
+                              final checked = selected.contains(id);
+                              return Card(
+                                margin: const EdgeInsets.only(bottom: 6),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                  child: Column(children: [
+                                    CheckboxListTile(
+                                      dense: true,
+                                      contentPadding: EdgeInsets.zero,
+                                      value: checked,
+                                      onChanged: (v) => update(() => v == true ? selected.add(id) : selected.remove(id)),
+                                      title: Text('${p['full_name'] ?? 'Employee'}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                                      subtitle: Text(
+                                        'ID: ${code ?? 'Not assigned'} • ${unitName(branches, rec['branch_id'])} • ${unitName(departments, rec['department_id'])} • ${unitName(designations, rec['designation_id'])}',
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    if (checked && code == null)
+                                      Padding(
+                                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                                        child: TextField(
+                                          controller: codeCtrlFor(id),
+                                          decoration: const InputDecoration(
+                                            labelText: 'Employee ID required to save (e.g. EM020)',
+                                            isDense: true,
+                                            border: OutlineInputBorder(),
+                                          ),
+                                        ),
+                                      ),
+                                  ]),
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+              FilledButton.icon(
+                onPressed: selected.isEmpty || !hasAnyChange
+                    ? null
+                    : () => Navigator.pop(ctx, true),
+                icon: const Icon(Icons.done_all, size: 18),
+                label: Text('Apply to ${selected.length} selected'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    if (confirmed != true || !mounted) {
+      smarthrDisposeLater(codeControllers.values.toList());
+      return;
+    }
+
+    String? resolveUnit(String choice, dynamic existing) {
+      if (choice == keepValue) {
+        final s = existing?.toString();
+        return (s == null || s.isEmpty) ? null : s;
+      }
+      return choice.isEmpty ? null : choice;
+    }
+
+    setState(() => loading = true);
+    var saved = 0;
+    var skippedNoId = 0;
+    final errors = <String>[];
+    try {
+      for (final p in eligiblePeople) {
+        final id = p['id'].toString();
+        if (!selected.contains(id)) continue;
+        final rec = p['employee_records'] is Map
+            ? p['employee_records'] as Map
+            : const <String, dynamic>{};
+        final code = existingCode(p) ?? codeControllers[id]?.text.trim() ?? '';
+        if (code.length < 2) {
+          skippedNoId++;
+          continue;
+        }
+        final effectiveStatus = statusChoice == keepValue
+            ? (rec['employment_status']?.toString() ?? 'onboarding')
+            : statusChoice;
+        final effectiveJoining = bulkJoiningDate != null
+            ? bulkJoiningDate!.toIso8601String().substring(0, 10)
+            : rec['joining_date']?.toString();
+        try {
+          await client.rpc('hr_save_employee_assignment', params: {
+            'p_user_id': id,
+            'p_employee_code': code,
+            'p_joining_date': (effectiveJoining == null || effectiveJoining.isEmpty) ? null : effectiveJoining,
+            'p_employment_status': effectiveStatus,
+            'p_branch_id': resolveUnit(branchChoice, rec['branch_id']),
+            'p_department_id': resolveUnit(deptChoice, rec['department_id']),
+            'p_designation_id': resolveUnit(desigChoice, rec['designation_id']),
+          });
+          saved++;
+        } catch (e) {
+          errors.add('${p['full_name'] ?? 'Employee'}: ${smartHrErrorMessage(e)}');
+        }
+      }
+      await load();
+      if (mounted) {
+        final parts = <String>['Updated $saved employee(s)'];
+        if (skippedNoId > 0) parts.add('$skippedNoId skipped (Employee ID required)');
+        if (errors.isNotEmpty) parts.add('${errors.length} failed (${errors.first})');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('${parts.join(' • ')}.')),
+        );
+      }
+    } finally {
+      smarthrDisposeLater(codeControllers.values.toList());
+      if (mounted && loading) setState(() => loading = false);
+    }
+  }
+
   Future<void> bulkWeeklyOffAssignment() async {
     final activePeople = people.where((p) => p['status'] == 'active').toList();
     if (activePeople.isEmpty) return;
@@ -771,7 +1157,10 @@ class _EmployeesPageState extends State<EmployeesPage> {
     final ok = await showDialog<bool>(context: context, builder: (ctx) => StatefulBuilder(
       builder: (ctx, update) => AlertDialog(
         title: const Text('Bulk Weekly Off Assignment'),
-        content: SizedBox(width: 680, height: 560, child: Column(children: [
+        content: SizedBox(
+          width: (MediaQuery.of(ctx).size.width - 64).clamp(260.0, 680.0).toDouble(),
+          height: (MediaQuery.of(ctx).size.height * 0.72).clamp(300.0, 560.0).toDouble(),
+          child: Column(children: [
           TextField(decoration: const InputDecoration(prefixIcon: Icon(Icons.search), labelText: 'Search employee name or ID'),
             onChanged: (v) => update(() => query = v.trim().toLowerCase())),
           const SizedBox(height: 8),
@@ -809,9 +1198,9 @@ class _EmployeesPageState extends State<EmployeesPage> {
         actions: [TextButton(onPressed:saving?null:()=>Navigator.pop(ctx,false), child:const Text('Cancel')),
           FilledButton(onPressed:saving||selected.isEmpty?null:()=>Navigator.pop(ctx,true), child:Text('Save All (${selected.length})'))],
       )));
-    if (ok != true) return;
+    if (ok != true || !mounted) return;
     try {
-      setState(() => saving = true);
+      setState(() => loading = true);
       for (final id in selected) {
         final days = values[id]!.toList()..sort();
         await client.rpc('hr_set_employee_weekly_off', params: {'p_employee_id': id, 'p_weekdays': days});
@@ -825,7 +1214,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Weekly-off update incomplete: ${smartHrErrorMessage(e)}')));
       }
-    } finally { if (mounted) setState(() => saving = false); }
+    } finally { if (mounted) setState(() => loading = false); }
   }
 
   Future<void> configureWeeklyOff(Map<String, dynamic> person) async {
@@ -1109,7 +1498,8 @@ class _EmployeesPageState extends State<EmployeesPage> {
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => HrLettersPage(admin: true, employeeId: person['id'].toString()))), child: const Text('HR Letter History')),
+          if (widget.canManageHrLetters)
+            TextButton(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => HrLettersPage(admin: true, employeeId: person['id'].toString()))), child: const Text('HR Letter History')),
           TextButton.icon(
             onPressed: () async {
               String value(Object? v) => v == null || v.toString().trim().isEmpty
@@ -1233,6 +1623,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
               FilledButton(
                 onPressed: busy ? null : () async {
                   update(() => busy = true);
+                  var personalSaved = false;
                   try {
                     await client.rpc('hr_update_employee_personal_details',
                       params: {
@@ -1240,6 +1631,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
                         for (final key in keys.take(7))
                           'p_$key': controllers[key]!.text.trim(),
                       });
+                    personalSaved = true;
                     await client.rpc('hr_update_employee_bank_details',params:{
                       'p_user_id':userId,
                       for(final key in keys.skip(7)) 'p_$key':controllers[key]!.text.trim(),
@@ -1251,9 +1643,15 @@ class _EmployeesPageState extends State<EmployeesPage> {
                       const SnackBar(content: Text('Employee details updated')));
                     }
                   } catch (e) {
+                    if (personalSaved && mounted) {
+                      await load();
+                    }
                     if (dialogContext.mounted) {
+                      final prefix = personalSaved
+                          ? 'Personal details saved, but bank details failed: '
+                          : 'Update failed: ';
                       ScaffoldMessenger.of(dialogContext)
-                      .showSnackBar(SnackBar(content: Text('Update failed: ${smartHrErrorMessage(e)}')));
+                      .showSnackBar(SnackBar(content: Text('$prefix${smartHrErrorMessage(e)}')));
                     }
                   } finally {
                     if (dialogContext.mounted) update(() => busy = false);
@@ -1304,11 +1702,11 @@ class _EmployeesPageState extends State<EmployeesPage> {
                           ? null
                           : () async {
                               final date = await showDatePicker(
-                                  context: context,
+                                  context: dialogContext,
                                   initialDate: joining ?? DateTime.now(),
                                   firstDate: DateTime(1980),
                                   lastDate: DateTime(2100));
-                              if (date != null) update(() => joining = date);
+                              if (date != null && dialogContext.mounted) update(() => joining = date);
                             },
                       icon: const Icon(Icons.event),
                       label: Text(joining == null
@@ -1319,10 +1717,10 @@ class _EmployeesPageState extends State<EmployeesPage> {
                     onPressed: saving ? null : () async {
                       final now = DateTime.now();
                       final picked = await showDatePicker(
-                        context: context,
+                        context: dialogContext,
                         initialDate: dateOfBirth ?? DateTime(now.year - 25, 1, 1),
                         firstDate: DateTime(1900), lastDate: now);
-                      if (picked != null) update(() => dateOfBirth = picked);
+                      if (picked != null && dialogContext.mounted) update(() => dateOfBirth = picked);
                     },
                     icon: const Icon(Icons.cake_outlined),
                     label: Text(dateOfBirth == null ? 'Select date of birth' :
@@ -1350,7 +1748,15 @@ class _EmployeesPageState extends State<EmployeesPage> {
                   )),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
-                      initialValue: status,
+                      initialValue: const [
+                        'onboarding',
+                        'active',
+                        'on_leave',
+                        'resigned',
+                        'terminated'
+                      ].contains(status)
+                          ? status
+                          : 'onboarding',
                       decoration: const InputDecoration(
                           labelText: 'Employment status',
                           border: OutlineInputBorder()),
@@ -1380,6 +1786,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
                           ? null
                           : () async {
                               update(() => saving = true);
+                              var assignmentSaved = false;
                               try {
                                 if (code.text.trim().length < 2) {
                                   throw Exception('Admin-assigned Employee ID is required (at least 2 characters).');
@@ -1393,6 +1800,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
                                   'p_department_id': (department == null || department!.isEmpty) ? null : department,
                                   'p_designation_id': (designation == null || designation!.isEmpty) ? null : designation,
                                 });
+                                assignmentSaved = true;
                                 if (dateOfBirth != null) {
                                   await client.rpc('hr_set_employee_dob', params: {
                                     'p_user_id': person['id'],
@@ -1404,10 +1812,16 @@ class _EmployeesPageState extends State<EmployeesPage> {
                                 }
                                 await load();
                               } catch (e) {
+                                if (assignmentSaved && mounted) {
+                                  await load();
+                                }
                                 if (dialogContext.mounted) {
+                                  final prefix = assignmentSaved
+                                      ? 'Assignment saved, but date of birth update failed: '
+                                      : 'Save failed: ';
                                   ScaffoldMessenger.of(dialogContext)
                                       .showSnackBar(SnackBar(
-                                          content: Text('Save failed: ${smartHrErrorMessage(e)}')));
+                                          content: Text('$prefix${smartHrErrorMessage(e)}')));
                                 }
                               } finally {
                                 if (dialogContext.mounted) {
@@ -1470,8 +1884,11 @@ class _EmployeesPageState extends State<EmployeesPage> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Employees'), actions: [
+      IconButton(tooltip: 'Bulk employee assignment', icon: const Icon(Icons.group_add_outlined), onPressed: loading ? null : bulkEmployeeAssignment),
       IconButton(tooltip: 'Bulk weekly off assignment', icon: const Icon(Icons.event_repeat), onPressed: loading ? null : bulkWeeklyOffAssignment),
-      IconButton(tooltip: 'Monthly attendance report', icon: const Icon(Icons.assessment_outlined), onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HrAttendanceReportPage()))),
+      IconButton(tooltip: 'Bulk shift assignment', icon: const Icon(Icons.calendar_month_outlined), onPressed: loading ? null : _openBulkShiftAssignment),
+      if (widget.canManageReports)
+        IconButton(tooltip: 'Monthly attendance report', icon: const Icon(Icons.assessment_outlined), onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HrAttendanceReportPage()))),
       IconButton(tooltip: 'Refresh', onPressed: load, icon: const Icon(Icons.refresh)),
     ]),
     body: loading ? const Center(child: CircularProgressIndicator()) : error != null ? Center(child: SelectableText(error!)) : LayoutBuilder(builder: (context, bounds) {
@@ -1486,7 +1903,43 @@ class _EmployeesPageState extends State<EmployeesPage> {
           CorporateMetricItem('Onboarding', '${people.where((p) => p['status'] != 'removed' && (p['employee_records'] is! Map || p['employee_records']['employment_status'] == 'onboarding')).length}', Icons.person_add_alt_1, const Color(0xFFD48A0C)),
           CorporateMetricItem('Removed', '${people.where((p) => p['status'] == 'removed').length}', Icons.person_off_outlined, const Color(0xFF8646CB)),
         ]),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              const Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.bolt_rounded, color: Color(0xFF0756B8)),
+                SizedBox(width: 6),
+                Text('Bulk Actions:', style: TextStyle(fontWeight: FontWeight.w800)),
+              ]),
+              FilledButton.icon(
+                onPressed: bulkEmployeeAssignment,
+                icon: const Icon(Icons.group_add_outlined, size: 18),
+                label: const Text('Bulk assign'),
+              ),
+              OutlinedButton.icon(
+                onPressed: bulkWeeklyOffAssignment,
+                icon: const Icon(Icons.event_repeat, size: 18),
+                label: const Text('Bulk weekly off'),
+              ),
+              OutlinedButton.icon(
+                onPressed: _openBulkShiftAssignment,
+                icon: const Icon(Icons.calendar_month_outlined, size: 18),
+                label: const Text('Bulk shift'),
+              ),
+              if (canRemoveEmployees)
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.push(context, MaterialPageRoute(
+                    builder: (_) => const AdminUsersPage(openCreateOnStart: true),
+                  )).then((_) { if (mounted) load(); }),
+                  icon: const Icon(Icons.person_add_alt_1_outlined, size: 18),
+                  label: const Text('Add HR / Manager'),
+                ),
+            ]),
+          ),
+        ),
+        const SizedBox(height: 12),
         Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('Filters', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
           const SizedBox(height: 12),

@@ -15,6 +15,7 @@ class _HrPayrollAuditPageState extends State<HrPayrollAuditPage> {
   final db = Supabase.instance.client;
   DateTime month = DateTime(DateTime.now().year, DateTime.now().month);
   bool busy = false;
+  int _loadSeq = 0;
   String? error;
   String? runStatus;
   List<Map<String, dynamic>> items = [];
@@ -26,11 +27,14 @@ class _HrPayrollAuditPageState extends State<HrPayrollAuditPage> {
   void initState() { super.initState(); load(); }
 
   Future<void> load() async {
-    setState(() { busy = true; error = null; items = []; runStatus = null; assignedCodes = {}; });
+    final seq = ++_loadSeq;
+    final requestedMonth = monthKey;
+    setState(() { busy = true; error = null; items = []; runStatus = null; assignedCodes = {}; names.clear(); });
     try {
       final runs = await db.from('payroll_runs')
-          .select('id,status,created_at').eq('pay_month', monthKey)
+          .select('id,status,created_at').eq('pay_month', requestedMonth)
           .order('created_at', ascending: false).limit(1);
+      if (!mounted || seq != _loadSeq) return;
       if (runs.isNotEmpty) {
         runStatus = runs.first['status']?.toString();
         final id = runs.first['id'];
@@ -42,6 +46,7 @@ class _HrPayrollAuditPageState extends State<HrPayrollAuditPage> {
           loaded.addAll(List<Map<String, dynamic>>.from(batch));
           if (batch.length < 500) break;
         }
+        if (!mounted || seq != _loadSeq) return;
         items = loaded;
         assignedCodes = await loadAssignedEmployeeCodes(
           db, loaded.map((row) => row['employee_id']?.toString() ?? ''),
@@ -55,8 +60,8 @@ class _HrPayrollAuditPageState extends State<HrPayrollAuditPage> {
         }
         if (batch.length < 500) break;
       }
-    } catch (e) { error = smartHrErrorMessage(e); }
-    if (mounted) setState(() => busy = false);
+    } catch (e) { if (seq == _loadSeq) error = smartHrErrorMessage(e); }
+    if (mounted && seq == _loadSeq) setState(() => busy = false);
   }
 
   List<String> issues(Map<String, dynamic> r) {
@@ -100,10 +105,10 @@ class _HrPayrollAuditPageState extends State<HrPayrollAuditPage> {
           SmartHrReviewMetric(label: 'Run', value: runStatus ?? 'Not generated'),
         ]),
         Row(children: [
-          IconButton(onPressed: () { month = DateTime(month.year, month.month - 1); load(); }, icon: const Icon(Icons.chevron_left)),
+          IconButton(onPressed: busy ? null : () { month = DateTime(month.year, month.month - 1); load(); }, icon: const Icon(Icons.chevron_left)),
           Expanded(child: Text(monthKey.substring(0, 7), textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.titleLarge)),
-          IconButton(onPressed: () { month = DateTime(month.year, month.month + 1); load(); }, icon: const Icon(Icons.chevron_right)),
+          IconButton(onPressed: busy ? null : () { month = DateTime(month.year, month.month + 1); load(); }, icon: const Icon(Icons.chevron_right)),
         ]),
         const SizedBox(height: 8),
         if (busy) const LinearProgressIndicator(),

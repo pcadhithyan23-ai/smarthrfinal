@@ -88,7 +88,81 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
     Align(alignment: Alignment.centerRight, child: FilledButton.icon(onPressed: changingPassword ? null : changePassword,
       icon: changingPassword ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.lock_reset),
       label: Text(changingPassword ? 'Updating...' : 'Update Password'))),
+    const Divider(height: 28),
+    const Text('Account Deletion & Data Removal', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+    const SizedBox(height: 6),
+    const Text(
+      'Submit an administrator request to deactivate your login and remove personal profile data. Statutory payroll records may be retained as required by law.',
+      style: TextStyle(fontSize: 12, color: Color(0xFF637395)),
+    ),
+    const SizedBox(height: 10),
+    Align(
+      alignment: Alignment.centerRight,
+      child: OutlinedButton.icon(
+        onPressed: changingPassword ? null : _requestAccountDeletion,
+        icon: const Icon(Icons.delete_outline, color: Colors.red),
+        label: const Text('Request account deletion', style: TextStyle(color: Colors.red)),
+      ),
+    ),
   ]);
+
+  Future<void> _requestAccountDeletion() async {
+    final user = Supabase.instance.client.auth.currentUser;
+    if (user == null) return;
+    if (profile?['role'] == 'super_admin') {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Super Admin accounts cannot be deleted from profile settings.')),
+        );
+      }
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Request account deletion?'),
+        content: const Text(
+          'This notifies your HR administrator to remove your SmartHr access and delete personal account details. Active payroll or statutory records may be retained as required.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Submit request'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => changingPassword = true);
+    try {
+      final db = Supabase.instance.client;
+      final t = await db.from('helpdesk_tickets').insert({
+        'employee_id': user.id,
+        'subject': 'Account deletion request',
+        'category': 'HR Query',
+        'priority': 'High',
+      }).select('id').single();
+      await db.from('helpdesk_messages').insert({
+        'ticket_id': t['id'],
+        'body': 'User requested account deletion and personal data removal via My Profile.',
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Account deletion request submitted to your HR administrator.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Unable to submit request: ${smartHrErrorMessage(e)}')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => changingPassword = false);
+    }
+  }
 
   Widget _attendanceTile(String title, String value, IconData icon, Color color, double width) => SizedBox(
     width: width, child: Container(padding: const EdgeInsets.all(12),
@@ -158,7 +232,7 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
         final last = end.isAfter(now) ? now : end;
         while (!day.isAfter(last)) {
           approvedDays.add(date(day));
-          day = day.add(const Duration(days: 1));
+          day = DateTime(day.year, day.month, day.day + 1);
         }
       }
       if (mounted) {
@@ -464,7 +538,11 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
   Future<void> viewDocument(String path) async {
     try {
       final url = await Supabase.instance.client.storage.from('employee-private-documents').createSignedUrl(path, 60);
-      if (!await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication)) throw Exception('Unable to open document');
+      final uri = Uri.tryParse(url);
+      if (uri == null || !uri.isScheme('https') ||
+          !await launchUrl(uri, mode: LaunchMode.externalApplication)) {
+        throw Exception('Unable to open document');
+      }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Open failed: ${smartHrErrorMessage(e)}')));
     }
