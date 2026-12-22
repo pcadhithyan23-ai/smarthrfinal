@@ -97,7 +97,8 @@ String smartHrErrorMessage(Object? error) {
       raw.contains('smtp') ||
       raw.contains('535 ') ||
       raw.contains('authentication failed') ||
-      raw.contains('template')) {
+      raw.contains('email template') ||
+      raw.contains('mail template')) {
     return 'Unable to send email. Verify Custom SMTP host, port, sender Gmail, 16-digit App Password (without spaces), and email template.';
   }
   if (raw.contains('email_address_invalid')) {

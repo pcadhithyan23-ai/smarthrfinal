@@ -53,17 +53,21 @@ class _HrDailyAttendanceDetailsPageState extends State<HrDailyAttendanceDetailsP
     setState(() { loading = true; error = null; });
     try {
       final selected = DateTime(date.year, date.month, date.day);
+      final previousDay = DateTime(date.year, date.month, date.day - 1);
       final day = ymd(selected);
+      final previousKey = ymd(previousDay);
       final next = selected.add(const Duration(days: 1));
       final fetched = await Future.wait<List<Map<String, dynamic>>>([
         pages('profiles', 'id,full_name,status', (q) => q.eq('status', 'active'), 'id'),
         pages('attendance_sessions', 'user_id,clock_in',
             (q) => q.gte('clock_in', selected.toUtc().toIso8601String())
                 .lt('clock_in', next.toUtc().toIso8601String()), 'clock_in'),
-        pages('leave_requests', 'employee_id',
-            (q) => q.eq('status', 'approved').lte('start_date', day).gte('end_date', day), 'employee_id'),
+        pages('leave_requests', 'employee_id,day_fraction,half_day_period',
+            (q) => q.eq('status', 'approved').lte('start_date', day).gte('end_date', day), 'employee_id')
+            .catchError((_) => pages('leave_requests', 'employee_id',
+                (q) => q.eq('status', 'approved').lte('start_date', day).gte('end_date', day), 'employee_id')),
         pages('shift_assignments', 'employee_id,work_date,shift_templates(start_time,end_time)',
-            (q) => q.eq('work_date', day), 'employee_id'),
+            (q) => q.gte('work_date', previousKey).lte('work_date', day), 'employee_id'),
         pages('employee_records', 'user_id,employee_code,branch_id,department_id', (q) => q, 'user_id'),
         pages('branches', 'id,name', (q) => q, 'id'),
         pages('departments', 'id,name', (q) => q, 'id'),
@@ -74,7 +78,7 @@ class _HrDailyAttendanceDetailsPageState extends State<HrDailyAttendanceDetailsP
       final profiles = fetched[0];
       final sessions = fetched[1];
       final leaves = fetched[2];
-      final shifts = <Map<String, dynamic>>[...fetched[3]];
+      final allShifts = <Map<String, dynamic>>[...fetched[3]];
       final records = fetched[4];
       final branchRows = fetched[5];
       final deptRows = fetched[6];
@@ -83,16 +87,36 @@ class _HrDailyAttendanceDetailsPageState extends State<HrDailyAttendanceDetailsP
       final activeIds = profiles.map((p) => p['id'].toString()).toSet();
       // Recurring shifts (no expiry) use the shared effective-shift resolution.
       final schedule = await smarthrFillRecurringShifts(
-        db, shifts, from: selected, to: selected, employeeIds: activeIds,
+        db, allShifts, from: previousDay, to: selected, employeeIds: activeIds,
       );
+      final shifts = allShifts.where((s) => (s['work_date']?.toString() ?? '').startsWith(day)).toList();
+      final previousShifts = allShifts.where((s) => (s['work_date']?.toString() ?? '').startsWith(previousKey)).toList();
+      final byPreviousShift = <String, Map<String, dynamic>>{
+        for (final s in previousShifts) s['employee_id'].toString(): s,
+      };
       final branchLabels = {for (final r in branchRows) r['id'].toString(): (r['name'] ?? 'Unnamed').toString()};
       final deptLabels = {for (final r in deptRows) r['id'].toString(): (r['name'] ?? 'Unnamed').toString()};
       final departments = {for (final r in records) r['user_id'].toString(): r['department_id']?.toString()};
       final assignedCodes = {for (final r in records) r['user_id'].toString(): (r['employee_code']?.toString().trim() ?? '')};
-      final punched = {
-        ...sessions.map((r) => r['user_id']?.toString()).whereType<String>(),
+      final punched = <String>{
         ...approvedOt.map((r) => r['employee_id']?.toString()).whereType<String>(),
       };
+      for (final r in sessions) {
+        final uid = r['user_id']?.toString();
+        if (uid == null) continue;
+        final prevTpl = byPreviousShift[uid]?['shift_templates'];
+        if (prevTpl is Map && smarthrIsOvernight(prevTpl['start_time'], prevTpl['end_time'])) {
+          final prevEnd = smarthrShiftEnd(previousDay, prevTpl['start_time'], prevTpl['end_time']);
+          if (prevEnd != null) {
+            final cutoff = smarthrIs24HourShift(prevTpl['start_time'], prevTpl['end_time'])
+                ? prevEnd.subtract(const Duration(hours: 2))
+                : prevEnd;
+            final clockIn = DateTime.tryParse(r['clock_in']?.toString() ?? '')?.toLocal();
+            if (clockIn != null && clockIn.isBefore(cutoff)) continue;
+          }
+        }
+        punched.add(uid);
+      }
       final onLeave = leaves.map((r) => r['employee_id']?.toString()).whereType<String>().toSet();
       final branches = <String, String?>{
         for (final r in records) r['user_id'].toString(): r['branch_id']?.toString(),
@@ -140,6 +164,12 @@ class _HrDailyAttendanceDetailsPageState extends State<HrDailyAttendanceDetailsP
         rows = items;
         branchNames = branchLabels;
         departmentNames = deptLabels;
+        if (branchFilter != 'all' && branchFilter.isNotEmpty && !branchLabels.containsKey(branchFilter)) {
+          branchFilter = 'all';
+        }
+        if (departmentFilter != 'all' && departmentFilter.isNotEmpty && !deptLabels.containsKey(departmentFilter)) {
+          departmentFilter = 'all';
+        }
       });
       }
     } catch (e) {

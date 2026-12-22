@@ -229,6 +229,7 @@ class _BulkEmployeeAssignmentPageState
     final succeededIds = <String>{};
     try {
       for (final p in targets) {
+        if (!mounted) break;
         final id = p['id'].toString();
         final rec = p['employee_records'] is Map
             ? Map<String, dynamic>.from(p['employee_records'] as Map)

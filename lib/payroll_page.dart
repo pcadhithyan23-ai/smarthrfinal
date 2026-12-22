@@ -349,12 +349,33 @@ class _PayrollPageState extends State<PayrollPage> {
       if (!widget.admin) {
         runsQuery = runsQuery.eq('status', 'approved');
       }
+      Future<List<Map<String, dynamic>>> loadEmployees() async {
+        if (!widget.admin) {
+          final rows = await db.from('profiles').select('id,full_name').eq('id', uid!);
+          return List<Map<String, dynamic>>.from(rows);
+        }
+        final allProfiles = <Map<String, dynamic>>[];
+        const pageSize = 500;
+        for (var offset = 0; ; offset += pageSize) {
+          final batch = await db
+              .from('profiles')
+              .select('id,full_name')
+              .eq('status', 'active')
+              .order('full_name')
+              .order('id')
+              .range(offset, offset + pageSize - 1);
+          if (!mounted || request != _loadSequence) return allProfiles;
+          allProfiles.addAll(List<Map<String, dynamic>>.from(batch));
+          if (batch.length < pageSize) break;
+        }
+        return allProfiles;
+      }
+
       final initial = await Future.wait([
         runsQuery.order('pay_month', ascending: false).limit(36),
-        widget.admin
-            ? db.from('profiles').select('id,full_name').eq('status','active').order('full_name').limit(500)
-            : db.from('profiles').select('id,full_name').eq('id', uid!),
+        loadEmployees(),
       ]);
+      if (!mounted || request != _loadSequence) return;
       final r = initial[0];
       final e = List<Map<String,dynamic>>.from(initial[1]);
       var effectiveDate = month;
@@ -378,19 +399,27 @@ class _PayrollPageState extends State<PayrollPage> {
       final id = monthRuns.any((run) => run['id'].toString() == requestedRun)
           ? requestedRun
           : (monthRuns.isEmpty ? null : monthRuns.first['id'].toString());
-      final rawItems = id == null
-          ? <Map<String, dynamic>>[]
-          : await (() {
-              var itemsQuery = db
-                  .from('payroll_items')
-                  .select('id,employee_id,basic,hra,allowances,deductions,bonus,incentive,arrears,overtime_pay,gross,net,approved_overtime_minutes,attended_days,expected_work_days,attendance_prorated,advance_deduction,loan_deduction,pf_deduction,esi_deduction,pt_deduction,tds_deduction,other_deduction,employer_esi_contribution')
-                  .eq('run_id', id);
-              if (!widget.admin) {
-                itemsQuery = itemsQuery.eq('employee_id', uid!);
-              }
-              return itemsQuery.order('employee_id');
-            })();
-      var i = List<Map<String, dynamic>>.from(rawItems);
+      final rawItems = <Map<String, dynamic>>[];
+      if (id != null) {
+        const pageSize = 500;
+        for (var offset = 0; ; offset += pageSize) {
+          var itemsQuery = db
+              .from('payroll_items')
+              .select('id,employee_id,basic,hra,allowances,deductions,bonus,incentive,arrears,overtime_pay,gross,net,approved_overtime_minutes,attended_days,expected_work_days,attendance_prorated,advance_deduction,loan_deduction,pf_deduction,esi_deduction,pt_deduction,tds_deduction,other_deduction,employer_esi_contribution')
+              .eq('run_id', id);
+          if (!widget.admin) {
+            itemsQuery = itemsQuery.eq('employee_id', uid!);
+          }
+          final batch = await itemsQuery
+              .order('employee_id')
+              .order('id')
+              .range(offset, offset + pageSize - 1);
+          if (!mounted || request != _loadSequence) return;
+          rawItems.addAll(List<Map<String, dynamic>>.from(batch));
+          if (batch.length < pageSize) break;
+        }
+      }
+      var i = rawItems;
       if (i.isNotEmpty) {
         if (widget.admin) {
           try {
@@ -450,7 +479,7 @@ class _PayrollPageState extends State<PayrollPage> {
       if (widget.admin) checkMonthUnlock(),
     ]);
   }
-  @override void initState(){super.initState();load();checkMonthUnlock();}
+  @override void initState(){super.initState();load();if(widget.admin)checkMonthUnlock();}
   @override void dispose(){_registerHorizontalController.dispose();super.dispose();}
   double numValue(dynamic v)=>double.tryParse('$v')??0;
   String money(dynamic v)=>'₹${numValue(v).toStringAsFixed(2)}';
@@ -1092,7 +1121,8 @@ class _PayrollPageState extends State<PayrollPage> {
         if (deductions > gross) {
           issues.add('$name: deductions exceed gross salary.');
         }
-        if ((gross - deductions - net).abs() > 0.02) {
+        final expectedNet = gross > deductions ? gross - deductions : 0.0;
+        if ((expectedNet - net).abs() > 0.02) {
           issues.add('$name: gross minus deductions does not match net.');
         }
         if (gross == 0) {
@@ -1376,7 +1406,12 @@ class _PayrollPageState extends State<PayrollPage> {
             ],
           ],
           rows: [for (var j = 0; j < visible.length; j++) DataRow(
-            color: WidgetStateProperty.all(j.isEven ? Colors.white : const Color(0xFFF1F6FD)),
+            color: WidgetStateProperty.resolveWith((states) {
+              if (states.contains(WidgetState.hovered)) {
+                return const Color(0xFFE8F1FF);
+              }
+              return j.isEven ? Colors.white : const Color(0xFFF6F9FF);
+            }),
             onSelectChanged: (_) => showPayslipBreakdown(visible[j]),
             cells: [
               for (var c = 0; c < _registerHeaders.length; c++) ...[
@@ -1658,8 +1693,12 @@ class _PayrollPageState extends State<PayrollPage> {
       )
     else if(widget.admin && runs.any((r) => r['pay_month'].toString().startsWith(selectedMonthKey.substring(0, 7))))
       DropdownButtonFormField<String>(
-        key: ValueKey('run-$selectedMonthKey-$selectedRun'),
-        initialValue: selectedRun,
+        key: ValueKey('run-$selectedMonthKey-$selectedRun-${runs.length}'),
+        initialValue: runs
+                .where((r) => r['pay_month'].toString().startsWith(selectedMonthKey.substring(0, 7)))
+                .any((r) => r['id'].toString() == selectedRun)
+            ? selectedRun
+            : null,
         decoration: const InputDecoration(labelText: 'Payroll run'),
         items: runs.where((r) => r['pay_month'].toString().startsWith(selectedMonthKey.substring(0, 7)))
             .map((r) => DropdownMenuItem<String>(
@@ -1683,7 +1722,7 @@ class _PayrollPageState extends State<PayrollPage> {
       )),
     ])),
     if(widget.admin && selectedRun!=null && selectedStatus=='approved')
-      Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: OutlinedButton.icon(icon: const Icon(Icons.payments_outlined), label: const Text('Salary payment management'), onPressed: busy ? null : () async { final user=db.auth.currentUser; if(user==null)return; try { final p=await db.from('profiles').select('role,status').eq('id',user.id).single(); if(!context.mounted)return; if(p['role']=='super_admin' && p['status']=='active') Navigator.push(context, MaterialPageRoute(builder:(_)=>PayrollPaymentPage(runId:selectedRun!))); } catch (_) { if(context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Unable to open payment management.'))); } })),
+      Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: OutlinedButton.icon(icon: const Icon(Icons.payments_outlined), label: const Text('Salary payment management'), onPressed: busy ? null : () async { final runId = selectedRun; if (runId == null) return; final user=db.auth.currentUser; if(user==null)return; try { final p=await db.from('profiles').select('role,status').eq('id',user.id).single(); if(!context.mounted)return; if(p['role']=='super_admin' && p['status']=='active') Navigator.push(context, MaterialPageRoute(builder:(_)=>PayrollPaymentPage(runId:runId))); } catch (_) { if(context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Unable to open payment management.'))); } })),
     if(widget.admin && widget.canDistributeSalary && selectedRun != null && selectedStatus == 'approved')
       Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: OutlinedButton.icon(
         onPressed: busy ? null : () async {
@@ -1744,12 +1783,14 @@ class _PayrollPageState extends State<PayrollPage> {
       // Refresh the selected run before approval to avoid approving a stale view.
       // Server-side payroll_approve must still enforce authorization and locking.
       final runId = selectedRun;
-      if (runId == null) return;
+      if (runId == null || busy) return;
+      if (mounted) setState(() => busy = true);
       try {
         final latestRun = await db.from('payroll_runs')
-            .select('status').eq('id', runId).single();
+            .select('status,pay_month').eq('id', runId).single();
         if (!context.mounted) return;
         if (latestRun['status'] != 'draft') {
+          if (mounted) setState(() => busy = false);
           await load();
           if (!context.mounted) return;
           ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
@@ -1763,15 +1804,19 @@ class _PayrollPageState extends State<PayrollPage> {
         // Always review the freshly fetched payroll, not the old UI snapshot.
         var refreshedItems = List<Map<String, dynamic>>.from(latestItems);
         try {
-          final runMonth = month;
+          final runMonth = DateTime.tryParse('${latestRun['pay_month'] ?? ''}') ?? month;
           final key = '${runMonth.year}-${runMonth.month.toString().padLeft(2, '0')}-01';
           final lop = await _loadLopDays(key);
           refreshedItems = _attachLopDays(refreshedItems, lop);
           refreshedItems = await _attachFixedAndLopAmounts(refreshedItems, key);
         } catch (_) {}
         if (!mounted) return;
-        setState(() => items = refreshedItems);
+        setState(() {
+          items = refreshedItems;
+          busy = false;
+        });
       } catch (e) {
+        if (mounted) setState(() => busy = false);
         if (!context.mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text('Could not refresh payroll for approval: ${smartHrErrorMessage(e)}')));

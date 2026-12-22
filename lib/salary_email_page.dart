@@ -37,7 +37,19 @@ class _SalaryEmailPageState extends State<SalaryEmailPage> {
       if(mounted) setState(() { rows=enriched; configured=data['configured']==true; loaded=true; });
     } catch (_) {
       try {
-        final items = await db.from('payroll_items').select('*').eq('run_id', runId).order('id').limit(10000);
+        final items = <Map<String, dynamic>>[];
+        const pageSize = 500;
+        for (var offset = 0; ; offset += pageSize) {
+          final batch = await db
+              .from('payroll_items')
+              .select('*')
+              .eq('run_id', runId)
+              .order('id')
+              .range(offset, offset + pageSize - 1);
+          if (!mounted) return;
+          items.addAll(List<Map<String, dynamic>>.from(batch));
+          if (batch.length < pageSize) break;
+        }
         final empIds = items.map((e) => '${e['employee_id'] ?? ''}').where((s) => s.isNotEmpty).toSet().toList();
         final names = <String, String>{};
         final codes = <String, dynamic>{};

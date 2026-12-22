@@ -328,7 +328,10 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
-                    initialValue: accountStatus,
+                    initialValue: const ['active', 'pending'].contains(accountStatus)
+                        ? accountStatus
+                        : 'active',
+                    isExpanded: true,
                     decoration: const InputDecoration(
                       labelText: 'Account status',
                       prefixIcon: Icon(Icons.verified_user_outlined),
@@ -507,8 +510,15 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     if (saving) return;
     final userId = row['id']?.toString() ?? '';
     final existingCustom = userModulesMap[userId];
-    String role = row['role']?.toString() ?? 'employee';
-    String status = row['status']?.toString() ?? 'pending';
+    final isRemoved = row['status']?.toString() == 'removed';
+    String role = const ['employee', 'manager', 'hr', 'super_admin']
+            .contains(row['role']?.toString())
+        ? row['role'].toString()
+        : 'employee';
+    String status = const ['pending', 'active', 'inactive']
+            .contains(row['status']?.toString())
+        ? row['status'].toString()
+        : (isRemoved ? 'removed' : 'inactive');
     final selectedModules = (existingCustom ?? defaultModulesForRole(role)).toSet();
     bool customized = existingCustom != null;
     final userName = (row['full_name']?.toString().trim().isNotEmpty ?? false)
@@ -529,6 +539,7 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
             children: [
               DropdownButtonFormField<String>(
                 initialValue: role,
+                isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Role'),
                 items: const ['employee', 'manager', 'hr', 'super_admin']
                     .map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
@@ -548,11 +559,23 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
                 initialValue: status,
+                isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Account status'),
-                items: const ['pending', 'active', 'inactive']
-                    .map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
+                items: [
+                  if (isRemoved) 'removed',
+                  'pending',
+                  'active',
+                  'inactive',
+                ].map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
                 onChanged: (v) { if (v != null) update(() => status = v); },
               ),
+              if (isRemoved) ...[
+                const SizedBox(height: 8),
+                const Text(
+                  'This employee was removed. Select active or inactive only if restoring access.',
+                  style: TextStyle(fontSize: 12, color: Color(0xFFB91C1C)),
+                ),
+              ],
               _buildModuleSelector(
                 role: role,
                 selectedModules: selectedModules,
@@ -571,7 +594,8 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
           TextButton(onPressed: () => Navigator.pop(ctx),
               child: const Text('Cancel')),
           FilledButton(
-            onPressed: (role == 'hr' || role == 'manager') && selectedModules.isEmpty
+            onPressed: status == 'removed' ||
+                    ((role == 'hr' || role == 'manager') && selectedModules.isEmpty)
                 ? null
                 : () => Navigator.pop(ctx, {
                     'role': role,
@@ -605,7 +629,7 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
             !oldMods.containsAll(newMods))
         : (oldMods != null);
     if (!roleOrStatusChanged && !modulesChanged) return;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showSmartHrGlassDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const SmartHrDialogHeader(
@@ -724,7 +748,7 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     if (saving || row['status'] != 'pending') return;
     final name = (row['full_name']?.toString().trim().isNotEmpty ?? false)
         ? row['full_name'].toString() : 'Unnamed employee';
-    final approved = await showDialog<bool>(
+    final approved = await showSmartHrGlassDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const SmartHrDialogHeader(
@@ -793,7 +817,7 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     if (saving || row['status'] != 'pending') return;
     final displayName = (row['full_name']?.toString().trim().isNotEmpty ?? false)
         ? row['full_name'].toString() : 'Unnamed employee';
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showSmartHrGlassDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: SmartHrDialogHeader(
@@ -887,6 +911,11 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
         fg = const Color(0xFFB91C1C);
         label = 'INACTIVE';
         break;
+      case 'removed':
+        bg = const Color(0xFFFEE2E2);
+        fg = const Color(0xFF991B1B);
+        label = 'REMOVED';
+        break;
       default:
         bg = const Color(0xFFFFFBEB);
         fg = const Color(0xFFB45309);
@@ -938,11 +967,13 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     final Color avatarBg = switch (status) {
       'active' => const Color(0xFFD1FAE5),
       'inactive' => const Color(0xFFF1F5F9),
+      'removed' => const Color(0xFFFEE2E2),
       _ => const Color(0xFFFEF3C7),
     };
     final Color avatarFg = switch (status) {
       'active' => const Color(0xFF047857),
       'inactive' => const Color(0xFF64748B),
+      'removed' => const Color(0xFF991B1B),
       _ => const Color(0xFFB45309),
     };
 
@@ -1255,7 +1286,7 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
           ],
         ),
         body: loading && users.isEmpty
-            ? const Center(child: CircularProgressIndicator())
+            ? const SmartHrSkeletonLoader.page(rows: 6)
             : error != null
                 ? Center(
                     child: Padding(

@@ -93,10 +93,37 @@ class _AttendanceCorrectionsPageState extends State<AttendanceCorrectionsPage> {
         }
         employeeNames = names;
       }
-      if (mounted) setState(() { requests = List<Map<String,dynamic>>.from(result); sessions = List<Map<String,dynamic>>.from(own); message = null; });
+      if (mounted) {
+        setState(() {
+          requests = List<Map<String,dynamic>>.from(result);
+          sessions = List<Map<String,dynamic>>.from(own);
+          if (selectedSession != null && !_daySessions.any((s) => s['id']?.toString() == selectedSession)) {
+            selectedSession = null;
+            start = null;
+            end = null;
+            punchTime = null;
+            outNextDay = false;
+            _sessionResetKey++;
+          }
+          message = null;
+        });
+      }
     } catch (e) { if (mounted) setState(() => message = 'Unable to load: ${smartHrErrorMessage(e)}'); }
     finally { if (mounted) setState(() => busy = false); }
   }
+
+  List<Map<String, dynamic>> get _daySessions => sessions.where((session) {
+    if (selectedDay == null) return false;
+    final date = DateTime.tryParse(session['clock_in'].toString())?.toLocal();
+    final sameDay = date != null &&
+        date.year == selectedDay!.year &&
+        date.month == selectedDay!.month &&
+        date.day == selectedDay!.day;
+    return sameDay &&
+        (correctionType == 'missing_out'
+            ? session['clock_out'] == null
+            : session['clock_out'] != null);
+  }).toList();
 
   void _setSelectedDay(DateTime date) {
     final normalized = DateTime(date.year, date.month, date.day);
@@ -171,7 +198,9 @@ class _AttendanceCorrectionsPageState extends State<AttendanceCorrectionsPage> {
       if (isStart) {
         start = DateTime(day.year, day.month, day.day, time.hour, time.minute);
         if (end != null) {
-          end = _computedEnd(start, end);
+          final sameDayEnd = DateTime(day.year, day.month, day.day, end!.hour, end!.minute);
+          outNextDay = !sameDayEnd.isAfter(start!);
+          end = outNextDay ? sameDayEnd.add(const Duration(days: 1)) : sameDayEnd;
         }
       } else {
         final targetDay = outNextDay ? day.add(const Duration(days: 1)) : day;
@@ -284,18 +313,7 @@ class _AttendanceCorrectionsPageState extends State<AttendanceCorrectionsPage> {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final yesterday = today.subtract(const Duration(days: 1));
-    final daySessions = sessions.where((session) {
-      if (selectedDay == null) return false;
-      final date = DateTime.tryParse(session['clock_in'].toString())?.toLocal();
-      final sameDay = date != null &&
-          date.year == selectedDay!.year &&
-          date.month == selectedDay!.month &&
-          date.day == selectedDay!.day;
-      return sameDay &&
-          (correctionType == 'missing_out'
-              ? session['clock_out'] == null
-              : session['clock_out'] != null);
-    }).toList();
+    final daySessions = _daySessions;
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Wrap(

@@ -34,7 +34,8 @@ class _HrCompOffBalanceOverviewPageState extends State<HrCompOffBalanceOverviewP
     } finally { if (mounted) setState(() => loading = false); }
   }
 
-  double amount(Map<String, dynamic> r, String key) => (r[key] as num?)?.toDouble() ?? 0;
+  double amount(Map<String, dynamic> r, String key) =>
+      (num.tryParse('${r[key] ?? 0}') ?? 0).toDouble();
   List<Map<String, dynamic>> get filtered {
     final q = searchController.text.trim().toLowerCase();
     if (q.isEmpty) return rows;

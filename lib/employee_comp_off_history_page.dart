@@ -34,7 +34,7 @@ class _EmployeeCompOffHistoryPageState extends State<EmployeeCompOffHistoryPage>
       ]);
       if (!mounted) return;
       setState(() {
-        balance = (values[0] as num?)?.toDouble() ?? 0;
+        balance = (num.tryParse('${values[0] ?? 0}') ?? 0).toDouble();
         entries = List<Map<String, dynamic>>.from(values[1] as List);
       });
     } catch (e) {
@@ -44,10 +44,10 @@ class _EmployeeCompOffHistoryPageState extends State<EmployeeCompOffHistoryPage>
     }
   }
 
-  double get credits => entries.where((e) => ((e['days'] as num?)?.toDouble() ?? 0) > 0)
-      .fold<double>(0, (sum, e) => sum + ((e['days'] as num?)?.toDouble() ?? 0));
+  double get credits => entries.where((e) => (num.tryParse('${e['days'] ?? 0}') ?? 0) > 0)
+      .fold<double>(0, (sum, e) => sum + (num.tryParse('${e['days'] ?? 0}') ?? 0).toDouble());
   double get used => entries.where((e) => e['event_type'] == 'Used')
-      .fold<double>(0, (sum, e) => sum + ((e['days'] as num?)?.toDouble() ?? 0).abs());
+      .fold<double>(0, (sum, e) => sum + (num.tryParse('${e['days'] ?? 0}') ?? 0).toDouble().abs());
 
   @override
   Widget build(BuildContext context) {

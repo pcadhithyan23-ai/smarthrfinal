@@ -43,6 +43,7 @@ class _HrPayrollAuditPageState extends State<HrPayrollAuditPage> {
           final batch = await db.from('payroll_items')
               .select('employee_id,basic,hra,allowances,deductions,bonus,incentive,arrears,overtime_pay,gross,net,attended_days,expected_work_days,attendance_prorated,approved_overtime_minutes')
               .eq('run_id', id).order('employee_id').range(offset, offset + 499);
+          if (!mounted || seq != _loadSeq) return;
           loaded.addAll(List<Map<String, dynamic>>.from(batch));
           if (batch.length < 500) break;
         }
@@ -55,6 +56,7 @@ class _HrPayrollAuditPageState extends State<HrPayrollAuditPage> {
       for (var offset = 0; ; offset += 500) {
         final batch = await db.from('profiles')
             .select('id,full_name').order('id').range(offset, offset + 499);
+        if (!mounted || seq != _loadSeq) return;
         for (final r in batch) {
           names[r['id'].toString()] = (r['full_name'] ?? 'Employee').toString();
         }

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'extra_payment_pdf.dart';
 import 'smarthr_error_messages.dart';
+import 'smarthr_theme.dart';
 
 class AdvancedPayrollPage extends StatefulWidget {
   const AdvancedPayrollPage({super.key, required this.admin, required this.kind, this.embedded = false});
@@ -24,9 +25,24 @@ class _AdvancedPayrollPageState extends State<AdvancedPayrollPage> {
   final Map<String,String> branchLabels = {};
   final Map<String,String> departmentLabels = {};
   @override void initState(){super.initState();load();}
-  Future<void> load() async {if(!mounted)return;setState(()=>busy=true);try {
-    final q=db.from('payroll_extra_payments').select();
-    final dataFuture=(widget.kind=='Payment History'?q:q.eq('kind',widget.kind)).order('created_at',ascending:false);
+  Future<void> load() async {
+    if (!mounted) return;
+    final uid = db.auth.currentUser?.id;
+    if (!widget.admin && uid == null) {
+      setState(() {
+        busy = false;
+        rows = [];
+      });
+      return;
+    }
+    setState(() => busy = true);
+    try {
+      var q = db.from('payroll_extra_payments').select();
+      if (!widget.admin) {
+        q = q.eq('employee_id', uid!);
+      }
+      final dataFuture = (widget.kind == 'Payment History' ? q : q.eq('kind', widget.kind))
+          .order('created_at', ascending: false);
     final peopleFuture=widget.admin
         ? db.from('profiles').select('id,full_name').eq('status','active').order('full_name')
             .then((v)=>List<Map<String,dynamic>>.from(v))
@@ -87,7 +103,7 @@ class _AdvancedPayrollPageState extends State<AdvancedPayrollPage> {
           TextField(controller:reason,maxLength:500,decoration:const InputDecoration(labelText:'Reason / type *',helperText:'Minimum 1 character required')),
           const SizedBox(height:10),
           Row(children:[
-            Expanded(child:DropdownButtonFormField<String>(initialValue:mode,decoration:const InputDecoration(labelText:'Payment mode'),items:const ['Separate','With salary'].map((v)=>DropdownMenuItem(value:v,child:Text(v))).toList(),onChanged:(v){if(v!=null)refresh(()=>mode=v);})),
+            Expanded(child:DropdownButtonFormField<String>(initialValue:mode,isExpanded:true,decoration:const InputDecoration(labelText:'Payment mode'),items:const ['Separate','With salary'].map((v)=>DropdownMenuItem(value:v,child:Text(v))).toList(),onChanged:(v){if(v!=null)refresh(()=>mode=v);})),
             const SizedBox(width:10),
             Expanded(child:OutlinedButton.icon(icon:const Icon(Icons.calendar_month_outlined,size:18),onPressed:()async{final d=await showDatePicker(context:ctx,initialDate:period,firstDate:DateTime(2020),lastDate:DateTime(2100));if(d!=null&&ctx.mounted)refresh(()=>period=d);},label:Text('Period: ${period.year}-${period.month.toString().padLeft(2,'0')}'))),
           ]),
@@ -140,13 +156,27 @@ class _AdvancedPayrollPageState extends State<AdvancedPayrollPage> {
     final targets=selectedRows;
     if(targets.isEmpty)return;
     await run(() async {
+      var ok=0;
+      var failed=0;
       for(final row in targets) {
-        await db.rpc('extra_action',params:{
-          'p_id':row['id'], 'p_action':verb,
-          'p_reference':verb=='pay'?'HR payment confirmation':null,
-        });
+        if(!mounted)break;
+        try {
+          await db.rpc('extra_action',params:{
+            'p_id':row['id'], 'p_action':verb,
+            'p_reference':verb=='pay'?'HR payment confirmation':null,
+          });
+          ok++;
+        } catch (_) {
+          failed++;
+        }
       }
-      if(mounted)setState(()=>selected.clear());
+      if(!mounted)return;
+      setState(()=>selected.clear());
+      if (failed > 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$ok updated, $failed failed. Please refresh and retry failed items.')),
+        );
+      }
     });
   }
   Future<void> pdf(Map<String,dynamic> r) async {try{await shareExtraPaymentPdf(r);}catch(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Unable to download payment slip.')));}}
@@ -155,6 +185,7 @@ class _AdvancedPayrollPageState extends State<AdvancedPayrollPage> {
   appBar:widget.embedded?null:AppBar(title:Text(widget.kind),actions:[IconButton(onPressed:busy?null:load,icon:const Icon(Icons.refresh))]),
   floatingActionButton:widget.admin&&widget.kind!='Payment History'?FloatingActionButton(onPressed:busy?null:create,child:const Icon(Icons.add)):null,
   body:ListView(padding:const EdgeInsets.all(16),children:[
+    if(!widget.embedded)...[SmartHrSectionHeader(title:widget.kind,subtitle:widget.admin?'Manage approvals, payroll linking and payouts':'Track your bonus, incentive and reimbursement records',icon:Icons.account_balance_wallet_outlined),const SizedBox(height:12)],
     if(busy)const LinearProgressIndicator(),if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),
     CorporateMetricStrip(items:[CorporateMetricItem('Total records','${rows.length}',Icons.receipt_long,Colors.blue),CorporateMetricItem('Pending','${rows.where((r)=>r['status']=='Pending').length}',Icons.schedule,Colors.orange),CorporateMetricItem('Paid','${rows.where((r)=>r['status']=='Paid').length}',Icons.check_circle,Colors.green)]),
     const SizedBox(height:16),TextField(decoration:const InputDecoration(prefixIcon:Icon(Icons.search),labelText:'Search employee or payment'),onChanged:(v)=>setState(()=>search=v.toLowerCase())),
@@ -175,7 +206,7 @@ class _AdvancedPayrollPageState extends State<AdvancedPayrollPage> {
       ]),
       const SizedBox(height:8),
     ],
-    if(visible.isEmpty&&!busy)const Text('No payments found.'),
+    if(visible.isEmpty&&!busy)const SmartHrEmptyCard(icon:Icons.receipt_long_outlined,title:'No payments found',subtitle:'Approved or pending extra payments will appear here.'),
     for(final r in visible) Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
       Row(children:[
         if(widget.admin && ['Pending','Approved'].contains(r['status'])) Checkbox(

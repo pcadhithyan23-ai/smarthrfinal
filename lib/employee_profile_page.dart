@@ -286,6 +286,8 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
   String? branchName;
   String? departmentName;
   String? designationName;
+  Future<String>? _photoFuture;
+  String? _photoFuturePath;
 
   Future<String?> _lookupName(String table, Object? id) async {
     final key = id?.toString().trim() ?? '';
@@ -478,6 +480,15 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
     } finally { if (mounted) setState(() => identitySaving = false); }
   }
 
+  Future<String> _signedPhotoUrl(String path) {
+    if (_photoFuture == null || _photoFuturePath != path) {
+      _photoFuturePath = path;
+      _photoFuture = Supabase.instance.client.storage
+          .from('employee-private-documents').createSignedUrl(path, 600);
+    }
+    return _photoFuture!;
+  }
+
   Widget profilePhoto({double size = 96}) {
     final path = identity['photo_path']?.toString().trim() ?? '';
     if (path.isEmpty) {
@@ -485,8 +496,7 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
     }
     return FutureBuilder<String>(
       key: ValueKey(path),
-      future: Supabase.instance.client.storage
-          .from('employee-private-documents').createSignedUrl(path, 600),
+      future: _signedPhotoUrl(path),
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return Tooltip(message: 'Photo unavailable: ${snapshot.error}',
@@ -573,7 +583,7 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
 
   Future<void> refresh() async {
     final uid = Supabase.instance.client.auth.currentUser?.id;
-    if (uid == null) { setState(() { error = 'Please sign in'; loading = false; }); return; }
+    if (uid == null) { if (mounted) setState(() { error = 'Please sign in'; loading = false; }); return; }
     setState(() { loading = true; error = null; });
     loadMonthlySummary(uid);
     try {
@@ -591,6 +601,8 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
         _lookupName('designations', employee?['designation_id']),
       ]);
       if (!mounted) return;
+      _photoFuture = null;
+      _photoFuturePath = null;
       setState(() { branchName = names[0]; departmentName = names[1]; designationName = names[2]; profile = results[0] as Map<String, dynamic>?; record = results[1] as Map<String, dynamic>?; documents = List<Map<String,dynamic>>.from(results[2] as List); identity = (results[3] as Map<String,dynamic>?) ?? {}; profileSubmitted = identity['profile_submitted_at'] != null; dob = DateTime.tryParse(record?['date_of_birth']?.toString() ?? ''); aadhaar.text = (identity['aadhaar'] ?? '').toString(); pan.text = (identity['pan'] ?? '').toString(); pf.text = (identity['pf_number'] ?? '').toString(); esi.text = (identity['esi_number'] ?? '').toString(); insurance.text = (identity['insurance_number'] ?? '').toString(); loading = false; phone.text = (record?['phone'] ?? '').toString(); address.text = (record?['address'] ?? '').toString(); });
     } catch (e) {
       if (mounted) setState(() { error = 'Profile unavailable: ${smartHrErrorMessage(e)}'; loading = false; });
@@ -635,54 +647,77 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
       IconButton(onPressed: loading ? null : refresh,
         icon: const Icon(Icons.refresh_rounded), tooltip: 'Refresh'),
     ]),
-    body: loading ? const Center(child: CircularProgressIndicator())
+    body: loading ? const SmartHrSkeletonLoader.page(rows: 5, withMetrics: false)
       : error != null ? Center(child: Padding(padding: const EdgeInsets.all(16), child: Text(error!)))
       : ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: [
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(colors: [Color(0xFF0867D6), Color(0xFF07347E)],
-              begin: Alignment.topLeft, end: Alignment.bottomRight),
-            borderRadius: BorderRadius.circular(22),
-            boxShadow: const [BoxShadow(color: Color(0x200C55AE), blurRadius: 22, offset: Offset(0, 9))],
+        SmartHrReveal(
+          travel: 14,
+          child: Container(
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(colors: [Color(0xFF062554), Color(0xFF084FA8), Color(0xFF0E7AD6)],
+                begin: Alignment.topLeft, end: Alignment.bottomRight),
+              borderRadius: BorderRadius.circular(24),
+              boxShadow: const [BoxShadow(color: Color(0x260C55AE), blurRadius: 24, offset: Offset(0, 10))],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(24),
+              child: Stack(
+                children: [
+                  const Positioned(
+                    right: -10,
+                    top: -12,
+                    child: IgnorePointer(
+                      child: SmartHrBlendedHeroArt(
+                        size: 165,
+                        opacity: 0.68,
+                        floatAmplitude: 3,
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(18),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Wrap(spacing: 14, runSpacing: 15, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                        Container(width: 84, height: 84,
+                          decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.white),
+                          child: Center(child: profilePhoto(size: 80))),
+                        SizedBox(width: 230, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(display(profile?['full_name']), style: const TextStyle(color: Colors.white,
+                            fontSize: 23, fontWeight: FontWeight.w800)),
+                          const SizedBox(height: 8),
+                          Wrap(spacing: 9, runSpacing: 6, children: [
+                            _heroPill(display(record?['employee_code'])),
+                            _heroPill(display(profile?['status']).toUpperCase()),
+                          ]),
+                          const SizedBox(height: 10),
+                          Text('${display(profile?['role'])} • ${departmentName ?? 'Not assigned'}',
+                            style: const TextStyle(color: Colors.white, fontSize: 14)),
+                        ])),
+                        OutlinedButton.icon(onPressed: locked('photo_path') || identitySaving ? null : uploadProfilePhoto,
+                          icon: const Icon(Icons.photo_camera_outlined), label: const Text('Update Photo'),
+                          style: OutlinedButton.styleFrom(foregroundColor: Colors.white,
+                            side: const BorderSide(color: Colors.white70))),
+                        if (!profileSubmitted) OutlinedButton.icon(
+                          onPressed: () => setState(() => profileTab = 1),
+                          icon: const Icon(Icons.edit_outlined), label: const Text('Edit Profile'),
+                          style: OutlinedButton.styleFrom(foregroundColor: Colors.white,
+                            side: const BorderSide(color: Colors.white70))),
+                      ]),
+                      const Divider(color: Colors.white30, height: 22),
+                      LayoutBuilder(builder: (context, constraints) => Wrap(
+                        spacing: 20, runSpacing: 15, children: [
+                          _heroFact(Icons.work_outline, 'Department', departmentName),
+                          _heroFact(Icons.badge_outlined, 'Designation', designationName),
+                          _heroFact(Icons.apartment_outlined, 'Branch', branchName),
+                          _heroFact(Icons.event_outlined, 'Joining Date', record?['joining_date']),
+                        ],
+                      )),
+                    ]),
+                  ),
+                ],
+              ),
+            ),
           ),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Wrap(spacing: 14, runSpacing: 15, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              Container(width: 84, height: 84,
-                decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.white),
-                child: Center(child: profilePhoto(size: 80))),
-              SizedBox(width: 230, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(display(profile?['full_name']), style: const TextStyle(color: Colors.white,
-                  fontSize: 23, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 8),
-                Wrap(spacing: 9, runSpacing: 6, children: [
-                  _heroPill(display(record?['employee_code'])),
-                  _heroPill(display(profile?['status']).toUpperCase()),
-                ]),
-                const SizedBox(height: 10),
-                Text('${display(profile?['role'])} • ${departmentName ?? 'Not assigned'}',
-                  style: const TextStyle(color: Colors.white, fontSize: 14)),
-              ])),
-              OutlinedButton.icon(onPressed: locked('photo_path') || identitySaving ? null : uploadProfilePhoto,
-                icon: const Icon(Icons.photo_camera_outlined), label: const Text('Update Photo'),
-                style: OutlinedButton.styleFrom(foregroundColor: Colors.white,
-                  side: const BorderSide(color: Colors.white70))),
-              if (!profileSubmitted) OutlinedButton.icon(
-                onPressed: () => setState(() => profileTab = 1),
-                icon: const Icon(Icons.edit_outlined), label: const Text('Edit Profile'),
-                style: OutlinedButton.styleFrom(foregroundColor: Colors.white,
-                  side: const BorderSide(color: Colors.white70))),
-            ]),
-            const Divider(color: Colors.white30, height: 22),
-            LayoutBuilder(builder: (context, constraints) => Wrap(
-              spacing: 20, runSpacing: 15, children: [
-                _heroFact(Icons.work_outline, 'Department', departmentName),
-                _heroFact(Icons.badge_outlined, 'Designation', designationName),
-                _heroFact(Icons.apartment_outlined, 'Branch', branchName),
-                _heroFact(Icons.event_outlined, 'Joining Date', record?['joining_date']),
-              ],
-            )),
-          ]),
         ),
         const SizedBox(height: 12),
         SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [

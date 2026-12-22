@@ -88,14 +88,20 @@ class _BulkWeeklyOffPageState extends State<BulkWeeklyOffPage> {
     });
     try {
       final ids = _people.map((p) => p['id'].toString()).toList();
-      final futures = <Future<dynamic>>[
-        if (ids.isNotEmpty)
-          client
+      final weeklyOffFuture = () async {
+        final rows = <dynamic>[];
+        for (var i = 0; i < ids.length; i += 100) {
+          final chunk = ids.skip(i).take(100).toList();
+          final batch = await client
               .from('employee_weekly_off')
               .select('employee_id,weekdays')
-              .inFilter('employee_id', ids)
-        else
-          Future.value(<dynamic>[]),
+              .inFilter('employee_id', chunk);
+          rows.addAll(batch as List);
+        }
+        return rows;
+      }();
+      final futures = <Future<dynamic>>[
+        weeklyOffFuture,
         client
             .from('branches')
             .select('id,name')
@@ -254,16 +260,24 @@ class _BulkWeeklyOffPageState extends State<BulkWeeklyOffPage> {
       ),
     );
     if (confirmed != true || !mounted) return;
+    final previous = <String, Set<int>>{};
     for (final p in filtered) {
       final id = p['id'].toString();
+      previous[id] = Set<int>.from(_values[id] ?? const {});
       _values[id]!
         ..clear()
         ..addAll(_commonDays);
     }
-    await _saveBatch(filtered.map((p) => p['id'].toString()).toList());
+    await _saveBatch(
+      filtered.map((p) => p['id'].toString()).toList(),
+      revertOnFailure: previous,
+    );
   }
 
-  Future<void> _saveBatch(List<String> targetIds) async {
+  Future<void> _saveBatch(
+    List<String> targetIds, {
+    Map<String, Set<int>>? revertOnFailure,
+  }) async {
     if (targetIds.isEmpty || _savingBulk) return;
     setState(() => _savingBulk = true);
     var saved = 0;
@@ -271,6 +285,7 @@ class _BulkWeeklyOffPageState extends State<BulkWeeklyOffPage> {
     final succeeded = <String>{};
     try {
       for (final id in targetIds) {
+        if (!mounted) break;
         try {
           final days = _values[id]!.toList()..sort();
           await client.rpc('hr_set_employee_weekly_off', params: {
@@ -284,6 +299,11 @@ class _BulkWeeklyOffPageState extends State<BulkWeeklyOffPage> {
             ..clear()
             ..addAll(days);
         } catch (e) {
+          if (revertOnFailure != null && revertOnFailure.containsKey(id)) {
+            _values[id]!
+              ..clear()
+              ..addAll(revertOnFailure[id]!);
+          }
           final name = _people.firstWhere(
                 (p) => p['id'].toString() == id,
                 orElse: () => {'full_name': 'Employee'},
@@ -340,7 +360,7 @@ class _BulkWeeklyOffPageState extends State<BulkWeeklyOffPage> {
             ],
           ),
           body: _loading
-              ? const Center(child: CircularProgressIndicator())
+              ? const SmartHrSkeletonLoader.page(rows: 6)
               : Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1080),

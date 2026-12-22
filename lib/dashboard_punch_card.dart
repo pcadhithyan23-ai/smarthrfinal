@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'smarthr_error_messages.dart';
 import 'smarthr_shift_resolver.dart';
+import 'smarthr_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -37,7 +38,7 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
   void initState() {
     super.initState();
     refresh();
-    _clockTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+    _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() {});
     });
   }
@@ -45,8 +46,8 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
   @override
   void didUpdateWidget(covariant DashboardPunchCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.refreshTick != widget.refreshTick) {
-      refresh();
+    if (oldWidget.refreshTick != widget.refreshTick && !busy) {
+      refresh(silent: true);
     }
   }
 
@@ -152,14 +153,20 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
     );
   }
 
-  Future<void> refresh() async {
+  Future<void> refresh({bool silent = false}) async {
     final uid = Supabase.instance.client.auth.currentUser?.id;
     if (uid == null) {
       if (mounted) setState(() => loading = false);
       return;
     }
     final seq = ++_refreshSeq;
-    if (mounted) setState(() { loading = true; message = null; isError = false; });
+    if (mounted && !silent) {
+      setState(() {
+        loading = true;
+        message = null;
+        isError = false;
+      });
+    }
     try {
       final sessionFuture = Supabase.instance.client
           .from('attendance_sessions')
@@ -215,8 +222,8 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
         timeLimit: Duration(seconds: 25),
       ),
     );
-    if (!position.accuracy.isFinite || position.accuracy < 0 || position.accuracy > 300) {
-      throw Exception('GPS accuracy ${position.accuracy.toStringAsFixed(0)}m. Move outdoors and retry.');
+    if (!position.accuracy.isFinite || position.accuracy <= 0 || position.accuracy > 150) {
+      throw Exception('GPS accuracy ${position.accuracy.toStringAsFixed(0)}m (needs <= 150m). Move outdoors and retry.');
     }
     return position;
   }
@@ -232,6 +239,7 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
         'p_accuracy_m': position.accuracy,
       });
       await refresh();
+      if (!mounted) return;
       widget.onAttendanceChanged?.call();
       if (mounted) {
         setState(() {
@@ -282,23 +290,100 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
             : const Color(0xFF0F4C9C);
 
     return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(22),
-        boxShadow: const [BoxShadow(color: Color(0x170B376B), blurRadius: 15, offset: Offset(0, 5))]),
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(
+          color: open ? const Color(0xFFA7F3D0) : const Color(0xFFDCE7F5),
+          width: open ? 1.4 : 1.0,
+        ),
+        boxShadow: const [
+          BoxShadow(color: Color(0x160B376B), blurRadius: 22, offset: Offset(0, 8)),
+        ],
+      ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          const Icon(Icons.location_on_rounded, color: Color(0xFF0758B8)),
-          const SizedBox(width: 7),
-          const Expanded(child: Text("Today's Attendance", style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
-          IconButton(tooltip: 'Refresh attendance', onPressed: busy ? null : () async {
-            await refresh();
-            widget.onAttendanceChanged?.call();
-          }, icon: const Icon(Icons.refresh, size: 20)),
-        ]),
-        const SizedBox(height: 8),
-        Text(timeOf(DateTime.now().toIso8601String()), style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: Color(0xFF0A2B5A))),
-        Text('${today.day}/${today.month}/${today.year}  •  GPS required',
-          style: const TextStyle(fontSize: 12, color: Color(0xFF526781))),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Container(
+                      padding: const EdgeInsets.all(7),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEAF2FF),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(Icons.location_on_rounded, color: Color(0xFF0758B8), size: 18),
+                    ),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        "Today's Attendance",
+                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF0A2B5A)),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Refresh attendance',
+                      onPressed: busy ? null : () async {
+                        await refresh();
+                        if (mounted) widget.onAttendanceChanged?.call();
+                      },
+                      icon: const Icon(Icons.refresh_rounded, size: 20),
+                    ),
+                  ]),
+                  const SizedBox(height: 8),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        Text(
+                          timeOf(DateTime.now().toIso8601String()),
+                          style: const TextStyle(
+                            fontSize: 27,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.6,
+                            color: Color(0xFF0A2B5A),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF1F5FC),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: const Color(0xFFD6E3F5)),
+                          ),
+                          child: Text(
+                            ':${today.second.toString().padLeft(2, '0')}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF0756B8),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${today.day}/${today.month}/${today.year}  •  GPS verified check-in',
+                    style: const TextStyle(fontSize: 12, color: Color(0xFF526781)),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            const SmartHrBlendedSpotArt(size: 84, floatAmplitude: 3.5),
+          ],
+        ),
         if (_shiftText != null) ...[
           const SizedBox(height: 10),
           Container(
@@ -357,9 +442,52 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
             icon: const Icon(Icons.logout), label: const Text('Punch Out'))),
         ]),
         const SizedBox(height: 12),
-        Text(open ? 'Status: On duty' : (fromToday ? 'Status: Shift completed' : 'Status: Not punched in'),
-          style: TextStyle(fontWeight: FontWeight.w700,
-            color: open ? const Color(0xFF008F43) : const Color(0xFF425B78))),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+          decoration: BoxDecoration(
+            color: open
+                ? const Color(0xFFECFDF5)
+                : fromToday
+                    ? const Color(0xFFEFF6FF)
+                    : const Color(0xFFF8FAFC),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: open
+                  ? const Color(0xFFA7F3D0)
+                  : fromToday
+                      ? const Color(0xFFBFDBFE)
+                      : const Color(0xFFE2E8F0),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (open)
+                const SmartHrLivePulse(color: Color(0xFF008F43), size: 7)
+              else
+                Icon(
+                  fromToday ? Icons.verified_rounded : Icons.radio_button_unchecked_rounded,
+                  size: 14,
+                  color: fromToday ? const Color(0xFF0756B8) : const Color(0xFF64748B),
+                ),
+              const SizedBox(width: 6),
+              Text(
+                open
+                    ? 'Status: On duty'
+                    : (fromToday ? 'Status: Shift completed' : 'Status: Not punched in'),
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: open
+                      ? const Color(0xFF007A3D)
+                      : fromToday
+                          ? const Color(0xFF0756B8)
+                          : const Color(0xFF475569),
+                ),
+              ),
+            ],
+          ),
+        ),
         if (fromToday || open) ...[
           const SizedBox(height: 4),
           Text('In: ${timeOf(session?['clock_in'])}   •   Out: ${outTime == null ? '--:--' : timeOf(outTime)}',

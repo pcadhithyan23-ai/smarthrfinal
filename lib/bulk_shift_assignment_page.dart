@@ -158,6 +158,8 @@ class _BulkShiftAssignmentPageState extends State<BulkShiftAssignmentPage> {
       }
 
       if (!mounted) return;
+      final activeIds = people.map((p) => p['id'].toString()).toSet();
+      final templateIds = templates.map((t) => t['id'].toString()).toSet();
       setState(() {
         _templates = templates;
         _employees = people;
@@ -170,8 +172,11 @@ class _BulkShiftAssignmentPageState extends State<BulkShiftAssignmentPage> {
         _currentDefaultShiftName
           ..clear()
           ..addAll(nextDefaults);
-        if (_commonShift != null &&
-            !templates.any((t) => t['id'].toString() == _commonShift)) {
+        _assignmentsByEmployee.removeWhere(
+          (eid, sid) => !activeIds.contains(eid) || !templateIds.contains(sid),
+        );
+        _selectedIds.retainAll(activeIds);
+        if (_commonShift != null && !templateIds.contains(_commonShift)) {
           _commonShift = null;
         }
       });
@@ -395,7 +400,7 @@ class _BulkShiftAssignmentPageState extends State<BulkShiftAssignmentPage> {
             ],
           ),
           body: _loading
-              ? const Center(child: CircularProgressIndicator())
+              ? const SmartHrSkeletonLoader.page(rows: 6)
               : Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1080),
@@ -501,7 +506,16 @@ class _BulkShiftAssignmentPageState extends State<BulkShiftAssignmentPage> {
                                     SizedBox(
                                       width: 240,
                                       child: DropdownButtonFormField<String>(
-                                        initialValue: _commonShift,
+                                        key: ValueKey(
+                                          'common-shift-$_commonShift-${_templates.length}',
+                                        ),
+                                        initialValue: _templates.any(
+                                          (t) =>
+                                              t['id'].toString() ==
+                                              _commonShift,
+                                        )
+                                            ? _commonShift
+                                            : null,
                                         isExpanded: true,
                                         decoration: const InputDecoration(
                                           labelText: 'Common shift',
@@ -777,50 +791,59 @@ class _BulkShiftAssignmentPageState extends State<BulkShiftAssignmentPage> {
                                           ],
                                         );
 
+                                        final dropdown = DropdownButtonFormField<String>(
+                                          key: ValueKey(
+                                            'page-shift-pick-$id-${_assignmentsByEmployee[id]}',
+                                          ),
+                                          initialValue: _templates.any(
+                                            (t) =>
+                                                t['id'].toString() ==
+                                                _assignmentsByEmployee[id],
+                                          )
+                                              ? _assignmentsByEmployee[id]
+                                              : null,
+                                          isExpanded: true,
+                                          decoration: const InputDecoration(
+                                            labelText: 'Assign Shift',
+                                            isDense: true,
+                                          ),
+                                          items: _templates
+                                              .map(
+                                                (t) => DropdownMenuItem(
+                                                  value: t['id'].toString(),
+                                                  child: Text(
+                                                    t['name'].toString(),
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                  ),
+                                                ),
+                                              )
+                                              .toList(),
+                                          onChanged: rowBusy
+                                              ? null
+                                              : (v) => setState(() {
+                                                    if (v == null) {
+                                                      _assignmentsByEmployee
+                                                          .remove(id);
+                                                    } else {
+                                                      _assignmentsByEmployee[
+                                                          id] = v;
+                                                    }
+                                                  }),
+                                        );
+
                                         final picker = Row(
                                           mainAxisSize: narrow
                                               ? MainAxisSize.max
                                               : MainAxisSize.min,
                                           children: [
-                                            SizedBox(
-                                              width: narrow ? 200 : 220,
-                                              child: DropdownButtonFormField<String>(
-                                                key: ValueKey(
-                                                  'page-shift-pick-$id-${_assignmentsByEmployee[id]}',
-                                                ),
-                                                initialValue:
-                                                    _assignmentsByEmployee[id],
-                                                isExpanded: true,
-                                                decoration: const InputDecoration(
-                                                  labelText: 'Assign Shift',
-                                                  isDense: true,
-                                                ),
-                                                items: _templates
-                                                    .map(
-                                                      (t) => DropdownMenuItem(
-                                                        value:
-                                                            t['id'].toString(),
-                                                        child: Text(
-                                                          t['name'].toString(),
-                                                          overflow: TextOverflow
-                                                              .ellipsis,
-                                                        ),
-                                                      ),
-                                                    )
-                                                    .toList(),
-                                                onChanged: rowBusy
-                                                    ? null
-                                                    : (v) => setState(() {
-                                                          if (v == null) {
-                                                            _assignmentsByEmployee
-                                                                .remove(id);
-                                                          } else {
-                                                            _assignmentsByEmployee[
-                                                                id] = v;
-                                                          }
-                                                        }),
+                                            if (narrow)
+                                              Expanded(child: dropdown)
+                                            else
+                                              SizedBox(
+                                                width: 220,
+                                                child: dropdown,
                                               ),
-                                            ),
                                             const SizedBox(width: 8),
                                             FilledButton.tonalIcon(
                                               onPressed: rowBusy ||
@@ -933,7 +956,11 @@ class _BulkShiftAssignmentPageState extends State<BulkShiftAssignmentPage> {
                               )
                             : const Icon(Icons.save, size: 18),
                         label: Text(
-                          'Save All (${readyCount > 0 ? readyCount : _selectedIds.length})',
+                          'Save All (${() {
+                            final ids = <String>{..._assignmentsByEmployee.keys};
+                            if (_commonShift != null) ids.addAll(_selectedIds);
+                            return ids.length;
+                          }()})',
                         ),
                       ),
                     ],

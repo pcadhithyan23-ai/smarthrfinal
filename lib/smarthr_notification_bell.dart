@@ -38,7 +38,6 @@ class SmartHrNotificationBell extends StatefulWidget {
 class _SmartHrNotificationBellState extends State<SmartHrNotificationBell> {
   final db = Supabase.instance.client;
   int count = 0;
-  int? _lastCount;
   bool _opening = false;
   Timer? timer;
   RealtimeChannel? channel;
@@ -92,10 +91,6 @@ class _SmartHrNotificationBellState extends State<SmartHrNotificationBell> {
           .isFilter('read_at', null)
           .count(CountOption.exact);
       if (mounted) {
-        if (_lastCount != null && res.count > _lastCount!) {
-          unawaited(SmartHrSound.playNotification());
-        }
-        _lastCount = res.count;
         setState(() => count = res.count);
       }
     } catch (_) {}

@@ -126,9 +126,14 @@ class _AttendancePageState extends State<AttendancePage> {
                 .lt('clock_in', end.toUtc().toIso8601String())
                 .order('clock_in', ascending: true).limit(1000),
         uid == null ? Future.value(<Map<String, dynamic>>[]) :
-            client.from('leave_requests').select('start_date,end_date,status,leave_type')
+            client.from('leave_requests').select('start_date,end_date,status,leave_type,day_fraction,half_day_period')
                 .eq('employee_id', uid).eq('status', 'approved')
-                .lte('start_date', lastDayKey).gte('end_date', startKey),
+                .lte('start_date', lastDayKey).gte('end_date', startKey)
+                .then((v) => List<Map<String, dynamic>>.from(v))
+                .catchError((_) => client.from('leave_requests').select('start_date,end_date,status,leave_type')
+                    .eq('employee_id', uid).eq('status', 'approved')
+                    .lte('start_date', lastDayKey).gte('end_date', startKey)
+                    .then((v) => List<Map<String, dynamic>>.from(v))),
         uid == null ? Future.value(null) :
             client.from('employee_records').select('branch_id').eq('user_id', uid).maybeSingle(),
         client.from('holidays').select('holiday_date,title,is_optional,branch_id')
@@ -278,7 +283,7 @@ class _AttendancePageState extends State<AttendancePage> {
   }
 
   String _daySessionStatus(List<Map<String, dynamic>> sessions) =>
-      sessions.any((r) => r['clock_out'] != null) ? 'Present' : 'Open';
+      sessions.any((r) => r['clock_out'] == null) ? 'Open' : 'Present';
 
   Map<String, int> monthlySummary() {
     final counts = <String, int>{
@@ -413,10 +418,11 @@ class _AttendancePageState extends State<AttendancePage> {
     if (start == null || end == null) return null;
     if (!end.isAfter(start)) end = end.add(const Duration(days: 1));
 
-    // For overnight shifts, include the following morning's clock-out.
+    // Include up to 2h early clock-ins and overnight following morning clock-out.
+    final lookbackStart = start.subtract(const Duration(hours: 2));
     final relevant = monthRecords.where((r) {
       final clockIn = DateTime.tryParse('${r['clock_in']}')?.toLocal();
-      return clockIn != null && !clockIn.isBefore(start) &&
+      return clockIn != null && !clockIn.isBefore(lookbackStart) &&
           clockIn.isBefore(end!);
     }).toList();
     final completed = relevant.where((r) => r['clock_out'] != null).toList();
@@ -757,8 +763,8 @@ class _AttendancePageState extends State<AttendancePage> {
         timeLimit: Duration(seconds: 25),
       ),
     );
-    if (!position.accuracy.isFinite || position.accuracy < 0 || position.accuracy > 300) {
-      throw Exception('GPS accuracy is ${position.accuracy.toStringAsFixed(0)}m. Move to an open area and retry.');
+    if (!position.accuracy.isFinite || position.accuracy <= 0 || position.accuracy > 150) {
+      throw Exception('GPS accuracy is ${position.accuracy.toStringAsFixed(0)}m (needs <= 150m). Move to an open area and retry.');
     }
     return position;
   }

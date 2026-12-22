@@ -44,16 +44,27 @@ class SmartHrPush {
       );
     }
 
-    for (var attempt = 0; attempt < 24; attempt++) {
-      final navCtx = navigatorKey?.currentContext;
-      if (navCtx != null && navCtx.mounted && db.auth.currentUser != null) {
-        if (eventType.isNotEmpty) {
-          await openSmartHrNotificationTarget(navCtx, eventType);
+    try {
+      for (var attempt = 0; attempt < 24; attempt++) {
+        final navState = navigatorKey?.currentState;
+        final navCtx = navState?.overlay?.context ?? navigatorKey?.currentContext;
+        if (navState != null &&
+            navState.mounted &&
+            navCtx != null &&
+            navCtx.mounted &&
+            db.auth.currentUser != null) {
+          if (eventType.isNotEmpty) {
+            await openSmartHrNotificationTarget(
+              navCtx,
+              eventType,
+              navigator: navState,
+            );
+          }
+          return;
         }
-        return;
+        await Future<void>.delayed(const Duration(milliseconds: 250));
       }
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-    }
+    } catch (_) {}
   }
 
   static void _showForegroundNotification(RemoteMessage message) {
@@ -61,11 +72,12 @@ class SmartHrPush {
     final body = (message.notification?.body ?? message.data['body']?.toString() ?? '').trim();
     if (title.isEmpty && body.isEmpty) return;
 
-    final key = message.messageId ??
-        message.data['notification_id']?.toString() ??
-        '$title|$body';
+    final key = (message.data['id'] ?? message.data['notification_id'])?.toString().trim();
+    final dedupKey = (key != null && key.isNotEmpty)
+        ? key
+        : (message.messageId ?? '$title|$body');
     final eventType = message.data['event_type']?.toString().trim() ?? '';
-    unawaited(SmartHrSound.playNotification(dedupKey: key));
+    unawaited(SmartHrSound.playNotification(dedupKey: dedupKey));
     showBrowserPushNotice(title.isEmpty ? 'SmartHr' : title, body);
 
     final messenger = messengerKey.currentState;

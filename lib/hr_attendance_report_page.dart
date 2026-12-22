@@ -98,7 +98,10 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
 
   Map<String, int> punctuality(String id) {
     final sessions = employeeSessions[id] ?? [];
-    final assignments = employeeShifts[id] ?? [];
+    final assignments = List<Map<String, dynamic>>.from(employeeShifts[id] ?? [])
+      ..sort((a, b) => '${a['work_date']}'.compareTo('${b['work_date']}'));
+    final empLeaves = employeeLeaves[id] ?? const <Map<String, dynamic>>[];
+    final usedSessionKeys = <String>{};
     var late = 0, early = 0, assessed = 0;
     for (final shift in assignments) {
       final date = DateTime.tryParse(shift['work_date']?.toString() ?? '');
@@ -108,22 +111,31 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
       var end = shiftDateTime(date, template['end_time']);
       if (start == null || end == null) continue;
       if (!end.isAfter(start)) end = end.add(const Duration(days: 1));
+      final is24h = smarthrIs24HourShift(template['start_time'], template['end_time']);
+      final lookback = is24h ? const Duration(hours: 2) : const Duration(hours: 6);
       final grace = (template['grace_minutes'] as num?)?.toInt() ?? 0;
       final matched = sessions.where((r) {
+        final key = '${r['id'] ?? r['clock_in']}';
+        if (usedSessionKeys.contains(key)) return false;
         final t = DateTime.tryParse(r['clock_in']?.toString() ?? '')?.toLocal();
-        return t != null && !t.isBefore(start.subtract(const Duration(hours: 6)))
-            && t.isBefore(end!);
+        return t != null && !t.isBefore(start.subtract(lookback)) && t.isBefore(end!);
       }).toList();
       if (matched.isEmpty) continue;
+      for (final r in matched) {
+        usedSessionKeys.add('${r['id'] ?? r['clock_in']}');
+      }
+      final dayLeave = empLeaves.where((l) =>
+          !date.isBefore(l['start'] as DateTime) && !date.isAfter(l['end'] as DateTime)).firstOrNull;
+      final halfPeriod = dayLeave?['halfPeriod']?.toString();
       final starts = matched.map((r) => DateTime.tryParse(r['clock_in'].toString())?.toLocal())
           .whereType<DateTime>().toList()..sort();
       final ends = matched.map((r) => DateTime.tryParse(r['clock_out']?.toString() ?? '')?.toLocal())
           .whereType<DateTime>().toList()..sort();
       if (starts.isEmpty) continue;
       assessed++;
-      if (starts.first.isAfter(start.add(Duration(minutes: grace)))) late++;
+      if (halfPeriod != 'first_half' && starts.first.isAfter(start.add(Duration(minutes: grace)))) late++;
       // Count early-out only when punch-out was actually recorded.
-      if (ends.isNotEmpty && ends.last.isBefore(end)) early++;
+      if (halfPeriod != 'second_half' && ends.isNotEmpty && ends.last.isBefore(end)) early++;
     }
     return {'late': late, 'early': early, 'assessed': assessed};
   }
@@ -190,28 +202,35 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
 
       final sessionsFuture = () async {
         final sessionDetails = <String, List<Map<String,dynamic>>>{};
+        final periodSessions = <String, List<Map<String,dynamic>>>{};
         final counts = <String, Map<String, dynamic>>{};
+        final fetchStart = start.subtract(const Duration(days: 1));
+        final fetchEnd = end.add(const Duration(days: 1));
         for (var offset = 0; ; offset += 500) {
           final batch = await client.from('attendance_sessions')
-            .select('user_id,clock_in,clock_out')
-            .gte('clock_in', start.toIso8601String())
-            .lt('clock_in', end.toIso8601String())
+            .select('id,user_id,clock_in,clock_out')
+            .gte('clock_in', fetchStart.toIso8601String())
+            .lt('clock_in', fetchEnd.toIso8601String())
             .order('clock_in').order('id').range(offset, offset + 499);
           for (final session in batch) {
             final id = session['user_id'].toString();
-            sessionDetails.putIfAbsent(id, () => []).add(Map<String,dynamic>.from(session));
+            final row = Map<String, dynamic>.from(session);
+            sessionDetails.putIfAbsent(id, () => []).add(row);
+            final dtUtc = DateTime.tryParse(session['clock_in'].toString())?.toUtc();
+            if (dtUtc == null || dtUtc.isBefore(start) || !dtUtc.isBefore(end)) {
+              continue;
+            }
+            periodSessions.putIfAbsent(id, () => []).add(row);
             final entry = counts.putIfAbsent(id, () => <String,dynamic>{
               'days': <String>{}, 'sessions': 0, 'openDays': <String>{}, 'completedDays': <String>{},
             });
-            final dt = DateTime.tryParse(session['clock_in'].toString())?.toLocal();
-            final dayKey = dt == null ? null : '${dt.year}-${dt.month}-${dt.day}';
-            if (dayKey != null) {
-              (entry['days'] as Set<String>).add(dayKey);
-              if (session['clock_out'] == null) {
-                (entry['openDays'] as Set<String>).add(dayKey);
-              } else {
-                (entry['completedDays'] as Set<String>).add(dayKey);
-              }
+            final dt = dtUtc.toLocal();
+            final dayKey = '${dt.year}-${dt.month}-${dt.day}';
+            (entry['days'] as Set<String>).add(dayKey);
+            if (session['clock_out'] == null) {
+              (entry['openDays'] as Set<String>).add(dayKey);
+            } else {
+              (entry['completedDays'] as Set<String>).add(dayKey);
             }
             entry['sessions'] = (entry['sessions'] as int) + 1;
           }
@@ -222,7 +241,7 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
           final completedDays = entry['completedDays'] as Set<String>;
           entry['open'] = openDays.difference(completedDays).length;
         }
-        return (sessionDetails: sessionDetails, counts: counts);
+        return (sessionDetails: sessionDetails, periodSessions: periodSessions, counts: counts);
       }();
 
       final shiftsFuture = () async {
@@ -259,16 +278,36 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
               if (p['is_paid'] == true) paidTypes.add(p['leave_type'].toString());
             }
           } catch (_) {}
+          var withHalf = true;
           for (var offset = 0; ; offset += 500) {
-            final batch = await client.from('leave_requests').select('employee_id,leave_type,start_date,end_date')
-                .eq('status', 'approved').lte('start_date', dateKey(lastDay)).gte('end_date', dateKey(firstDay))
-                .order('start_date').range(offset, offset + 499);
-            for (final r in batch) {
-              final a = DateTime.tryParse('${r['start_date']}'); final b = DateTime.tryParse('${r['end_date']}');
-              if (a == null || b == null) continue;
-              leaveDetails.putIfAbsent(r['employee_id'].toString(), () => []).add({'start': a, 'end': b, 'paid': paidTypes.contains(r['leave_type']?.toString())});
+            try {
+              final batch = await client.from('leave_requests')
+                  .select(withHalf
+                      ? 'employee_id,leave_type,start_date,end_date,day_fraction,half_day_period'
+                      : 'employee_id,leave_type,start_date,end_date')
+                  .eq('status', 'approved').lte('start_date', dateKey(lastDay)).gte('end_date', dateKey(firstDay))
+                  .order('start_date').range(offset, offset + 499);
+              for (final r in batch) {
+                final a = DateTime.tryParse('${r['start_date']}'); final b = DateTime.tryParse('${r['end_date']}');
+                if (a == null || b == null) continue;
+                leaveDetails.putIfAbsent(r['employee_id'].toString(), () => []).add({
+                  'start': a,
+                  'end': b,
+                  'paid': paidTypes.contains(r['leave_type']?.toString()),
+                  'halfPeriod': r['half_day_period']?.toString(),
+                  'fraction': double.tryParse('${r['day_fraction'] ?? 1}') ?? 1.0,
+                });
+              }
+              if (batch.length < 500) break;
+            } on PostgrestException catch (pe) {
+              if (withHalf && (pe.message.contains('day_fraction') || pe.code == '42703')) {
+                withHalf = false;
+                leaveDetails.clear();
+                offset = -500;
+                continue;
+              }
+              rethrow;
             }
-            if (batch.length < 500) break;
           }
         } catch (_) { /* Leave overlay is optional; the report still works without it. */ }
         return leaveDetails;
@@ -315,7 +354,7 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
       final branchList = List<Map<String,dynamic>>.from(settled[1] as List);
       final deptList = List<Map<String,dynamic>>.from(settled[2] as List);
       final recData = settled[3] as ({Map<String, Map<String,dynamic>> assignments, Map<String, String> codes});
-      final sessData = settled[4] as ({Map<String, List<Map<String,dynamic>>> sessionDetails, Map<String, Map<String, dynamic>> counts});
+      final sessData = settled[4] as ({Map<String, List<Map<String,dynamic>>> sessionDetails, Map<String, List<Map<String,dynamic>>> periodSessions, Map<String, Map<String, dynamic>> counts});
       final shiftData = settled[5] as ({Map<String, List<Map<String,dynamic>>> shiftDetails, SmartHrScheduleContext schedule});
       final leaveDetails = settled[6] as Map<String, List<Map<String,dynamic>>>;
       final otDetails = settled[7] as Map<String, Set<String>>;
@@ -333,7 +372,7 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
           'days': (data?['days'] as Set<String>?)?.length ?? 0,
           'sessions': data?['sessions'] ?? 0,
           'open': data?['open'] ?? 0,
-          'work_time': completedWorkTime(sessData.sessionDetails[pid] ?? []),
+          'work_time': completedWorkTime(sessData.periodSessions[pid] ?? []),
         };
       }).toList()..sort((a,b) => (a['name'] as String).compareTo(b['name'] as String));
 
@@ -364,11 +403,14 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
   DateTime get periodEnd => customRange?.end ?? DateTime(month.year, month.month + 1, 0);
 
   String attendanceStatus(Map<String,dynamic> employee, DateTime date) {
-    if (date.isAfter(DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day))) return 'Future';
+    final now = DateTime.now();
+    final todayLocal = DateTime(now.year, now.month, now.day);
+    if (date.isAfter(todayLocal)) return 'Future';
     final id = employee['id'].toString();
     final key = dateKey(date);
     final shifts = employeeShifts[id] ?? const <Map<String,dynamic>>[];
-    final assigned = shifts.any((r) => (r['work_date']?.toString() ?? '').startsWith(key));
+    final assignedShift = shifts.where((r) => (r['work_date']?.toString() ?? '').startsWith(key)).firstOrNull;
+    final assigned = assignedShift != null;
     final punched = (employeeSessions[id] ?? const <Map<String,dynamic>>[]).any((r) {
       final time = DateTime.tryParse(r['clock_in']?.toString() ?? '')?.toLocal();
       return time != null && dateKey(time) == key;
@@ -378,9 +420,21 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
     final onApprovedLeave = (employeeLeaves[id] ?? const <Map<String,dynamic>>[]).any((l) =>
         !date.isBefore(l['start'] as DateTime) && !date.isAfter(l['end'] as DateTime));
     if (onApprovedLeave) return 'On leave';
-    if (assigned) return 'Absent';
     if (scheduleContext?.isWeeklyOff(id, date) ?? false) return 'Weekly off';
     if (scheduleContext?.isHoliday(id, date) ?? false) return 'Holiday';
+    if (assigned) {
+      if (date == todayLocal) {
+        final tpl = assignedShift['shift_templates'];
+        if (tpl is Map) {
+          final start = shiftDateTime(date, tpl['start_time']);
+          final grace = (tpl['grace_minutes'] as num?)?.toInt() ?? 0;
+          if (start != null && !now.isAfter(start.add(Duration(minutes: grace)))) {
+            return 'Future';
+          }
+        }
+      }
+      return 'Absent';
+    }
     return 'Not scheduled';
   }
 
@@ -845,7 +899,12 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
     }
     if (!mounted) return;
     final details = <Widget>[];
-    for (final shift in shifts) {
+    VoidCallback? closeDialog;
+    final usedReviewKeys = <String>{};
+    final empLeaves = employeeLeaves[id] ?? const <Map<String, dynamic>>[];
+    final sortedShifts = List<Map<String, dynamic>>.from(shifts)
+      ..sort((a, b) => '${a['work_date']}'.compareTo('${b['work_date']}'));
+    for (final shift in sortedShifts) {
       final date = DateTime.tryParse(shift['work_date']?.toString() ?? '');
       final template = shift['shift_templates'];
       if (date == null || template is! Map) continue;
@@ -853,18 +912,28 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
       var end = shiftDateTime(date, template['end_time']);
       if (start == null || end == null) continue;
       if (!end.isAfter(start)) end = end.add(const Duration(days: 1));
+      final is24h = smarthrIs24HourShift(template['start_time'], template['end_time']);
+      final lookback = is24h ? const Duration(hours: 2) : const Duration(hours: 6);
       final grace = (template['grace_minutes'] as num?)?.toInt() ?? 0;
       final matched = sessions.where((r) {
+        final key = '${r['id'] ?? r['clock_in']}';
+        if (usedReviewKeys.contains(key)) return false;
         final t = DateTime.tryParse(r['clock_in']?.toString() ?? '')?.toLocal();
-        return t != null && !t.isBefore(start.subtract(const Duration(hours: 6)))
+        return t != null && !t.isBefore(start.subtract(lookback))
             && t.isBefore(end!);
       }).toList();
+      for (final r in matched) {
+        usedReviewKeys.add('${r['id'] ?? r['clock_in']}');
+      }
+      final dayLeave = empLeaves.where((l) =>
+          !date.isBefore(l['start'] as DateTime) && !date.isAfter(l['end'] as DateTime)).firstOrNull;
+      final halfPeriod = dayLeave?['halfPeriod']?.toString();
       final starts = matched.map((r) => DateTime.tryParse(r['clock_in']?.toString() ?? '')?.toLocal())
           .whereType<DateTime>().toList()..sort();
       final ends = matched.map((r) => DateTime.tryParse(r['clock_out']?.toString() ?? '')?.toLocal())
           .whereType<DateTime>().toList()..sort();
-      final late = starts.isNotEmpty && starts.first.isAfter(start.add(Duration(minutes: grace)));
-      final early = starts.isNotEmpty && ends.isNotEmpty && ends.last.isBefore(end);
+      final late = halfPeriod != 'first_half' && starts.isNotEmpty && starts.first.isAfter(start.add(Duration(minutes: grace)));
+      final early = halfPeriod != 'second_half' && starts.isNotEmpty && ends.isNotEmpty && ends.last.isBefore(end);
       String fmt(DateTime? d) => d == null ? '—' : d.toString().substring(0, 16);
       final workDate = shift['work_date']?.toString() ?? '';
       final review = reviews[workDate];
@@ -878,7 +947,7 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
         trailing: (late || early) ? PopupMenuButton<String>(
           tooltip: 'HR exception decision',
           onSelected: (decision) async {
-            Navigator.pop(context);
+            closeDialog?.call();
             await reviewException(id, workDate, decision);
             if (mounted) await showShiftReview(employee);
           },
@@ -889,23 +958,28 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
         ) : null,
       ));
     }
-    showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
-      title: SmartHrDialogHeader(
-        icon: Icons.schedule_rounded,
-        title: 'Shift Review',
-        subtitle: '${employee['name']}',
-      ),
-      content: SizedBox(width: 600, height: 440, child: details.isEmpty
-          ? const Center(child: Text('No assigned shifts with valid times in this period'))
-          : ListView(children: details)),
-      actions: [
-        OutlinedButton.icon(onPressed: () {
-          Navigator.pop(dialogContext);
-          showExceptionHistory(employee);
-        }, icon: const Icon(Icons.history, size: 18), label: const Text('Review history')),
-        FilledButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Close')),
-      ],
-    ));
+    showDialog<void>(context: context, builder: (dialogContext) {
+      closeDialog = () {
+        if (dialogContext.mounted) Navigator.pop(dialogContext);
+      };
+      return AlertDialog(
+        title: SmartHrDialogHeader(
+          icon: Icons.schedule_rounded,
+          title: 'Shift Review',
+          subtitle: '${employee['name']}',
+        ),
+        content: SizedBox(width: 600, height: 440, child: details.isEmpty
+            ? const Center(child: Text('No assigned shifts with valid times in this period'))
+            : ListView(children: details)),
+        actions: [
+          OutlinedButton.icon(onPressed: () {
+            Navigator.pop(dialogContext);
+            showExceptionHistory(employee);
+          }, icon: const Icon(Icons.history, size: 18), label: const Text('Review history')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Close')),
+        ],
+      );
+    });
   }
 
   Future<void> selectDateRange() async {

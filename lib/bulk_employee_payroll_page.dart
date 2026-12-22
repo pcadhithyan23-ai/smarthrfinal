@@ -96,13 +96,26 @@ class _BulkEmployeePayrollPageState extends State<BulkEmployeePayrollPage> {
       final ids = widget.employees.map((e) => e['id'].toString()).toList();
       if (ids.isEmpty) return;
 
+      Future<List<Map<String, dynamic>>> chunkInFilter(
+        String table,
+        String fields,
+        String column,
+      ) async {
+        final out = <Map<String, dynamic>>[];
+        for (var i = 0; i < ids.length; i += 100) {
+          final chunk = ids.skip(i).take(100).toList();
+          final batch = await db.from(table).select(fields).inFilter(column, chunk);
+          out.addAll(List<Map<String, dynamic>>.from(batch as List));
+        }
+        return out;
+      }
+
       final futures = <Future<dynamic>>[
-        db
-            .from('employee_records')
-            .select('user_id,branch_id,department_id')
-            .inFilter('user_id', ids)
-            .then((v) => List<Map<String, dynamic>>.from(v))
-            .catchError((_) => <Map<String, dynamic>>[]),
+        chunkInFilter(
+          'employee_records',
+          'user_id,branch_id,department_id',
+          'user_id',
+        ).catchError((_) => <Map<String, dynamic>>[]),
         db
             .from('branches')
             .select('id,name')
@@ -114,14 +127,14 @@ class _BulkEmployeePayrollPageState extends State<BulkEmployeePayrollPage> {
             .then((v) => List<Map<String, dynamic>>.from(v))
             .catchError((_) => <Map<String, dynamic>>[]),
         if (widget.kind == 'proration')
-          db
-              .from('salary_structures')
-              .select('employee_id,expected_work_days,prorate_attendance')
-              .inFilter('employee_id', ids)
-              .then((v) => List<Map<String, dynamic>>.from(v))
-              .catchError((_) => <Map<String, dynamic>>[]),
+          chunkInFilter(
+            'salary_structures',
+            'employee_id,expected_work_days,prorate_attendance',
+            'employee_id',
+          ),
       ];
       final res = await Future.wait(futures);
+      if (!mounted) return;
       for (final row in (res[0] as List<Map<String, dynamic>>)) {
         _employeeUnits[row['user_id'].toString()] = {
           'branch': row['branch_id']?.toString(),
@@ -211,7 +224,9 @@ class _BulkEmployeePayrollPageState extends State<BulkEmployeePayrollPage> {
       final installment =
           double.tryParse(_secondaryControllers[id]!.text.trim());
       if (principal == null ||
+          !principal.isFinite ||
           installment == null ||
+          !installment.isFinite ||
           principal <= 0 ||
           installment <= 0 ||
           installment > principal) {
@@ -357,26 +372,13 @@ class _BulkEmployeePayrollPageState extends State<BulkEmployeePayrollPage> {
 
   Future<void> _saveBatch(List<String> targetIds) async {
     if (targetIds.isEmpty || _savingBulk) return;
-    final commonVal = double.tryParse(_commonPrimary.text.trim()) ?? 0;
-    final commonVal2 = double.tryParse(_commonSecondary.text.trim()) ?? 0;
-    for (final id in targetIds) {
-      if (commonVal > 0 &&
-          (double.tryParse(_primaryControllers[id]!.text.trim()) ?? 0) == 0) {
-        _primaryControllers[id]!.text = _commonPrimary.text.trim();
-      }
-      if (widget.kind == 'loan' &&
-          commonVal2 > 0 &&
-          (double.tryParse(_secondaryControllers[id]!.text.trim()) ?? 0) == 0) {
-        _secondaryControllers[id]!.text = _commonSecondary.text.trim();
-      }
-    }
-
     setState(() => _savingBulk = true);
     var saved = 0;
     final failures = <String>[];
     final succeeded = <String>{};
     try {
       for (final id in targetIds) {
+        if (!mounted) break;
         try {
           await _saveEmployee(id);
           saved++;
@@ -434,7 +436,7 @@ class _BulkEmployeePayrollPageState extends State<BulkEmployeePayrollPage> {
             ],
           ),
           body: _loading
-              ? const Center(child: CircularProgressIndicator())
+              ? const SmartHrSkeletonLoader.page(rows: 6)
               : Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1080),

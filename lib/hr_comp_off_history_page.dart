@@ -10,6 +10,7 @@ import 'package:printing/printing.dart';
 import 'csv_export.dart';
 import 'xlsx_export.dart';
 import 'smarthr_pdf_style.dart';
+import 'smarthr_theme.dart';
 
 class HrCompOffHistoryPage extends StatefulWidget {
   final String? initialEmployeeId;
@@ -25,6 +26,7 @@ class _HrCompOffHistoryPageState extends State<HrCompOffHistoryPage> {
   String employeeId = 'all';
   DateTimeRange? range;
   bool loading = false, exporting = false;
+  int _loadSeq = 0;
   String? error;
 
   @override
@@ -38,24 +40,40 @@ class _HrCompOffHistoryPageState extends State<HrCompOffHistoryPage> {
       '${d.year.toString().padLeft(4,'0')}-${d.month.toString().padLeft(2,'0')}-${d.day.toString().padLeft(2,'0')}';
 
   Future<void> load() async {
+    final seq = ++_loadSeq;
     setState(() { loading = true; error = null; });
     try {
+      final empFuture = () async {
+        final list = <Map<String, dynamic>>[];
+        for (var offset = 0; ; offset += 500) {
+          final batch = await client
+              .from('profiles')
+              .select('id,full_name')
+              .order('full_name')
+              .range(offset, offset + 499);
+          list.addAll(List<Map<String, dynamic>>.from(batch));
+          if (batch.length < 500) break;
+        }
+        return list;
+      }();
       final results = await Future.wait<dynamic>([
-        client.from('profiles').select('id,full_name').order('full_name').limit(1000),
+        empFuture,
         client.rpc('smarthr_comp_off_ledger', params: {
           'p_start_date': range == null ? null : dateKey(range!.start),
           'p_end_date': range == null ? null : dateKey(range!.end),
           'p_employee_id': employeeId == 'all' ? null : employeeId,
         }),
       ]);
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
-        employees = List<Map<String, dynamic>>.from(results[0] as List);
+        employees = results[0] as List<Map<String, dynamic>>;
         rows = List<Map<String, dynamic>>.from(results[1] as List);
       });
     } catch (e) {
-      if (mounted) setState(() => error = smartHrErrorMessage(e));
-    } finally { if (mounted) setState(() => loading = false); }
+      if (mounted && seq == _loadSeq) setState(() => error = smartHrErrorMessage(e));
+    } finally {
+      if (mounted && seq == _loadSeq) setState(() => loading = false);
+    }
   }
 
   double _days(Map<String, dynamic> r) => (num.tryParse('${r['days'] ?? 0}') ?? 0).toDouble();
@@ -130,6 +148,12 @@ class _HrCompOffHistoryPageState extends State<HrCompOffHistoryPage> {
       body: RefreshIndicator(onRefresh: load, child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          const SmartHrSectionHeader(
+            title: 'Comp Off History & Reports',
+            subtitle: 'Audit OT credits, manual adjustments and Comp Off leave usage',
+            icon: Icons.history_rounded,
+          ),
+          const SizedBox(height: 12),
           Card(child: Padding(padding: const EdgeInsets.all(14), child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               const Text('Report filters', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
@@ -183,6 +207,7 @@ class _HrCompOffHistoryPageState extends State<HrCompOffHistoryPage> {
             PopupMenuButton<String>(
               tooltip: 'Export report',
               onSelected: (v) async {
+                if (exporting) return;
                 setState(() => exporting = true);
                 try {
                   if (v == 'csv') await exportCsv();

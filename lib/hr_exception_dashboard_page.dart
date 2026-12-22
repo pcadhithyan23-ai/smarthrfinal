@@ -138,6 +138,34 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
         return assignments;
       }();
 
+      final leavesFuture = () async {
+        final byEmp = <String, List<Map<String, dynamic>>>{};
+        try {
+          for (var offset = 0; ; offset += 500) {
+            final batch = await client
+                .from('leave_requests')
+                .select('employee_id,start_date,end_date,day_fraction,half_day_period')
+                .eq('status', 'approved')
+                .lte('start_date', day(end))
+                .gte('end_date', day(start))
+                .order('start_date')
+                .range(offset, offset + 499);
+            for (final r in batch) {
+              final sDate = DateTime.tryParse('${r['start_date']}');
+              final eDate = DateTime.tryParse('${r['end_date']}');
+              if (sDate == null || eDate == null) continue;
+              byEmp.putIfAbsent('${r['employee_id']}', () => []).add({
+                'start': sDate,
+                'end': eDate,
+                'halfPeriod': r['half_day_period']?.toString(),
+              });
+            }
+            if (batch.length < 500) break;
+          }
+        } catch (_) {}
+        return byEmp;
+      }();
+
       final settled = await Future.wait<dynamic>([
         shiftsFuture,
         reviewsFuture,
@@ -146,42 +174,64 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
         client.from('branches').select('id,name').order('name'),
         client.from('departments').select('id,name').order('name'),
         assignmentsFuture,
+        leavesFuture,
       ]);
 
       final shifts = settled[0] as List<Map<String, dynamic>>;
       // Recurring shifts follow the same effective-shift resolution as the other reports.
       await smarthrFillRecurringShifts(client, shifts, from: start, to: DateTime(end.year, end.month, end.day - 1));
+      shifts.sort((a, b) => '${a['work_date']}'.compareTo('${b['work_date']}'));
       final reviews = settled[1] as List<Map<String, dynamic>>;
       final sessions = settled[2] as List<Map<String, dynamic>>;
       final profiles = settled[3] as Map<String, String>;
       final units = <List<dynamic>>[settled[4] as List<dynamic>, settled[5] as List<dynamic>];
       final assignments = settled[6] as Map<String, Map<String,dynamic>>;
+      final leavesByEmp = settled[7] as Map<String, List<Map<String, dynamic>>>;
       final byUser = <String,List<Map<String,dynamic>>>{};
       for (final s in sessions) { byUser.putIfAbsent(s['user_id'].toString(), () => []).add(s); }
       final byKey = <String,Map<String,dynamic>>{};
       for (final r in reviews) { byKey['${r['employee_id']}|${r['work_date']}'] = r; }
+      final usedSessionKeys = <String, Set<String>>{};
       final result = <Map<String,dynamic>>[];
       for (final shift in shifts) {
         final id = shift['employee_id'].toString();
         final date = shift['work_date'].toString();
+        final shiftDay = DateTime.tryParse(date);
         final template = shift['shift_templates'];
         if (template is! Map) continue;
         final begin = localShiftTime(date, template['start_time']);
         var finish = localShiftTime(date, template['end_time']);
         if (begin == null || finish == null) continue;
         if (!finish.isAfter(begin)) finish = finish.add(const Duration(days: 1));
+        final is24h = smarthrIs24HourShift(template['start_time'], template['end_time']);
+        final lookback = is24h ? const Duration(hours: 2) : const Duration(hours: 6);
+        final empUsed = usedSessionKeys.putIfAbsent(id, () => <String>{});
         final matched = (byUser[id] ?? []).where((s) {
+          final skey = '${s['id'] ?? s['clock_in']}';
+          if (empUsed.contains(skey)) return false;
           final t = DateTime.tryParse(s['clock_in']?.toString() ?? '')?.toLocal();
-          return t != null && !t.isBefore(begin.subtract(const Duration(hours: 6))) && t.isBefore(finish!);
+          return t != null && !t.isBefore(begin.subtract(lookback)) && t.isBefore(finish!);
         }).toList();
+        if (matched.isEmpty) continue; // No punch is not automatically a late/early exception.
+        for (final s in matched) {
+          empUsed.add('${s['id'] ?? s['clock_in']}');
+        }
+        final dayLeave = shiftDay == null
+            ? null
+            : (leavesByEmp[id] ?? const <Map<String, dynamic>>[])
+                .where((l) =>
+                    !shiftDay.isBefore(l['start'] as DateTime) &&
+                    !shiftDay.isAfter(l['end'] as DateTime))
+                .firstOrNull;
+        final halfPeriod = dayLeave?['halfPeriod']?.toString();
         final starts = matched.map((s) => DateTime.tryParse(s['clock_in']?.toString() ?? '')?.toLocal())
             .whereType<DateTime>().toList()..sort();
         final ends = matched.map((s) => DateTime.tryParse(s['clock_out']?.toString() ?? '')?.toLocal())
             .whereType<DateTime>().toList()..sort();
-        if (starts.isEmpty) continue; // No punch is not automatically a late/early exception.
+        if (starts.isEmpty) continue;
         final grace = (template['grace_minutes'] as num?)?.toInt() ?? 0;
-        final late = starts.first.isAfter(begin.add(Duration(minutes: grace)));
-        final early = ends.isNotEmpty && ends.last.isBefore(finish);
+        final late = halfPeriod != 'first_half' && starts.first.isAfter(begin.add(Duration(minutes: grace)));
+        final early = halfPeriod != 'second_half' && ends.isNotEmpty && ends.last.isBefore(finish);
         if (!late && !early) continue;
         final review = byKey['$id|$date'];
         final code = assignments[id]?['employee_code']?.toString().trim() ?? '';
@@ -590,7 +640,7 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
         final date = DateTime.tryParse(r['date'].toString());
         if (date == null || date.isBefore(dateRange!.start) || date.isAfter(dateRange!.end)) return false;
       }
-      return '${r['employee']} ${r['id']} ${r['date']} ${r['note']}'.toLowerCase().contains(search);
+      return '${r['employee']} ${r['employee_code']} ${r['id']} ${r['date']} ${r['note']}'.toLowerCase().contains(search);
     }).toList();
     int count(String status) => items.where((r) => r['status'] == status).length;
     return Scaffold(
@@ -618,7 +668,7 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
         }, icon: const Icon(Icons.download_outlined)),
         IconButton(tooltip: 'Refresh', onPressed: loading || bulkSaving ? null : refresh, icon: const Icon(Icons.refresh)),
       ]),
-      body: loading ? const Center(child: CircularProgressIndicator()) :
+      body: loading ? const SmartHrSkeletonLoader.page(rows: 6) :
       error != null ? Center(child: SelectableText('Unable to load dashboard: $error')) :
       ListView(padding: const EdgeInsets.all(16), children: [
         SmartHrReveal(delayMs: 70, child: SmartHrReveal(delayMs: 65, child: const SmartHrSectionHeader(title: 'Attendance Exceptions', subtitle: 'Investigate late arrivals and early departures', icon: Icons.fact_check_outlined))),

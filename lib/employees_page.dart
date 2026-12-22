@@ -65,6 +65,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
   }
 
   Future<void> load() async {
+    if (!mounted) return;
     final request = ++_loadRequest;
     setState(() {
       loading = true;
@@ -1471,7 +1472,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
         IconButton(tooltip: 'Monthly attendance report', icon: const Icon(Icons.assessment_outlined), onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HrAttendanceReportPage()))),
       IconButton(tooltip: 'Refresh', onPressed: load, icon: const Icon(Icons.refresh)),
     ]),
-    body: loading ? const Center(child: CircularProgressIndicator()) : error != null ? Center(child: SelectableText(error!)) : LayoutBuilder(builder: (context, bounds) {
+    body: loading ? const SmartHrSkeletonLoader.page(rows: 5) : error != null ? Center(child: SelectableText(error!)) : LayoutBuilder(builder: (context, bounds) {
       final wide = bounds.maxWidth >= 1000;
       final fieldWidth = wide ? (bounds.maxWidth - 92) / 4 : bounds.maxWidth >= 600 ? (bounds.maxWidth - 68) / 2 : bounds.maxWidth - 56;
       return ListView(padding: const EdgeInsets.all(16), children: [
@@ -1596,13 +1597,20 @@ class _EmployeesPageState extends State<EmployeesPage> {
         Text('Showing ${visiblePeople.length} of ${people.length} employees', style: const TextStyle(fontWeight: FontWeight.w600)),
         const SizedBox(height: 8),
         if (visiblePeople.isEmpty) const Card(child: Padding(padding: EdgeInsets.all(16), child: Center(child: Text('No employees match these filters')))),
-        if (wide && visiblePeople.isNotEmpty) Card(child: LayoutBuilder(builder: (context, tableBounds) => SingleChildScrollView(scrollDirection: Axis.horizontal, child: ConstrainedBox(constraints: BoxConstraints(minWidth: tableBounds.maxWidth), child: DataTable(
-          headingRowColor: WidgetStateProperty.all(const Color(0xFFE3EDFF)), columnSpacing: 20, headingRowHeight: 44, dataRowMinHeight: 48, dataRowMaxHeight: 56,
+        if (wide && visiblePeople.isNotEmpty) Card(clipBehavior: Clip.antiAlias, child: LayoutBuilder(builder: (context, tableBounds) => SingleChildScrollView(scrollDirection: Axis.horizontal, child: ConstrainedBox(constraints: BoxConstraints(minWidth: tableBounds.maxWidth), child: DataTable(
+          headingRowColor: WidgetStateProperty.all(const Color(0xFFDCEAFF)), columnSpacing: 20, headingRowHeight: 44, dataRowMinHeight: 48, dataRowMaxHeight: 56,
           columns: const [DataColumn(label: Text('Employee')), DataColumn(label: Text('Employee ID')), DataColumn(label: Text('Branch')), DataColumn(label: Text('Department')), DataColumn(label: Text('Designation')), DataColumn(label: Text('Status')), DataColumn(label: Text('Actions'))],
-          rows: visiblePeople.map((p) { final r = p['employee_records'] is Map ? p['employee_records'] as Map : {}; return DataRow(cells: [
-            DataCell(Row(mainAxisSize: MainAxisSize.min, children: [ProfileAvatar(key: ValueKey(p['id']), userId: p['id'].toString(), size: 30, refresh: _loadRequest), const SizedBox(width: 8), Text((p['full_name'] ?? 'Unnamed employee').toString())]), onTap: () => viewProfile(p)),
-            DataCell(Text((r['employee_code'] ?? '—').toString())), DataCell(Text(unitName(branches, r['branch_id']))), DataCell(Text(unitName(departments, r['department_id']))), DataCell(Text(unitName(designations, r['designation_id']))), DataCell(_directoryStatus(p)), DataCell(_directoryActions(p)),
-          ]); }).toList(),
+          rows: [
+            for (var idx = 0; idx < visiblePeople.length; idx++)
+              () {
+                final p = visiblePeople[idx];
+                final r = p['employee_records'] is Map ? p['employee_records'] as Map : {};
+                return DataRow(color: smartHrZebraRowColor(idx), cells: [
+                  DataCell(Row(mainAxisSize: MainAxisSize.min, children: [ProfileAvatar(key: ValueKey(p['id']), userId: p['id'].toString(), size: 30, refresh: _loadRequest), const SizedBox(width: 8), Text((p['full_name'] ?? 'Unnamed employee').toString(), style: const TextStyle(fontWeight: FontWeight.w600))]), onTap: () => viewProfile(p)),
+                  DataCell(Text((r['employee_code'] ?? '—').toString())), DataCell(Text(unitName(branches, r['branch_id']))), DataCell(Text(unitName(departments, r['department_id']))), DataCell(Text(unitName(designations, r['designation_id']))), DataCell(_directoryStatus(p)), DataCell(_directoryActions(p)),
+                ]);
+              }(),
+          ],
         ))))),
         if (!wide) ...visiblePeople.map((p) { final r = p['employee_records'] is Map ? p['employee_records'] as Map : {}; return Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [ProfileAvatar(key: ValueKey(p['id']), userId: p['id'].toString(), size: 40, refresh: _loadRequest), const SizedBox(width: 10), Expanded(child: Text((p['full_name'] ?? 'Unnamed employee').toString(), style: const TextStyle(fontWeight: FontWeight.w700))), _directoryStatus(p)]),

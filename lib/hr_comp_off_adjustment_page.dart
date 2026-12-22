@@ -31,8 +31,15 @@ class _HrCompOffAdjustmentPageState extends State<HrCompOffAdjustmentPage> {
     setState(() { _loading = true; _error = null; });
     try {
       final data = await _client.from('profiles').select('id,full_name').order('full_name').limit(1000);
+      if (!mounted) return;
       _employees = List<Map<String, dynamic>>.from(data);
-      if (_employeeId == null && _employees.isNotEmpty) _employeeId = _employees.first['id'].toString();
+      final hasSelected = _employeeId != null &&
+          _employees.any((e) => e['id'].toString() == _employeeId);
+      if (!hasSelected) {
+        _employeeId = _employees.isNotEmpty
+            ? _employees.first['id'].toString()
+            : null;
+      }
       await _loadSelected();
     } catch (e) { if (mounted) setState(() => _error = smartHrErrorMessage(e)); }
     finally { if (mounted) setState(() => _loading = false); }
@@ -69,6 +76,7 @@ class _HrCompOffAdjustmentPageState extends State<HrCompOffAdjustmentPage> {
       await _client.rpc('smarthr_adjust_comp_off_balance', params: {
         'p_employee_id': id, 'p_adjustment_days': amount, 'p_reason': _reason.text.trim(),
       });
+      if (!mounted) return;
       _reason.clear();
       await _loadSelected();
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Comp Off balance updated.')));
@@ -92,7 +100,7 @@ class _HrCompOffAdjustmentPageState extends State<HrCompOffAdjustmentPage> {
         Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const SmartHrSectionTitle(title: 'HR Manual Balance Update', icon: Icons.account_balance_wallet_outlined),
           const SizedBox(height: 8),
-          DropdownButtonFormField<String>(key: ValueKey(_employeeId), initialValue: _employeeId, isExpanded: true, decoration: const InputDecoration(labelText: 'Employee', border: OutlineInputBorder()),
+          DropdownButtonFormField<String>(key: ValueKey('$_employeeId-${_employees.length}'), initialValue: _employees.any((e) => e['id'].toString() == _employeeId) ? _employeeId : null, isExpanded: true, decoration: const InputDecoration(labelText: 'Employee', border: OutlineInputBorder()),
             items: _employees.map((e) => DropdownMenuItem(value: e['id'].toString(), child: Text((e['full_name']?.toString().trim().isNotEmpty == true) ? e['full_name'].toString() : 'Unnamed employee'))).toList(),
             onChanged: _saving ? null : (v) async { setState(() { _employeeId = v; _balance = null; }); await _loadSelected(); }),
           const SizedBox(height: 12),

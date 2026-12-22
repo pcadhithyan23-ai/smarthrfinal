@@ -155,6 +155,7 @@ class _TimesheetsPageState extends State<TimesheetsPage> {
         'p_minutes': m,
         'p_notes': taskNotes,
       });
+      if (!mounted) return;
       project.clear();
       notes.clear();
     } on PostgrestException catch (e) {

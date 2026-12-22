@@ -74,11 +74,15 @@ class _LeavePageState extends State<LeavePage> {
           final yearStart = DateTime(DateTime.now().year, 1, 1), yearEnd = DateTime(DateTime.now().year, 12, 31);
           String key(DateTime d) => '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
           final lookups = await Future.wait<List<Map<String, dynamic>>>([
-            client.from('leave_requests').select('employee_id,leave_type,start_date,end_date')
+            client.from('leave_requests').select('employee_id,leave_type,start_date,end_date,day_fraction')
                 .eq('status', 'approved').inFilter('employee_id', ids)
                 .lte('start_date', key(yearEnd)).gte('end_date', key(yearStart)).limit(2000)
                 .then((v) => List<Map<String, dynamic>>.from(v))
-                .catchError((_) => <Map<String, dynamic>>[]),
+                .catchError((_) => client.from('leave_requests').select('employee_id,leave_type,start_date,end_date')
+                    .eq('status', 'approved').inFilter('employee_id', ids)
+                    .lte('start_date', key(yearEnd)).gte('end_date', key(yearStart)).limit(2000)
+                    .then((v) => List<Map<String, dynamic>>.from(v))
+                    .catchError((_) => <Map<String, dynamic>>[])),
             client.from('profiles').select('id,full_name').inFilter('id', ids)
                 .then((v) => List<Map<String, dynamic>>.from(v))
                 .catchError((_) => <Map<String, dynamic>>[]),
@@ -90,8 +94,10 @@ class _LeavePageState extends State<LeavePage> {
             final from = DateTime.tryParse('${a['start_date']}'), to = DateTime.tryParse('${a['end_date']}');
             if (from == null || to == null) continue;
             final first = from.isBefore(yearStart) ? yearStart : from, last = to.isAfter(yearEnd) ? yearEnd : to;
-            final days = last.difference(first).inDays + 1;
-            if (days <= 0) continue;
+            final spanDays = last.difference(first).inDays + 1;
+            if (spanDays <= 0) continue;
+            final frac = double.tryParse('${a['day_fraction'] ?? 1}') ?? 1.0;
+            final days = frac == 0.5 ? 0.5 : spanDays.toDouble();
             final byType = taken.putIfAbsent('${a['employee_id']}', () => <String, double>{});
             final leaveType = '${a['leave_type'] ?? 'leave'}';
             byType[leaveType] = (byType[leaveType] ?? 0) + days;
@@ -154,9 +160,9 @@ class _LeavePageState extends State<LeavePage> {
         const SnackBar(content: Text('End date must not be before start date')));
       return;
     }
-    if (reason.text.trim().isEmpty) {
+    if (reason.text.trim().length < 3) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a reason for your leave')));
+        const SnackBar(content: Text('Please enter a reason of at least 3 characters')));
       return;
     }
     setState(() { busy = true; error = null; });
@@ -261,12 +267,13 @@ class _LeavePageState extends State<LeavePage> {
             Text(() {
               final byType = leaveTaken['${r['employee_id']}'] ?? const <String, double>{};
               if (byType.isEmpty) return 'Leave taken this year: none approved yet';
+              String fmt(double v) => v % 1 == 0 ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
               final parts = byType.entries.map((e) {
                 final k = e.key.trim();
                 final label = k.isEmpty ? 'Leave' : '${k[0].toUpperCase()}${k.substring(1)}';
-                return '$label ${e.value.toStringAsFixed(0)}';
+                return '$label ${fmt(e.value)}';
               }).join('  |  ');
-              final total = byType.values.fold<double>(0, (a, b) => a + b).toStringAsFixed(0);
+              final total = fmt(byType.values.fold<double>(0, (a, b) => a + b));
               return 'Leave taken this year (approved days): $parts  |  Total $total';
             }(), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
           ],
@@ -487,7 +494,7 @@ class _LeavePageState extends State<LeavePage> {
               SmartHrKeyboardField(controller: reason, maxLines: 2, maxLength: 1000,
                 decoration: const InputDecoration(
                   labelText: 'Reason *',
-                  helperText: 'Minimum 1 character required',
+                  helperText: 'Minimum 3 characters required',
                   prefixIcon: Icon(Icons.edit_note_rounded),
                 )),
               const SizedBox(height: 16),

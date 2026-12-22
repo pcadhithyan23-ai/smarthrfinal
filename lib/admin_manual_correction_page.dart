@@ -383,10 +383,12 @@ class _AdminManualCorrectionPageState
     final existingIn = parsed(selectedSessionObj?['clock_in']);
     final existingOut = parsed(selectedSessionObj?['clock_out']);
 
-    var newIn = onDay(inTime);
-    var newOut = action == 'out' && existingIn != null
-        ? DateTime(existingIn.year, existingIn.month, existingIn.day, outTime.hour, outTime.minute)
-        : onDay(outTime);
+    DateTime anchoredDay(TimeOfDay t) => existingIn != null
+        ? DateTime(existingIn.year, existingIn.month, existingIn.day, t.hour, t.minute)
+        : onDay(t);
+
+    var newIn = anchoredDay(inTime);
+    var newOut = anchoredDay(outTime);
 
     if (action == 'both' && !newOut.isAfter(newIn)) {
       newOut = newOut.add(const Duration(days: 1));
@@ -493,9 +495,8 @@ class _AdminManualCorrectionPageState
         },
       );
 
-      reason.clear();
-
       if (mounted) {
+        reason.clear();
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Attendance updated successfully'),
@@ -864,7 +865,7 @@ class _AdminManualCorrectionPageState
       }
       final proposedIn = DateTime(originalIn.year, originalIn.month, originalIn.day,
           bulkInTime.hour, bulkInTime.minute);
-      final outDate = originalOut ?? originalIn;
+      final outDate = bulkAction == 'both' ? originalIn : (originalOut ?? originalIn);
       var proposedOut = DateTime(outDate.year, outDate.month, outDate.day,
           bulkOutTime.hour, bulkOutTime.minute);
       if ((bulkAction == 'both' && !proposedOut.isAfter(proposedIn)) ||
@@ -1007,33 +1008,47 @@ class _AdminManualCorrectionPageState
         if (bulkSelectedIds.isNotEmpty) ...[bulkCorrectionPanel(), const SizedBox(height: 12)],
         if (employeeId == null) const Padding(padding: EdgeInsets.all(20), child: Text('Select an employee to view attendance records.')),
         if (employeeId != null && rows.isEmpty) const Padding(padding: EdgeInsets.all(20), child: Text('No attendance records found for this month.')),
-        if (visible.isNotEmpty) SingleChildScrollView(scrollDirection: Axis.horizontal, child: DataTable(
-          headingRowColor: WidgetStateProperty.all(const Color(0xFFF0F5FF)),
+        if (visible.isNotEmpty) Container(
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0xFFDCE7F5)),
+          ),
+          child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: DataTable(
+          headingRowColor: WidgetStateProperty.all(const Color(0xFFDCEAFF)),
           columns: [DataColumn(label: Checkbox(value: visible.isNotEmpty && visible.every((r) => bulkSelectedIds.contains('${r['id']}')), onChanged: loading || bulkSaving ? null : (checked) => setState(() { for (final r in visible) { if (checked == true) { bulkSelectedIds.add('${r['id']}'); } else { bulkSelectedIds.remove('${r['id']}'); } } }))), const DataColumn(label: Text('Emp. Code')), DataColumn(label: Text('Employee Name')),
             DataColumn(label: Text('Date')), DataColumn(label: Text('In Time')), DataColumn(label: Text('Out Time')),
             DataColumn(label: Text('Status')), DataColumn(label: Text('Action'))],
-          rows: visible.map((session) {
-            final startAt = parsed(session['clock_in']); final endAt = parsed(session['clock_out']);
-            return DataRow(cells: [DataCell(Checkbox(value: bulkSelectedIds.contains('${session['id']}'), onChanged: loading || bulkSaving ? null : (checked) => setState(() { if (checked == true) { bulkSelectedIds.add('${session['id']}'); } else { bulkSelectedIds.remove('${session['id']}'); } }))), DataCell(Text(selectedEmployeeCode ?? '—')),
-              DataCell(Text(selectedEmployeeName ?? 'Employee')),
-              DataCell(Text(startAt == null ? '—' : formatDate(startAt))),
-              DataCell(Text(startAt == null ? '—' : formatTime(startAt))),
-              DataCell(Text(endAt == null ? '—' : formatTime(endAt))),
-              DataCell(SmartHrStatusPill(endAt == null ? 'Missing Out' : 'Present')),
-              DataCell(IconButton(icon: const Icon(Icons.edit_outlined, color: Color(0xFF0864F8)), tooltip: 'Edit record', onPressed: loading || startAt == null ? null : () async {
-                final targetMonth = DateTime(startAt.year, startAt.month);
-                final monthChanged = targetMonth.year != visibleMonth.year || targetMonth.month != visibleMonth.month;
-                if (monthChanged) {
-                  setState(() { visibleMonth = targetMonth; });
-                  await loadMonth();
-                  if (!mounted) return;
-                }
-                selectDay(startAt.day);
-                setState(() { sessionId = session['id'].toString(); inTime = TimeOfDay.fromDateTime(startAt);
-                  if (endAt != null) outTime = TimeOfDay.fromDateTime(endAt);
-                  action = endAt == null ? 'out' : 'both'; uiTab = 0; });
-              }))]);
-          }).toList())),
+          rows: [
+            for (var idx = 0; idx < visible.length; idx++)
+              () {
+                final session = visible[idx];
+                final startAt = parsed(session['clock_in']); final endAt = parsed(session['clock_out']);
+                return DataRow(
+                  color: smartHrZebraRowColor(idx),
+                  cells: [DataCell(Checkbox(value: bulkSelectedIds.contains('${session['id']}'), onChanged: loading || bulkSaving ? null : (checked) => setState(() { if (checked == true) { bulkSelectedIds.add('${session['id']}'); } else { bulkSelectedIds.remove('${session['id']}'); } }))), DataCell(Text(selectedEmployeeCode ?? '—')),
+                  DataCell(Text(selectedEmployeeName ?? 'Employee')),
+                  DataCell(Text(startAt == null ? '—' : formatDate(startAt))),
+                  DataCell(Text(startAt == null ? '—' : formatTime(startAt))),
+                  DataCell(Text(endAt == null ? '—' : formatTime(endAt))),
+                  DataCell(SmartHrStatusPill(endAt == null ? 'Missing Out' : 'Present')),
+                  DataCell(IconButton(icon: const Icon(Icons.edit_outlined, color: Color(0xFF0864F8)), tooltip: 'Edit record', onPressed: loading || startAt == null ? null : () async {
+                    final targetMonth = DateTime(startAt.year, startAt.month);
+                    final monthChanged = targetMonth.year != visibleMonth.year || targetMonth.month != visibleMonth.month;
+                    if (monthChanged) {
+                      setState(() { visibleMonth = targetMonth; });
+                      await loadMonth();
+                      if (!mounted) return;
+                    }
+                    selectDay(startAt.day);
+                    setState(() { sessionId = session['id'].toString(); inTime = TimeOfDay.fromDateTime(startAt);
+                      if (endAt != null) outTime = TimeOfDay.fromDateTime(endAt);
+                      action = endAt == null ? 'out' : 'both'; uiTab = 0; });
+                  }))]);
+              }(),
+          ])),
+        ),
         Row(children: [Text('Page ${currentPage + 1} of ${rows.isEmpty ? 1 : ((rows.length - 1) ~/ pageSize) + 1}'), const Spacer(),
           DropdownButton<int>(value: pageSize, items: [10, 25, 50].map((n) => DropdownMenuItem(value: n, child: Text('$n / page'))).toList(),
             onChanged: (v) => setState(() {pageSize = v ?? 10; currentPage = 0;})),
@@ -1076,10 +1091,14 @@ class _AdminManualCorrectionPageState
             panel('Find Attendance Record', Icons.manage_search, Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               SmartHrKeyboardField(controller: employeeSearch, decoration: InputDecoration(labelText: 'Employee', hintText: 'Search employee name or code',
                 prefixIcon: const Icon(Icons.search), border: const OutlineInputBorder(),
-                suffixIcon: IconButton(icon: const Icon(Icons.clear), onPressed: () => setState(() {employeeSearch.clear(); showEmployeeMatches = false; employeeId = null; sessions = []; monthSessions = []; dayChosen = false;}))),
+                suffixIcon: IconButton(icon: const Icon(Icons.clear), onPressed: () => setState(() {
+                  employeeSearch.clear(); showEmployeeMatches = false; employeeId = null;
+                  selectedEmployeeName = null; selectedEmployeeCode = null; sessionId = null;
+                  bulkSelectedIds.clear(); sessions = []; monthSessions = []; dayChosen = false;
+                }))),
                 onTap: () => setState(() => showEmployeeMatches = true), onChanged: (_) => setState(() {
                   showEmployeeMatches = true; employeeId = null; selectedEmployeeName = null; selectedEmployeeCode = null;
-                  sessions = []; monthSessions = []; sessionId = null; dayChosen = false;
+                  bulkSelectedIds.clear(); sessions = []; monthSessions = []; sessionId = null; dayChosen = false;
                 })),
               if (showEmployeeMatches) ...[
                 const SizedBox(height: 6),

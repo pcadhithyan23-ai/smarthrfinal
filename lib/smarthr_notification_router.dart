@@ -21,6 +21,7 @@ class SmartHrNotificationRouter {
 Future<void> openSmartHrNotificationTarget(
   BuildContext context,
   String rawEventType, {
+  NavigatorState? navigator,
   bool? canLeave,
   bool? canOvertime,
   bool? canCompOff,
@@ -30,6 +31,7 @@ Future<void> openSmartHrNotificationTarget(
   bool? canAnnouncements,
   VoidCallback? onOpenDashboard,
 }) async {
+  final nav = navigator ?? Navigator.maybeOf(context);
   final event = rawEventType.trim().toLowerCase();
   if (event.isEmpty) return;
 
@@ -76,7 +78,7 @@ Future<void> openSmartHrNotificationTarget(
             canAnnouncements ?? canManageModule(role, customModules, 'Announcements & Events');
       }
     } catch (_) {}
-    if (!context.mounted) return;
+    if (!context.mounted && !(nav?.mounted ?? false)) return;
   }
 
   // Missed punch-in/out & shift punch reminders bring the employee straight
@@ -86,7 +88,7 @@ Future<void> openSmartHrNotificationTarget(
       event == 'attendance_punch_out' ||
       event == 'attendance_punch_out_reminder') {
     (onOpenDashboard ?? SmartHrNotificationRouter.focusDashboard)?.call();
-    Navigator.of(context).popUntil((route) => route.isFirst);
+    nav?.popUntil((route) => route.isFirst);
     return;
   }
 
@@ -113,7 +115,7 @@ Future<void> openSmartHrNotificationTarget(
       );
     } else if (event.startsWith('attendance')) {
       (onOpenDashboard ?? SmartHrNotificationRouter.focusDashboard)?.call();
-      Navigator.of(context).popUntil((route) => route.isFirst);
+      nav?.popUntil((route) => route.isFirst);
       return;
     } else if (event.startsWith('hr_letter')) {
       await hr_letters_page.loadLibrary();
@@ -130,7 +132,7 @@ Future<void> openSmartHrNotificationTarget(
     }
   } catch (_) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         const SnackBar(
           content: Text('Unable to open screen. Check your connection and try again.'),
         ),
@@ -139,6 +141,6 @@ Future<void> openSmartHrNotificationTarget(
     return;
   }
 
-  if (!context.mounted || page == null) return;
-  await Navigator.push(context, MaterialPageRoute(builder: (_) => page!));
+  if (page == null || nav == null || !nav.mounted) return;
+  await nav.push(MaterialPageRoute(builder: (_) => page!));
 }

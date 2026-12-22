@@ -139,7 +139,7 @@ class _HolidaysPageState extends State<HolidaysPage> {
   }
 
   Future<void> remove(String id) async {
-    final ok = await showDialog<bool>(
+    final ok = await showSmartHrGlassDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
                 title: SmartHrDialogHeader(
@@ -203,7 +203,7 @@ class _HolidaysPageState extends State<HolidaysPage> {
     date = DateTime.now();
     branchId = null;
     optional = false;
-    await showDialog<void>(context: context, builder: (dialogContext) => StatefulBuilder(
+    await showSmartHrGlassDialog<void>(context: context, builder: (dialogContext) => StatefulBuilder(
       builder: (context, updateDialog) => AlertDialog(
         title: const SmartHrDialogHeader(
           icon: Icons.event_available_outlined,
@@ -282,7 +282,7 @@ class _HolidaysPageState extends State<HolidaysPage> {
     final records = upcomingOnly ? upcoming : allRecords;
     return Scaffold(
       appBar: AppBar(title: const Text('My Holidays'), actions: [IconButton(onPressed: refresh, icon: const Icon(Icons.refresh))]),
-      body: loading ? const Center(child: CircularProgressIndicator()) : error != null ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [const Text('Unable to load holidays'), TextButton(onPressed: refresh, child: const Text('Retry'))])) : ListView(padding: const EdgeInsets.all(18), children: [
+      body: loading ? const SmartHrSkeletonLoader.page(rows: 5, withMetrics: false) : error != null ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [const Text('Unable to load holidays'), TextButton(onPressed: refresh, child: const Text('Retry'))])) : ListView(padding: const EdgeInsets.all(18), children: [
         Container(padding: const EdgeInsets.all(22), decoration: BoxDecoration(borderRadius: BorderRadius.circular(20), gradient: const LinearGradient(colors: [Color(0xFF146B91), Color(0xFF159BBA)])), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('UPCOMING HOLIDAY', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.bold)),
           const SizedBox(height: 12), Text(next == null ? 'No upcoming holidays in this view' : next['title'].toString(), style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)),
@@ -377,35 +377,43 @@ class _HolidaysPageState extends State<HolidaysPage> {
           if (error != null) Column(children: [Text('Unable to load holidays', style: TextStyle(color: Theme.of(context).colorScheme.error)),
             SelectableText(error!), TextButton(onPressed: refresh, child: const Text('Retry'))]),
           if (!loading && error == null) ...[
-            LayoutBuilder(builder: (context, tableBounds) => SingleChildScrollView(scrollDirection: Axis.horizontal, child: ConstrainedBox(constraints: BoxConstraints(minWidth: tableBounds.maxWidth), child: DataTable(
-              headingRowHeight: 44, dataRowMinHeight: 44, dataRowMaxHeight: 52, columnSpacing: 18,
-              headingRowColor: WidgetStateProperty.all(const Color(0xffe7efff)),
-              columns: const [DataColumn(label: Text('#')), DataColumn(label: Text('Date')),
-                DataColumn(label: Text('Day')), DataColumn(label: Text('Holiday Name')),
-                DataColumn(label: Text('Type')), DataColumn(label: Text('Branch')),
-                DataColumn(label: Text('Action'))],
-              rows: visible.asMap().entries.map((entry) {
-                final h = entry.value;
-                final parsedDate = DateTime.tryParse(h['holiday_date'].toString());
-                const days = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
-                final system = h['id'].toString().startsWith('national-');
-                return DataRow(cells: [
-                  DataCell(Text('${currentPage * pageSize + entry.key + 1}')),
-                  DataCell(Text(parsedDate == null ? '${h['holiday_date'] ?? '—'}' : '${parsedDate.day.toString().padLeft(2, '0')}/${parsedDate.month.toString().padLeft(2, '0')}/${parsedDate.year}')),
-                  DataCell(Text(parsedDate == null ? '—' : days[parsedDate.weekday - 1])),
-                  DataCell(SizedBox(width: 190, child: Text(h['title'].toString()))),
-                  DataCell(SmartHrStatusPill(
-                    h['is_optional'] == true ? 'Optional' : 'Holiday',
-                    color: h['is_optional'] == true ? const Color(0xFF7C3AED) : const Color(0xFF16A34A),
-                  )),
-                  DataCell(SizedBox(width: 135, child: Text(branchName(h)))),
-                  DataCell(widget.canManage && !system
-                    ? IconButton(onPressed: () => remove(h['id'].toString()),
-                        icon: const Icon(Icons.delete_outline, color: Colors.red), tooltip: 'Delete')
-                    : const Icon(Icons.lock_outline, size: 17, color: Colors.grey)),
-                ]);
-              }).toList(),
-            )))),
+            Container(
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: const Color(0xFFDCE7F5)),
+              ),
+              child: LayoutBuilder(builder: (context, tableBounds) => SingleChildScrollView(scrollDirection: Axis.horizontal, child: ConstrainedBox(constraints: BoxConstraints(minWidth: tableBounds.maxWidth), child: DataTable(
+                headingRowHeight: 44, dataRowMinHeight: 44, dataRowMaxHeight: 52, columnSpacing: 18,
+                headingRowColor: WidgetStateProperty.all(const Color(0xFFDCEAFF)),
+                columns: const [DataColumn(label: Text('#')), DataColumn(label: Text('Date')),
+                  DataColumn(label: Text('Day')), DataColumn(label: Text('Holiday Name')),
+                  DataColumn(label: Text('Type')), DataColumn(label: Text('Branch')),
+                  DataColumn(label: Text('Action'))],
+                rows: visible.asMap().entries.map((entry) {
+                  final h = entry.value;
+                  final parsedDate = DateTime.tryParse(h['holiday_date'].toString());
+                  const days = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+                  final system = h['id'].toString().startsWith('national-');
+                  return DataRow(color: smartHrZebraRowColor(entry.key), cells: [
+                    DataCell(Text('${currentPage * pageSize + entry.key + 1}')),
+                    DataCell(Text(parsedDate == null ? '${h['holiday_date'] ?? '—'}' : '${parsedDate.day.toString().padLeft(2, '0')}/${parsedDate.month.toString().padLeft(2, '0')}/${parsedDate.year}')),
+                    DataCell(Text(parsedDate == null ? '—' : days[parsedDate.weekday - 1])),
+                    DataCell(SizedBox(width: 190, child: Text(h['title'].toString(), style: const TextStyle(fontWeight: FontWeight.w600)))),
+                    DataCell(SmartHrStatusPill(
+                      h['is_optional'] == true ? 'Optional' : 'Holiday',
+                      color: h['is_optional'] == true ? const Color(0xFF7C3AED) : const Color(0xFF16A34A),
+                    )),
+                    DataCell(SizedBox(width: 135, child: Text(branchName(h)))),
+                    DataCell(widget.canManage && !system
+                      ? IconButton(onPressed: () => remove(h['id'].toString()),
+                          icon: const Icon(Icons.delete_outline, color: Colors.red), tooltip: 'Delete')
+                      : const Icon(Icons.lock_outline, size: 17, color: Colors.grey)),
+                  ]);
+                }).toList(),
+              )))),
+            ),
             if (records.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('No holidays found for these filters.')),
             const SizedBox(height: 12),
             Row(children: [Expanded(child: Text(records.isEmpty ? '0 records' :

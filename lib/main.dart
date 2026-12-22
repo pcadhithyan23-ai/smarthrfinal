@@ -16,6 +16,8 @@ import 'admin_manual_correction_page.dart' deferred as manual_corr_page;
 import 'employee_profile_page.dart' deferred as profile_page;
 import 'audit_logs_page.dart' deferred as audit_logs_page;
 import 'smarthr_theme.dart';
+import 'smarthr_celebration.dart';
+import 'smarthr_announcement_popup.dart';
 import 'hr_daily_attendance_details_page.dart' deferred as daily_att_details_page;
 import 'hr_reports_hub_page.dart' deferred as hr_reports_hub_page;
 import 'hr_approval_inbox_page.dart' deferred as hr_approval_inbox_page;
@@ -67,6 +69,7 @@ Future<bool> _consumeFreshPendingRecovery() async {
   try {
     final prefs = await SharedPreferences.getInstance();
     final ts = prefs.getInt(_kPendingRecoveryPref);
+    await prefs.remove(_kPendingRecoveryPref);
     if (ts == null) return false;
     final ageMs = DateTime.now().millisecondsSinceEpoch - ts;
     return ageMs >= 0 && ageMs <= const Duration(minutes: 60).inMilliseconds;
@@ -127,14 +130,28 @@ class _SmartHrStartupState extends State<SmartHrStartup> {
           _initialAuthLinkError = smartHrErrorMessage('${qp['error_code'] ?? frag['error_code'] ?? ''} $err');
         }
         final type = qp['type'] ?? frag['type'];
-        final hasAuthError = err != null && err.trim().isNotEmpty;
-        if (type == 'recovery' || (!hasAuthError && qp.containsKey('code'))) {
+        if (type == 'recovery') {
           hadRecoveryFlag = true;
         }
       } catch (_) {}
     }
 
     final pendingRecoveryBeforeInit = await _consumeFreshPendingRecovery();
+
+    if (kIsWeb) {
+      try {
+        final qp = Uri.base.queryParameters;
+        final frag = Uri.base.fragment.contains('=')
+            ? Uri.splitQueryString(Uri.base.fragment.replaceFirst(RegExp(r'^/?\??'), ''))
+            : const <String, String>{};
+        final err = qp['error_description'] ?? frag['error_description'] ?? qp['error'] ?? frag['error'];
+        final type = qp['type'] ?? frag['type'];
+        final hasAuthError = err != null && err.trim().isNotEmpty;
+        if (type == 'recovery' || (!hasAuthError && qp.containsKey('code') && pendingRecoveryBeforeInit)) {
+          hadRecoveryFlag = true;
+        }
+      } catch (_) {}
+    }
 
     await Future.wait<void>([
       Supabase.initialize(url: widget.url, publishableKey: widget.keyValue).then<void>((_) {
@@ -143,6 +160,7 @@ class _SmartHrStartupState extends State<SmartHrStartup> {
           (data) {
             if (data.event == AuthChangeEvent.passwordRecovery) {
               _passwordRecoveryMode.value = true;
+              _smarthrNavigatorKey.currentState?.popUntil((r) => r.isFirst);
             } else if (data.event == AuthChangeEvent.signedOut) {
               _passwordRecoveryMode.value = false;
               unawaited(_setPendingRecovery(false));
@@ -155,6 +173,7 @@ class _SmartHrStartupState extends State<SmartHrStartup> {
         if ((hadRecoveryFlag || pendingRecoveryBeforeInit) &&
             Supabase.instance.client.auth.currentSession != null) {
           _passwordRecoveryMode.value = true;
+          _smarthrNavigatorKey.currentState?.popUntil((r) => r.isFirst);
         }
       }),
       Future<void>.delayed(const Duration(milliseconds: 1600)),
@@ -184,17 +203,26 @@ class _SmartHrStartupState extends State<SmartHrStartup> {
             Center(child: Padding(
               padding: const EdgeInsets.all(28),
               child: Column(mainAxisSize: MainAxisSize.min, children: [
-                TweenAnimationBuilder<double>(
-                  tween: Tween(begin: 0.0, end: 1.0),
-                  duration: const Duration(milliseconds: 1100),
-                  curve: Curves.easeOutCubic,
-                  builder: (context, value, child) => Opacity(
-                    opacity: value,
-                    child: Transform.scale(scale: .85 + .15 * value, child: child)),
-                  child: Image.asset('assets/images/smarthr_logo.png',
-                    width: 250, cacheWidth: 500, fit: BoxFit.contain),
+                Container(
+                  padding: const EdgeInsets.all(22),
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: RadialGradient(
+                      colors: [Color(0x140756B8), Color(0x000756B8)],
+                    ),
+                  ),
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(begin: 0.0, end: 1.0),
+                    duration: const Duration(milliseconds: 1100),
+                    curve: Curves.easeOutCubic,
+                    builder: (context, value, child) => Opacity(
+                      opacity: value,
+                      child: Transform.scale(scale: .85 + .15 * value, child: child)),
+                    child: Image.asset('assets/images/smarthr_logo.png',
+                      width: 250, cacheWidth: 500, fit: BoxFit.contain),
+                  ),
                 ),
-                const SizedBox(height: 30),
+                const SizedBox(height: 22),
                 if (failed) ...[
                   Text(_configured ? 'Unable to start SmartHr. Please check your connection.' :
                     'SmartHr setup is incomplete. Please contact your administrator.',
@@ -204,12 +232,20 @@ class _SmartHrStartupState extends State<SmartHrStartup> {
                     _startup = _initialize();
                   }), child: const Text('Retry')),
                 ] else ...[
-                  const SizedBox(width: 100, child: LinearProgressIndicator(
-                    minHeight: 3, color: Color(0xFF1688E8),
-                    backgroundColor: Color(0xFFE5EFF9))),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: const SizedBox(
+                      width: 116,
+                      child: LinearProgressIndicator(
+                        minHeight: 4,
+                        color: Color(0xFF1688E8),
+                        backgroundColor: Color(0xFFE5EFF9),
+                      ),
+                    ),
+                  ),
                   const SizedBox(height: 14),
                   const Text('Starting SmartHr', style: TextStyle(
-                    color: Color(0xFF64748B), fontSize: 12)),
+                    color: Color(0xFF64748B), fontSize: 12, fontWeight: FontWeight.w600)),
                 ],
               ]),
             )),
@@ -301,56 +337,244 @@ class SmartHrAuthShell extends StatelessWidget {
   final String title;
   final String subtitle;
   final List<Widget> children;
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: const Color(0xFF081F43),
-    body: Stack(children: [
-      const Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
-        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
-          colors: [Color(0xFF071A38), Color(0xFF124D9C), Color(0xFF087FC7)]),
-      ))),
-      Positioned(top: -160, right: -100, child: IgnorePointer(child: Container(
-        width: 420, height: 420, decoration: BoxDecoration(shape: BoxShape.circle,
-          border: Border.all(color: Colors.white12, width: 55)),
-      ))),
-      Positioned(bottom: -180, left: -120, child: IgnorePointer(child: Container(
-        width: 480, height: 480, decoration: BoxDecoration(shape: BoxShape.circle,
-          color: Colors.white.withValues(alpha: .06)),
-      ))),
-      SafeArea(child: Center(child: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-        child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 460),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Container(
-              padding: const EdgeInsets.fromLTRB(28, 30, 28, 22),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(24),
-                border: Border.all(color: const Color(0xFFD6E3F5)),
-                boxShadow: const [BoxShadow(color: Color(0x45031838), blurRadius: 42, offset: Offset(0, 16))],
-              ),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Center(child: Image.asset('assets/images/smarthr_logo.png',
-                  width: 210, height: 74, cacheWidth: 480, fit: BoxFit.contain,
-                  semanticLabel: 'SmartHr Attendance & Payroll logo')),
-                const SizedBox(height: 20),
-                Center(child: Container(width: 38, height: 4, decoration: BoxDecoration(
-                  color: const Color(0xFF1688E8), borderRadius: BorderRadius.circular(8)))),
-                const SizedBox(height: 18),
-                Text(title, textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 27, fontWeight: FontWeight.w800, color: Color(0xFF0A2754))),
-                const SizedBox(height: 8),
-                Text(subtitle, textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 13, color: Color(0xFF64748B))),
-                const SizedBox(height: 26),
-                ...children,
-              ])),
-            const SizedBox(height: 12),
-            const SmartHrCopyrightFooter(onDark: true),
-          ]))),
-      )),
-    ]),
+
+  Widget _featurePill(IconData icon, String text) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+    decoration: BoxDecoration(
+      color: Colors.white.withValues(alpha: .11),
+      borderRadius: BorderRadius.circular(999),
+      border: Border.all(color: Colors.white.withValues(alpha: .18)),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 15, color: const Color(0xFF7CE8FF)),
+        const SizedBox(width: 7),
+        Text(
+          text,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    ),
   );
+
+  @override
+  Widget build(BuildContext context) {
+    final formCard = SmartHrReveal(
+      travel: 16,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(28, 30, 28, 22),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(26),
+          border: Border.all(color: const Color(0xFFD6E3F5)),
+          boxShadow: const [
+            BoxShadow(color: Color(0x45031838), blurRadius: 44, offset: Offset(0, 18)),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Image.asset(
+                'assets/images/smarthr_logo.png',
+                width: 210,
+                height: 74,
+                cacheWidth: 480,
+                fit: BoxFit.contain,
+                semanticLabel: 'SmartHr Attendance & Payroll logo',
+              ),
+            ),
+            const SizedBox(height: 18),
+            Center(
+              child: Container(
+                width: 44,
+                height: 4,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF0756B8), Color(0xFF00A7A0)],
+                  ),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 27,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.5,
+                color: Color(0xFF0A2754),
+              ),
+            ),
+            const SizedBox(height: 7),
+            Text(
+              subtitle,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+            ),
+            const SizedBox(height: 24),
+            ...children,
+          ],
+        ),
+      ),
+    );
+
+    return Scaffold(
+      backgroundColor: const Color(0xFF071B3B),
+      body: Stack(
+        children: [
+          const Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFF051836), Color(0xFF0A4396), Color(0xFF0B85D6)],
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            top: -150,
+            right: -90,
+            child: IgnorePointer(
+              child: Container(
+                width: 420,
+                height: 420,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white12, width: 52),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            bottom: -180,
+            left: -120,
+            child: IgnorePointer(
+              child: Container(
+                width: 480,
+                height: 480,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.white.withValues(alpha: .06),
+                ),
+              ),
+            ),
+          ),
+          SafeArea(
+            child: LayoutBuilder(
+              builder: (context, bounds) {
+                final splitDesktop = bounds.maxWidth >= 900;
+                if (splitDesktop) {
+                  return Center(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 1040),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Expanded(
+                              flex: 11,
+                              child: Padding(
+                                padding: const EdgeInsets.only(right: 36),
+                                child: SmartHrReveal(
+                                  delayMs: 60,
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const SmartHrBlendedHeroArt(
+                                        size: 290,
+                                        floatAmplitude: 6,
+                                      ),
+                                      const SizedBox(height: 18),
+                                      const Text(
+                                        'Attendance,\nShifts & Payroll',
+                                        style: TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 34,
+                                          fontWeight: FontWeight.w800,
+                                          height: 1.15,
+                                          letterSpacing: -0.7,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 10),
+                                      const Text(
+                                        'Real-time GPS check-ins, smart shift schedules, and instant salary slips — built for fast teams.',
+                                        style: TextStyle(
+                                          color: Color(0xFFD5E6FF),
+                                          fontSize: 14,
+                                          height: 1.5,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 18),
+                                      Wrap(
+                                        spacing: 8,
+                                        runSpacing: 8,
+                                        children: [
+                                          _featurePill(Icons.location_on_outlined, 'GPS Attendance'),
+                                          _featurePill(Icons.calendar_month_outlined, 'Smart Shifts'),
+                                          _featurePill(Icons.payments_outlined, 'Instant Payslips'),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              flex: 10,
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 460),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    formCard,
+                                    const SizedBox(height: 12),
+                                    const SmartHrCopyrightFooter(onDark: true),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                }
+
+                return Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 460),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          formCard,
+                          const SizedBox(height: 12),
+                          const SmartHrCopyrightFooter(onDark: true),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class LoginPage extends StatefulWidget {
@@ -606,7 +830,6 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
     }
     setState(() { busy = true; message = null; isError = false; });
     try {
-      await _setPendingRecovery(true);
       final redirect = kIsWeb
           ? Uri.base.resolve('.').toString()
           : 'in.smarthr.app://reset-callback';
@@ -614,6 +837,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
         target,
         redirectTo: redirect,
       );
+      await _setPendingRecovery(true);
       if (mounted) {
         recoveryCode.clear();
         setState(() {
@@ -650,6 +874,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
       return;
     }
     setState(() { busy = true; message = null; isError = false; });
+    _passwordRecoveryMode.value = true;
     try {
       final res = await Supabase.instance.client.auth.verifyOTP(
         email: target,
@@ -660,11 +885,9 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
         throw const AuthException('Could not verify recovery code.');
       }
       await _setPendingRecovery(true);
-      _passwordRecoveryMode.value = true;
-      if (mounted && Navigator.canPop(context)) {
-        Navigator.pop(context);
-      }
+      _smarthrNavigatorKey.currentState?.popUntil((r) => r.isFirst);
     } on AuthException catch (e) {
+      _passwordRecoveryMode.value = false;
       var friendly = smartHrErrorMessage(e);
       final raw = e.toString().toLowerCase();
       if (friendly.startsWith('Something went wrong') ||
@@ -677,6 +900,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
       }
       if (mounted) setState(() { isError = true; message = friendly; });
     } catch (_) {
+      _passwordRecoveryMode.value = false;
       if (mounted) {
         setState(() {
           isError = true;
@@ -887,6 +1111,11 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
   int? absentToday;
   int? scheduledToday;
   String? attendanceSummaryError;
+  List<SmartHrNewsItem> _tickerItems = const [];
+  bool _tickerLoaded = false;
+  SmartHrCelebrationConfig? _activeDecoration;
+  String _lastCelebrationActivation = '';
+  bool _popupShowing = false;
   String selected = 'Dashboard';
   int photoRefresh = 0;
   int punchRefresh = 0;
@@ -910,6 +1139,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
         punchRefresh++;
       });
       loadStats();
+      _loadTickerNews();
     });
   }
 
@@ -952,7 +1182,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     if (reloadProfile || profile == null) {
       await load();
     } else {
-      await loadStats();
+      await Future.wait([loadStats(), _loadTickerNews()]);
     }
   }
 
@@ -983,7 +1213,9 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
         loading = false;
         photoRefresh++;
       });
-      if (row?['status'] == 'active') await loadStats();
+      if (row?['status'] == 'active') {
+        await Future.wait([loadStats(), _loadTickerNews()]);
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -998,7 +1230,6 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
       role == 'super_admin' ||
       canManageModule(role, customModules, 'Attendance Management') ||
       canManageModule(role, customModules, 'Reports') ||
-      canManageModule(role, customModules, 'Employees') ||
       canManageModule(role, customModules, 'Payroll');
 
   bool _canOpenApprovalCenter(String role) =>
@@ -1197,6 +1428,261 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     }
   }
 
+  static String _tickerDateLabel(dynamic raw) {
+    final dt = DateTime.tryParse('$raw');
+    if (dt == null) return '';
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    return '${dt.day} ${months[dt.month - 1]}';
+  }
+
+  static String _tickerTimeLabel(dynamic raw) {
+    final text = '${raw ?? ''}'.trim();
+    final parts = text.split(':');
+    if (parts.length < 2) return '';
+    final h = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    if (h == null || m == null) return '';
+    final suffix = h >= 12 ? 'PM' : 'AM';
+    final h12 = h % 12 == 0 ? 12 : h % 12;
+    return '$h12:${m.toString().padLeft(2, '0')} $suffix';
+  }
+
+  Future<List<Map<String, dynamic>>> _fetchActiveAnnouncements(
+    SupabaseClient client,
+  ) async {
+    List<dynamic> rawRows;
+    try {
+      final rows = await client
+          .from('company_announcements')
+          .select(
+            'id,title,message,item_type,event_date,event_time,venue,created_at,display_days,expires_at',
+          )
+          .eq('is_published', true)
+          .order('created_at', ascending: false)
+          .limit(15)
+          .timeout(const Duration(seconds: 8));
+      rawRows = rows as List<dynamic>;
+    } on PostgrestException catch (pe) {
+      if (pe.message.contains('display_days') ||
+          pe.message.contains('expires_at') ||
+          pe.code == '42703') {
+        final fallback = await client
+            .from('company_announcements')
+            .select(
+              'id,title,message,item_type,event_date,event_time,venue,created_at',
+            )
+            .eq('is_published', true)
+            .order('created_at', ascending: false)
+            .limit(15)
+            .timeout(const Duration(seconds: 8));
+        rawRows = fallback as List<dynamic>;
+      } else {
+        rethrow;
+      }
+    }
+    final nowUtc = DateTime.now().toUtc();
+    final active = <Map<String, dynamic>>[];
+    for (final raw in rawRows) {
+      final item = Map<String, dynamic>.from(raw as Map);
+      final expRaw = item['expires_at'];
+      if (expRaw != null) {
+        final exp = DateTime.tryParse('$expRaw');
+        if (exp != null && !exp.isAfter(nowUtc)) continue;
+      }
+      active.add(item);
+    }
+    return active;
+  }
+
+  Future<void> _presentAnnouncementPopup(
+    List<Map<String, dynamic>> unseen,
+    SharedPreferences prefs,
+    String seenAnnKey,
+    Set<String> seenIds,
+  ) async {
+    if (!mounted || _popupShowing || unseen.isEmpty) return;
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    _popupShowing = true;
+    try {
+      final action = await showSmartHrAnnouncementPopup(
+        context,
+        items: unseen,
+      );
+      seenIds.addAll(unseen.map((a) => '${a['id']}'));
+      final stored = seenIds.toList();
+      await prefs.setStringList(
+        seenAnnKey,
+        stored.length > 150 ? stored.sublist(stored.length - 150) : stored,
+      );
+      if (action == 'view_all' && mounted) {
+        openModule('Announcements & Events', '${profile?['role'] ?? 'employee'}');
+      }
+    } finally {
+      _popupShowing = false;
+    }
+  }
+
+  Future<void> _loadTickerNews() async {
+    try {
+      final client = Supabase.instance.client;
+      final now = DateTime.now();
+      final todayIso =
+          '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+      final until = now.add(const Duration(days: 30));
+      final untilIso =
+          '${until.year.toString().padLeft(4, '0')}-${until.month.toString().padLeft(2, '0')}-${until.day.toString().padLeft(2, '0')}';
+
+      final uid = client.auth.currentUser?.id;
+      final res = await Future.wait<dynamic>([
+        _fetchActiveAnnouncements(client)
+            .catchError((_) => <Map<String, dynamic>>[]),
+        client
+            .from('holidays')
+            .select('id,holiday_date,title,branch_id,is_optional')
+            .gte('holiday_date', todayIso)
+            .lte('holiday_date', untilIso)
+            .order('holiday_date')
+            .limit(8)
+            .timeout(const Duration(seconds: 8))
+            .then<List<dynamic>>((v) => List<dynamic>.from(v))
+            .catchError((_) => <dynamic>[]),
+        if (uid != null && !_canViewOrgStats('${profile?['role'] ?? 'employee'}'))
+          client
+              .from('employee_records')
+              .select('branch_id')
+              .eq('user_id', uid)
+              .maybeSingle()
+              .timeout(const Duration(seconds: 8))
+              .catchError((_) => null)
+        else
+          Future<dynamic>.value(null),
+        fetchSmartHrCelebrationConfig(client).catchError((_) => null),
+      ]);
+
+      final announcementsList = res[0] as List<Map<String, dynamic>>;
+      final holidaysList = res[1] as List<dynamic>;
+      final myBranchId = (res[2] as Map<String, dynamic>?)?['branch_id']?.toString();
+      final celebrationCfg = res[3] as SmartHrCelebrationConfig?;
+      final isOrgViewer = _canViewOrgStats('${profile?['role'] ?? 'employee'}');
+
+      final nextItems = <SmartHrNewsItem>[];
+      for (final item in announcementsList) {
+        final title = '${item['title'] ?? ''}'.trim();
+        if (title.isEmpty) continue;
+        final isEvent = '${item['item_type'] ?? ''}' == 'event';
+        final cleanMsg =
+            '${item['message'] ?? ''}'.replaceAll(RegExp(r'\s+'), ' ').trim();
+        if (isEvent) {
+          final d = _tickerDateLabel(item['event_date']);
+          final t = _tickerTimeLabel(item['event_time']);
+          final when = [d, t].where((s) => s.isNotEmpty).join(', ');
+          final venue = '${item['venue'] ?? ''}'.trim();
+          final meta = [title, when, venue].where((s) => s.isNotEmpty).join(' • ');
+          final line = cleanMsg.isNotEmpty &&
+                  cleanMsg.toLowerCase() != title.toLowerCase()
+              ? '$meta — $cleanMsg'
+              : meta;
+          nextItems.add(SmartHrNewsItem(
+            tag: 'EVENT',
+            text: line,
+            dotColor: const Color(0xFF10B981),
+          ));
+        } else {
+          final line = cleanMsg.isNotEmpty &&
+                  cleanMsg.toLowerCase() != title.toLowerCase()
+              ? '$title — $cleanMsg'
+              : title;
+          nextItems.add(SmartHrNewsItem(
+            tag: 'ANNOUNCEMENT',
+            text: line,
+            dotColor: const Color(0xFF0756B8),
+          ));
+        }
+      }
+
+      for (final raw in holidaysList) {
+        final h = Map<String, dynamic>.from(raw as Map);
+        final hBranch = h['branch_id']?.toString();
+        if (!isOrgViewer && hBranch != null && hBranch != myBranchId) continue;
+        final title = '${h['title'] ?? ''}'.trim();
+        if (title.isEmpty) continue;
+        final dateStr = _tickerDateLabel(h['holiday_date']);
+        nextItems.add(SmartHrNewsItem(
+          tag: h['is_optional'] == true ? 'OPTIONAL HOLIDAY' : 'HOLIDAY',
+          text: dateStr.isNotEmpty ? '$title ($dateStr)' : title,
+          dotColor: const Color(0xFF7C3AED),
+        ));
+      }
+
+      SmartHrCelebrationConfig? nextDecoration;
+      bool updateDecoration = false;
+      final prefs = await SharedPreferences.getInstance();
+      if (celebrationCfg != null) {
+        if (!celebrationCfg.isActive) {
+          nextDecoration = null;
+          updateDecoration = true;
+        } else if (celebrationCfg.displayMode == 'always') {
+          nextDecoration = celebrationCfg;
+          updateDecoration = true;
+        } else if (celebrationCfg.displayMode == 'once') {
+          final seenDecoKey = 'smarthr_seen_deco_${uid ?? 'user'}';
+          final actId = celebrationCfg.activationId.isNotEmpty
+              ? celebrationCfg.activationId
+              : '${celebrationCfg.themeKey}_${celebrationCfg.durationSeconds}';
+          if (prefs.getString(seenDecoKey) != actId) {
+            await prefs.setString(seenDecoKey, actId);
+            nextDecoration = celebrationCfg;
+            updateDecoration = true;
+          }
+        } else {
+          final actId = celebrationCfg.activationId.isNotEmpty
+              ? celebrationCfg.activationId
+              : '${celebrationCfg.themeKey}_${celebrationCfg.durationSeconds}';
+          if (_lastCelebrationActivation != actId) {
+            _lastCelebrationActivation = actId;
+            nextDecoration = celebrationCfg;
+            updateDecoration = true;
+          }
+        }
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _tickerItems = nextItems;
+        _tickerLoaded = true;
+        if (updateDecoration) {
+          _activeDecoration = nextDecoration;
+        }
+      });
+
+      if (uid != null &&
+          profile?['status'] == 'active' &&
+          announcementsList.isNotEmpty &&
+          !_popupShowing &&
+          (ModalRoute.of(context)?.isCurrent ?? true)) {
+        final seenAnnKey = 'smarthr_seen_announcements_$uid';
+        final seenIds =
+            (prefs.getStringList(seenAnnKey) ?? const <String>[]).toSet();
+        final unseen = announcementsList
+            .where((a) => !seenIds.contains('${a['id']}'))
+            .take(5)
+            .toList();
+        if (unseen.isNotEmpty && mounted) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _presentAnnouncementPopup(unseen, prefs, seenAnnKey, seenIds);
+          });
+        }
+      }
+    } catch (_) {
+      if (mounted && !_tickerLoaded) {
+        setState(() => _tickerLoaded = true);
+      }
+    }
+  }
+
   IconData moduleIcon(String m) => {
     'User Approvals': Icons.admin_panel_settings_outlined,
     'Employees': Icons.groups_outlined,
@@ -1248,6 +1734,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     bool reloadStats = true,
     bool reloadPunch = false,
     bool reloadPhoto = false,
+    bool reloadNews = false,
   }) async {
     await Navigator.push(context, MaterialPageRoute(builder: (_) => page));
     if (!mounted) return;
@@ -1259,6 +1746,9 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     if (reloadStats) {
       await loadStats();
     }
+    if (reloadNews) {
+      await _loadTickerNews();
+    }
   }
 
   Future<void> _openDeferred(
@@ -1267,6 +1757,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     bool reloadStats = true,
     bool reloadPunch = false,
     bool reloadPhoto = false,
+    bool reloadNews = false,
   }) async {
     if (_openingRoute) return;
     _openingRoute = true;
@@ -1288,6 +1779,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
       reloadStats: reloadStats,
       reloadPunch: reloadPunch,
       reloadPhoto: reloadPhoto,
+      reloadNews: reloadNews,
     );
   }
 
@@ -1296,7 +1788,8 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     if (m == 'Announcements & Events') {
       _openDeferred(announcements_page.loadLibrary,
           () => announcements_page.AnnouncementsEventsPage(admin: canManage('Announcements & Events')),
-          reloadStats: false);
+          reloadStats: false,
+          reloadNews: true);
       return;
     }
     if (m == 'Helpdesk') {
@@ -1361,7 +1854,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                             : m == 'Timesheets'
                                 ? () => _openDeferred(timesheets_page.loadLibrary, () => timesheets_page.TimesheetsPage(), reloadStats: false)
                                 : m == 'Holidays'
-                                    ? () => _openDeferred(holidays_page.loadLibrary, () => holidays_page.HolidaysPage(canManage: canManage('Holidays')), reloadPunch: true)
+                                    ? () => _openDeferred(holidays_page.loadLibrary, () => holidays_page.HolidaysPage(canManage: canManage('Holidays')), reloadPunch: true, reloadNews: true)
                                     : m == 'Shifts'
                                         ? () => _openDeferred(shifts_page.loadLibrary, () => shifts_page.ShiftsPage(canManage: canManage('Shifts')), reloadPunch: true)
                                         : m == 'Payroll' && canManage('Payroll')
@@ -1381,76 +1874,71 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
   }
 
   Widget statCard(String label, String value, IconData icon, Color color) {
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 420),
-      curve: Curves.easeOutCubic,
-      builder: (context, progress, child) => Opacity(
-        opacity: progress,
-        child: Transform.translate(offset: Offset(0, 10 * (1 - progress)), child: child),
-      ),
-      child: Container(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0xFFDCE7F5)),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x0D0F294A),
-              blurRadius: 12,
-              offset: Offset(0, 4),
-            ),
-          ],
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(16),
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-            decoration: BoxDecoration(
-              border: Border(left: BorderSide(color: color, width: 4)),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
+    return SmartHrReveal(
+      travel: 12,
+      child: SmartHrHoverCard(
+        accent: color,
+        borderRadius: 18,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          decoration: BoxDecoration(
+            border: Border(left: BorderSide(color: color, width: 4)),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
                         value,
+                        maxLines: 1,
                         style: const TextStyle(
                           color: SmartHrTheme.ink,
                           fontSize: 23,
                           fontWeight: FontWeight.w800,
+                          letterSpacing: -0.4,
                           height: 1.1,
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        label,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Color(0xFF60758F),
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      label,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Color(0xFF60758F),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
                       ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      color.withValues(alpha: .16),
+                      color.withValues(alpha: .06),
                     ],
                   ),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: color.withValues(alpha: .22)),
                 ),
-                const SizedBox(width: 8),
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: color.withValues(alpha: .11),
-                    borderRadius: BorderRadius.circular(11),
-                  ),
-                  child: Icon(icon, color: color, size: 20),
-                ),
-              ],
-            ),
+                child: Icon(icon, color: color, size: 21),
+              ),
+            ],
           ),
         ),
       ),
@@ -1472,34 +1960,57 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
         const Color(0xFF7C3AED), const Color(0xFFF59E0B),
         const Color(0xFF0891B2), const Color(0xFFE11D48),
       ];
-      final color = palette[modules.indexOf(m) % palette.length];
-      return Card(
-        margin: EdgeInsets.zero,
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
+      final idx = modules.indexOf(m);
+      final color = palette[idx % palette.length];
+      return SmartHrReveal(
+        delayMs: (idx % 8) * 35,
+        travel: 10,
+        child: SmartHrHoverCard(
           onTap: () => openModule(m, role),
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+          accent: color,
+          borderRadius: 18,
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
               Container(
-                width: 50, height: 50,
+                width: 52,
+                height: 52,
                 decoration: BoxDecoration(
-                  color: color.withValues(alpha: .13),
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      color.withValues(alpha: .17),
+                      color.withValues(alpha: .06),
+                    ],
+                  ),
                   borderRadius: BorderRadius.circular(17),
+                  border: Border.all(color: color.withValues(alpha: .22)),
                 ),
                 child: Icon(moduleIcon(m), color: color, size: 25),
               ),
               const SizedBox(height: 8),
-              Text(m, maxLines: 2, overflow: TextOverflow.ellipsis,
+              Text(
+                m,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
-            ]),
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12.5,
+                  color: SmartHrTheme.ink,
+                ),
+              ),
+            ],
           ),
         ),
       );
     }
 
-    return Scaffold(
+    return Stack(
+      children: [
+        Scaffold(
       appBar: AppBar(
         title: Image.asset('assets/images/smarthr_logo_light.png', width: 168, height: 44, cacheWidth: 360, fit: BoxFit.contain),
         actions: [
@@ -1531,7 +2042,18 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
             _refreshDashboard();
           }, icon: const Icon(Icons.refresh)),
           IconButton(tooltip: 'Sign out',
-            onPressed: () async { _employeeTheme.value = false; await Supabase.instance.client.auth.signOut(); },
+            onPressed: () async {
+              try {
+                await Supabase.instance.client.auth.signOut();
+                _employeeTheme.value = false;
+              } catch (e) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Sign out failed: ${smartHrErrorMessage(e)}')),
+                  );
+                }
+              }
+            },
             icon: const Icon(Icons.logout)),
         ],
       ),
@@ -1575,7 +2097,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
             ])))
           : null,
       body: loading
-        ? const Center(child: CircularProgressIndicator())
+        ? const SmartHrSkeletonLoader.dashboard()
         : failure != null
           ? Center(child: Padding(
               padding: const EdgeInsets.all(16),
@@ -1632,53 +2154,129 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                       ...modules.map((m) => ListTile(
                         dense: true, leading: Icon(moduleIcon(m), size: 20),
                         title: Text(m), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        hoverColor: const Color(0x1E60A5FA),
                         iconColor: const Color(0xFF8CCBFF), textColor: Colors.white, onTap: () => openModule(m, role))),
                       const SizedBox(height: 20),
                       const Divider(color: Color(0xFF284466)),
                       const SmartHrCopyrightFooter(onDark: true),
                     ]),
                   )),
-                  Expanded(child: RefreshIndicator(
-                    onRefresh: () => _refreshDashboard(),
-                    child: ListView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      padding: const EdgeInsets.all(18),
-                      children: [
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(28),
-                        gradient: const LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [Color(0xFF07346C), Color(0xFF0758B8), Color(0xFF1594E5)],
-                        ),
-                        boxShadow: const [BoxShadow(color: Color(0x25284B9B), blurRadius: 22, offset: Offset(0, 10))],
+                  Expanded(child: Column(
+                    children: [
+                      SmartHrNewsTicker(
+                        items: _tickerLoaded
+                            ? _tickerItems
+                            : const [
+                                SmartHrNewsItem(
+                                  tag: 'UPDATES',
+                                  text: 'Loading latest announcements & upcoming events…',
+                                  dotColor: Color(0xFF0756B8),
+                                ),
+                              ],
+                        onTap: () => openModule('Announcements & Events', role),
                       ),
-                      child: Row(children: [
-                        Expanded(child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                      Expanded(child: RefreshIndicator(
+                        onRefresh: () => _refreshDashboard(),
+                        child: ListView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.all(18),
                           children: [
-                            Text('WELCOME BACK  •  ${DateTime.now().day}/${DateTime.now().month}/${DateTime.now().year}',
-                              style: const TextStyle(color: Color(0xFFC7DCFF), fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: .7)),
-                            const SizedBox(height: 12),
-                            Text('${profile?['full_name'] ?? 'Team'}',
-                              maxLines: 2, overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(color: Colors.white, fontSize: 27, fontWeight: FontWeight.w800)),
-                            const SizedBox(height: 8),
-                            Text(role.replaceAll('_', ' ').toUpperCase(),
-                              style: const TextStyle(color: Color(0xFFE0EDFF), fontSize: 12, fontWeight: FontWeight.w600)),
-                            const SizedBox(height: 14),
-                            const Text('Your people, attendance and payroll workspace',
-                              style: TextStyle(color: Color(0xFFE3ECFF), fontSize: 12)),
-                          ],
-                        )),
-                        const SizedBox(width: 12),
-                        GestureDetector(
-                          onTap: () => openModule('Profile', role),
-                          child: ProfileAvatar(userId: Supabase.instance.client.auth.currentUser?.id ?? '', size: available > 500 ? 84 : 54, light: true, refresh: photoRefresh),
+                    SmartHrReveal(
+                      travel: 14,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(28),
+                          gradient: const LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [Color(0xFF062554), Color(0xFF084FA8), Color(0xFF0E7AD6)],
+                          ),
+                          boxShadow: const [BoxShadow(color: Color(0x2B09377B), blurRadius: 26, offset: Offset(0, 12))],
                         ),
-                      ]),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(28),
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              if (available >= 620)
+                                const Positioned(
+                                  right: 76,
+                                  top: -16,
+                                  bottom: -16,
+                                  child: IgnorePointer(
+                                    child: SmartHrBlendedHeroArt(
+                                      size: 158,
+                                      opacity: 0.90,
+                                      floatAmplitude: 4,
+                                    ),
+                                  ),
+                                ),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 20),
+                                child: Row(children: [
+                                  Expanded(child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Wrap(
+                                        spacing: 8,
+                                        runSpacing: 6,
+                                        crossAxisAlignment: WrapCrossAlignment.center,
+                                        children: [
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                            decoration: BoxDecoration(
+                                              color: Colors.white.withValues(alpha: .14),
+                                              borderRadius: BorderRadius.circular(999),
+                                              border: Border.all(color: Colors.white.withValues(alpha: .22)),
+                                            ),
+                                            child: Text(
+                                              'WELCOME BACK  •  ${DateTime.now().day}/${DateTime.now().month}/${DateTime.now().year}',
+                                              style: const TextStyle(color: Color(0xFFE0EDFF), fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: .6),
+                                            ),
+                                          ),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFF10B981).withValues(alpha: .22),
+                                              borderRadius: BorderRadius.circular(999),
+                                              border: Border.all(color: const Color(0xFF34D399).withValues(alpha: .45)),
+                                            ),
+                                            child: Text(
+                                              role.replaceAll('_', ' ').toUpperCase(),
+                                              style: const TextStyle(color: Color(0xFFD1FAE5), fontSize: 11, fontWeight: FontWeight.w700),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 12),
+                                      Text('${profile?['full_name'] ?? 'Team'}',
+                                        maxLines: 2, overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -0.5)),
+                                      const SizedBox(height: 6),
+                                      const Text('Your people, attendance and payroll command center',
+                                        style: TextStyle(color: Color(0xFFDCEAFF), fontSize: 12.5)),
+                                    ],
+                                  )),
+                                  if (available >= 620) const SizedBox(width: 148),
+                                  const SizedBox(width: 12),
+                                  GestureDetector(
+                                    onTap: () => openModule('Profile', role),
+                                    child: Container(
+                                      padding: const EdgeInsets.all(2.5),
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: Colors.white.withValues(alpha: .24),
+                                        boxShadow: const [BoxShadow(color: Color(0x28000000), blurRadius: 12)],
+                                      ),
+                                      child: ProfileAvatar(userId: Supabase.instance.client.auth.currentUser?.id ?? '', size: available > 500 ? 74 : 52, light: true, refresh: photoRefresh),
+                                    ),
+                                  ),
+                                ]),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     ),
                     const SizedBox(height: 14),
                     DashboardPunchCard(
@@ -1701,8 +2299,8 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                         child: const Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            CircleAvatar(radius: 3.5, backgroundColor: Color(0xFF16A34A)),
-                            SizedBox(width: 6),
+                            SmartHrLivePulse(color: Color(0xFF16A34A), size: 6.5),
+                            SizedBox(width: 5),
                             Text('LIVE', style: TextStyle(color: Color(0xFF15803D), fontSize: 11, fontWeight: FontWeight.w800)),
                           ],
                         ),
@@ -1741,7 +2339,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                             crossAxisCount: cols,
                             crossAxisSpacing: 12,
                             mainAxisSpacing: 12,
-                            mainAxisExtent: cols == 1 ? 84 : 108,
+                            mainAxisExtent: cols == 1 ? 96 : 118,
                           ),
                           itemBuilder: (_, i) => statCards[i],
                         );
@@ -1875,8 +2473,19 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                       itemBuilder: (context, index) => moduleTile(modules[index]),
                     ),
                   ]))),
+                    ],
+                  )),
                 ]);
               }),
+        ),
+        if (_activeDecoration != null && _activeDecoration!.isActive)
+          SmartHrCelebrationOverlay(
+            config: _activeDecoration!,
+            onCompleted: () {
+              if (mounted) setState(() => _activeDecoration = null);
+            },
+          ),
+      ],
     );
   }
 }
@@ -2040,23 +2649,30 @@ class _CorporateQuickActions extends StatelessWidget {
             mainAxisExtent: 106),
           itemBuilder: (context, index) {
             final entry = entries[index];
-            return Material(
-              color: entry.$3.withValues(alpha: .10),
-              borderRadius: BorderRadius.circular(14),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(14),
-                onTap: () => onOpen(entry.$1),
-                child: Padding(
-                  padding: const EdgeInsets.all(10),
-                  child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                    Icon(entry.$2, color: entry.$3, size: 29),
-                    const SizedBox(height: 9),
-                    Text(entry.$1, textAlign: TextAlign.center,
-                      maxLines: 2, overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: entry.$3, fontSize: 12,
-                        fontWeight: FontWeight.w800)),
-                  ]),
-                ),
+            return SmartHrHoverCard(
+              accent: entry.$3,
+              borderRadius: 15,
+              color: entry.$3.withValues(alpha: .08),
+              onTap: () => onOpen(entry.$1),
+              padding: const EdgeInsets.all(10),
+              lift: 2.5,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(entry.$2, color: entry.$3, size: 28),
+                  const SizedBox(height: 8),
+                  Text(
+                    entry.$1,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: entry.$3,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
               ),
             );
           },
@@ -2147,12 +2763,16 @@ class _CorporateShiftPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(20),
+    padding: const EdgeInsets.all(22),
     decoration: BoxDecoration(
-      color: const Color(0xFF082B59),
-      borderRadius: BorderRadius.circular(20),
-      boxShadow: const [BoxShadow(color: Color(0x220B3169),
-        blurRadius: 18, offset: Offset(0, 8))],
+      gradient: const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFF062048), Color(0xFF0B3A78)],
+      ),
+      borderRadius: BorderRadius.circular(22),
+      boxShadow: const [BoxShadow(color: Color(0x280B3169),
+        blurRadius: 22, offset: Offset(0, 10))],
     ),
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const Row(children: [

@@ -89,13 +89,26 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
         await db.rpc('payroll_apply_due_salary_versions');
       } catch (_) {}
 
+      Future<List<Map<String, dynamic>>> chunkInFilter(
+        String table,
+        String fields,
+        String column,
+      ) async {
+        final out = <Map<String, dynamic>>[];
+        for (var i = 0; i < ids.length; i += 100) {
+          final chunk = ids.skip(i).take(100).toList();
+          final batch = await db.from(table).select(fields).inFilter(column, chunk);
+          out.addAll(List<Map<String, dynamic>>.from(batch as List));
+        }
+        return out;
+      }
+
       final settled = await Future.wait<dynamic>([
-        db
-            .from('employee_records')
-            .select('user_id,employee_code,branch_id,department_id')
-            .inFilter('user_id', ids)
-            .then((v) => List<Map<String, dynamic>>.from(v))
-            .catchError((_) => <Map<String, dynamic>>[]),
+        chunkInFilter(
+          'employee_records',
+          'user_id,employee_code,branch_id,department_id',
+          'user_id',
+        ).catchError((_) => <Map<String, dynamic>>[]),
         db
             .from('branches')
             .select('id,name')
@@ -106,13 +119,9 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
             .select('id,name')
             .then((v) => List<Map<String, dynamic>>.from(v))
             .catchError((_) => <Map<String, dynamic>>[]),
-        db
-            .from('salary_structures')
-            .select('*')
-            .inFilter('employee_id', ids)
-            .then((v) => List<Map<String, dynamic>>.from(v))
-            .catchError((_) => <Map<String, dynamic>>[]),
+        chunkInFilter('salary_structures', '*', 'employee_id'),
       ]);
+      if (!mounted) return;
 
       for (final r in (settled[0] as List<Map<String, dynamic>>)) {
         final p = _people.firstWhere(
@@ -227,6 +236,7 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
       throw Exception('Enter valid non-negative salary values and percentages (0-100).');
     }
     await _saveSalaryAmounts(id, v);
+    _didSaveAny = true;
     await db.rpc('payroll_set_overtime_rate', params: {
       'p_employee': id,
       'p_rate': v[4],
@@ -429,12 +439,7 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
 
   Future<void> _saveBatch(List<String> targetIds) async {
     if (targetIds.isEmpty || _savingBulk) return;
-    final commonFallback = double.tryParse(_commonBasicController.text.trim()) ?? 0;
     for (final id in targetIds) {
-      if (commonFallback > 0 &&
-          (double.tryParse(_controllers[id]![0].text.trim()) ?? 0) == 0) {
-        _controllers[id]![0].text = _commonBasicController.text.trim();
-      }
       final v = _controllers[id]!.map((x) => double.tryParse(x.text.trim())).toList();
       final m = _modes[id]!;
       if (v.any((x) => x == null || !x.isFinite || x < 0) ||
@@ -460,6 +465,7 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
     final succeeded = <String>{};
     try {
       for (final id in targetIds) {
+        if (!mounted) break;
         try {
           await _saveEmployeeRecord(id);
           saved++;
@@ -523,7 +529,7 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
             ],
           ),
           body: _loading
-              ? const Center(child: CircularProgressIndicator())
+              ? const SmartHrSkeletonLoader.page(rows: 6)
               : Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1080),
@@ -703,7 +709,10 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
                                     SizedBox(
                                       width: 200,
                                       child: DropdownButtonFormField<String>(
-                                        initialValue: _branch,
+                                        key: ValueKey('branch-$_branch-${_branches.length}'),
+                                        initialValue: (_branch == 'All' || _branches.containsKey(_branch))
+                                            ? _branch
+                                            : 'All',
                                         isExpanded: true,
                                         decoration: const InputDecoration(
                                           labelText: 'Branch',
@@ -732,7 +741,10 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
                                     SizedBox(
                                       width: 200,
                                       child: DropdownButtonFormField<String>(
-                                        initialValue: _department,
+                                        key: ValueKey('dept-$_department-${_departments.length}'),
+                                        initialValue: (_department == 'All' || _departments.containsKey(_department))
+                                            ? _department
+                                            : 'All',
                                         isExpanded: true,
                                         decoration: const InputDecoration(
                                           labelText: 'Department',
@@ -914,7 +926,9 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
                                                 width: 135,
                                                 child: DropdownButtonFormField<
                                                     String>(
-                                                  initialValue: m[item.$1],
+                                                  initialValue: const {'none', 'amount', 'percentage'}.contains(m[item.$1])
+                                                      ? m[item.$1]
+                                                      : 'none',
                                                   decoration:
                                                       const InputDecoration(
                                                     isDense: true,

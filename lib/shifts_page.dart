@@ -76,6 +76,7 @@ class _ShiftsPageState extends State<ShiftsPage> {
       '${d.day.toString().padLeft(2, '0')}';
 
   Future<void> refresh() async {
+    if (!mounted) return;
     setState(() => loading = true);
     try {
       final base = await Future.wait([
@@ -183,6 +184,7 @@ class _ShiftsPageState extends State<ShiftsPage> {
         'p_end': sqlTime(end),
         'p_grace': 15,
       });
+      if (!mounted) return;
       name.clear();
       await refresh();
       message('Shift created successfully');
@@ -243,7 +245,7 @@ class _ShiftsPageState extends State<ShiftsPage> {
                               context: context,
                               initialTime: startVal,
                             );
-                            if (picked != null) {
+                            if (picked != null && dialogContext.mounted) {
                               setDialogState(() => startVal = picked);
                             }
                           },
@@ -259,7 +261,7 @@ class _ShiftsPageState extends State<ShiftsPage> {
                               context: context,
                               initialTime: endVal,
                             );
-                            if (picked != null) {
+                            if (picked != null && dialogContext.mounted) {
                               setDialogState(() => endVal = picked);
                             }
                           },
@@ -333,8 +335,7 @@ class _ShiftsPageState extends State<ShiftsPage> {
 
     final nextName = nameCtrl.text.trim();
     final nextGrace = int.tryParse(graceCtrl.text.trim()) ?? 15;
-    nameCtrl.dispose();
-    graceCtrl.dispose();
+    smarthrDisposeLater([nameCtrl, graceCtrl]);
 
     if (saved != true || !mounted) return;
     setState(() => busy = true);
@@ -594,7 +595,7 @@ class _ShiftsPageState extends State<ShiftsPage> {
           ],
         ),
         body: loading
-            ? const Center(child: CircularProgressIndicator())
+            ? const SmartHrSkeletonLoader.page(rows: 5)
             : ListView(
                 padding: const EdgeInsets.all(16),
                 children: [

@@ -243,13 +243,6 @@ class _BulkPayrollAdjustmentsPageState
     if (targetIds.isEmpty || _savingBulk) return;
     final payload = <String, List<double>>{};
     for (final id in targetIds) {
-      for (var i = 0; i < _commonControllers.length; i++) {
-        final cv = double.tryParse(_commonControllers[i].text.trim());
-        final cur = double.tryParse(_controllers[id]![i].text.trim()) ?? 0;
-        if (cv != null && cv > 0 && cur == 0) {
-          _controllers[id]![i].text = _commonControllers[i].text.trim();
-        }
-      }
       final values =
           _controllers[id]!.map((c) => double.tryParse(c.text.trim())).toList();
       if (values.any((v) => v == null || !v.isFinite || v < 0)) {
@@ -269,6 +262,7 @@ class _BulkPayrollAdjustmentsPageState
     final succeeded = <String>{};
     try {
       for (final entry in payload.entries) {
+        if (!mounted) break;
         try {
           await db.rpc('payroll_adjust_typed', params: {
             'p_item': entry.key,

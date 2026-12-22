@@ -1,3 +1,4 @@
+import 'dart:ui';
 import 'package:flutter/material.dart';
 
 /// Disposes text controllers (or any ChangeNotifier) that were handed to a
@@ -114,8 +115,8 @@ class SmartHrDialogInfoCard extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: backgroundColor,
-        borderRadius: BorderRadius.circular(14),
+        color: const Color(0xFFF3F7FF),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: borderColor),
       ),
       child: Column(
@@ -157,7 +158,58 @@ class SmartHrDialogInfoCard extends StatelessWidget {
   }
 }
 
-/// Responsive width wrapper so dialogs remain crisp on mobile and desktop.
+/// Displays a frosted-glass backdrop dialog with a crisp pop-in spring
+/// animation (`BackdropFilter` blur + scale + fade).
+Future<T?> showSmartHrGlassDialog<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  bool barrierDismissible = true,
+}) {
+  return showGeneralDialog<T>(
+    context: context,
+    barrierDismissible: barrierDismissible,
+    barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+    barrierColor: const Color(0x5A061A38),
+    transitionDuration: const Duration(milliseconds: 240),
+    pageBuilder: (dialogContext, _, __) => builder(dialogContext),
+    transitionBuilder: (dialogContext, animation, secondaryAnimation, child) {
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutBack,
+        reverseCurve: Curves.easeInCubic,
+      );
+      final fade = CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOut,
+      );
+      return Stack(
+        children: [
+          Positioned.fill(
+            child: IgnorePointer(
+              child: FadeTransition(
+                opacity: fade,
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 7, sigmaY: 7),
+                  child: const SizedBox.expand(),
+                ),
+              ),
+            ),
+          ),
+          FadeTransition(
+            opacity: fade,
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.92, end: 1.0).animate(curved),
+              child: child,
+            ),
+          ),
+        ],
+      );
+    },
+  );
+}
+
+/// Responsive width wrapper with smooth pop-in entrance so dialogs remain
+/// crisp on mobile and desktop.
 class SmartHrDialogWidth extends StatelessWidget {
   final Widget child;
   final double maxWidth;
@@ -173,7 +225,19 @@ class SmartHrDialogWidth extends StatelessWidget {
     final width = (MediaQuery.of(context).size.width - 56)
         .clamp(280.0, maxWidth)
         .toDouble();
-    return SizedBox(width: width, child: child);
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0.95, end: 1.0),
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      builder: (context, scale, content) {
+        final alpha = ((scale - 0.95) / 0.05).clamp(0.0, 1.0);
+        return Opacity(
+          opacity: alpha,
+          child: Transform.scale(scale: scale, child: content),
+        );
+      },
+      child: SizedBox(width: width, child: child),
+    );
   }
 }
 

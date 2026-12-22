@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'employee_code_lookup.dart';
 import 'smarthr_error_messages.dart';
 import 'smarthr_payslip_pdf.dart';
+import 'smarthr_theme.dart';
 class PayrollPaymentPage extends StatefulWidget {
  const PayrollPaymentPage({super.key,required this.runId});
  final String runId;
@@ -25,7 +26,6 @@ class _PayrollPaymentPageState extends State<PayrollPaymentPage>{
   setState((){busy=true;error=null;});
   try {
    final items=<Map<String,dynamic>>[];
-   final runFuture = db.from('payroll_runs').select('pay_month,status').eq('id', widget.runId).maybeSingle();
    for(var offset=0;;offset+=500){
     final batch=await db.from('payroll_items').select(
      'id,employee_id,basic,hra,allowances,deductions,bonus,incentive,arrears,overtime_pay,gross,net,'
@@ -35,7 +35,7 @@ class _PayrollPaymentPageState extends State<PayrollPaymentPage>{
     items.addAll(batch);
     if(batch.length<500)break;
    }
-   final runRow = await runFuture;
+   final runRow = await db.from('payroll_runs').select('pay_month,status').eq('id', widget.runId).maybeSingle();
    final resolvedMonth = runRow?['pay_month']?.toString() ?? '';
    final resolvedStatus = runRow?['status']?.toString() ?? 'approved';
    final empIds = items.map((e) => '${e['employee_id'] ?? ''}').where((s) => s.isNotEmpty).toSet().toList();
@@ -160,23 +160,10 @@ class _PayrollPaymentPageState extends State<PayrollPaymentPage>{
   final eligible=visible.where((r)=>!paid.contains('${r['id']}')&&(double.tryParse('${r['net']}')??0)>0).toList();
   final allSelected=eligible.isNotEmpty&&eligible.every((r)=>selected.contains('${r['id']}'));
   return Scaffold(appBar:AppBar(title:const Text('Salary Payment Management'),actions:[IconButton(onPressed:busy?null:load,icon:const Icon(Icons.refresh))]),body:ListView(padding:const EdgeInsets.all(18),children:[
-   Container(
-    margin:const EdgeInsets.only(bottom:10),
-    padding:const EdgeInsets.symmetric(horizontal:18,vertical:16),
-    decoration:BoxDecoration(
-     borderRadius:BorderRadius.circular(22),
-     gradient:const LinearGradient(colors:[Color(0xFF072D61),Color(0xFF0756B8),Color(0xFF1482DB)]),
-     boxShadow:const [BoxShadow(color:Color(0x2007479E),blurRadius:20,offset:Offset(0,8))],
-    ),
-    child:Row(children:[
-     Container(padding:const EdgeInsets.all(12),decoration:BoxDecoration(color:Colors.white.withValues(alpha:.16),borderRadius:BorderRadius.circular(15)),child:const Icon(Icons.payments_outlined,color:Colors.white,size:26)),
-     const SizedBox(width:14),
-     Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      Text('Salary Payments • ${paid.length} confirmed',style:const TextStyle(color:Colors.white,fontSize:20,fontWeight:FontWeight.w800)),
-      const SizedBox(height:3),
-      const Text('Record completed bank payments. No money is transferred by SmartHr.',style:TextStyle(color:Color(0xFFE0EAFF),fontSize:12.5)),
-     ])),
-    ]),
+   SmartHrSectionHeader(
+    title:'Salary Payments • ${paid.length} confirmed',
+    subtitle:'Record completed bank payments. No money is transferred by SmartHr.',
+    icon:Icons.payments_outlined,
    ),
    const SizedBox(height:8),
    TextField(decoration:const InputDecoration(prefixIcon:Icon(Icons.search),labelText:'Search employee name or ID',border:OutlineInputBorder()),onChanged:(v)=>setState(()=>search=v)),

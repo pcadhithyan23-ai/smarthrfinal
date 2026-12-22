@@ -49,6 +49,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
     final radiusController = TextEditingController(text: row?['geofence_radius_m']?.toString() ?? '');
     bool active = row?['active'] != false;
     bool saving = false;
+    dynamic savedUnitId = row?['id'];
     await showDialog<void>(context: context, builder: (ctx) => StatefulBuilder(
       builder: (context, update) => AlertDialog(
         title: SmartHrDialogHeader(
@@ -154,19 +155,22 @@ class _OrganizationPageState extends State<OrganizationPage> {
             update(() => saving = true);
             try {
               final saved = await db.rpc('hr_save_organization_unit', params: {
-                'p_kind': editingTable, 'p_id': row?['id'],
+                'p_kind': editingTable, 'p_id': savedUnitId,
                 'p_name': name, 'p_active': active,
               });
+              if (savedUnitId == null && saved is String && saved.isNotEmpty) {
+                savedUnitId = saved;
+              }
               if (editingTable == 'branches') {
-                dynamic branchId = row?['id'];
-                if (branchId == null && saved is String && saved.isNotEmpty) branchId = saved;
-                if (branchId == null || branchId is! String || branchId.toString().isEmpty) {
+                dynamic branchId = savedUnitId;
+                if (branchId == null || branchId.toString().isEmpty) {
                   final matches = await db.from('branches').select('id').eq('name', name).limit(1);
                   if (matches.isNotEmpty) branchId = matches.first['id'];
                 }
                 if (branchId == null) {
                   throw StateError('Branch was saved, but its ID could not be resolved for GPS settings. Re-open the branch and save GPS settings.');
                 }
+                savedUnitId = branchId;
                 await db.rpc('hr_save_branch_geofence', params: {
                   'p_id': branchId, 'p_latitude': latitude,
                   'p_longitude': longitude, 'p_radius_m': radius,
@@ -188,6 +192,9 @@ class _OrganizationPageState extends State<OrganizationPage> {
     ));
     // Dialog TextField owns this controller until the dialog is dismissed.
     smarthrDisposeLater([controller, latitudeController, longitudeController, radiusController]);
+    if (savedUnitId != row?['id'] && mounted) {
+      await refresh();
+    }
   }
 
   @override
@@ -240,7 +247,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: SelectableText(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
       ),
-      Expanded(child: loading ? const Center(child: CircularProgressIndicator()) :
+      Expanded(child: loading ? const SmartHrSkeletonLoader.page(rows: 5, withMetrics: false) :
         Builder(builder: (context) {
           final visible = rows.where((row) =>
             (statusFilter == 'All' || (statusFilter == 'Active' ? row['active'] != false : row['active'] == false)) &&

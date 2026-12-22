@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 /// Shared design system applied to every page via MaterialApp.
 class SmartHrTheme {
@@ -29,11 +30,11 @@ class SmartHrTheme {
     return base.copyWith(
       // Applied to every Navigator page without modifying feature logic.
       pageTransitionsTheme: const PageTransitionsTheme(builders: {
-        TargetPlatform.android: FadeUpwardsPageTransitionsBuilder(),
-        TargetPlatform.iOS: FadeUpwardsPageTransitionsBuilder(),
-        TargetPlatform.windows: FadeUpwardsPageTransitionsBuilder(),
-        TargetPlatform.macOS: FadeUpwardsPageTransitionsBuilder(),
-        TargetPlatform.linux: FadeUpwardsPageTransitionsBuilder(),
+        TargetPlatform.android: _SmartHrPageTransitionsBuilder(),
+        TargetPlatform.iOS: _SmartHrPageTransitionsBuilder(),
+        TargetPlatform.windows: _SmartHrPageTransitionsBuilder(),
+        TargetPlatform.macOS: _SmartHrPageTransitionsBuilder(),
+        TargetPlatform.linux: _SmartHrPageTransitionsBuilder(),
       }),
       textTheme: base.textTheme.apply(bodyColor: ink, displayColor: ink),
       appBarTheme: const AppBarTheme(
@@ -192,10 +193,11 @@ class SmartHrTheme {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: Colors.white,
+        barrierColor: const Color(0x5A061A38),
+        backgroundColor: const Color(0xFAFFFFFF),
         surfaceTintColor: Colors.transparent,
-        elevation: 10,
-        shadowColor: const Color(0x1F0F294A),
+        elevation: 18,
+        shadowColor: const Color(0x3305193B),
         insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
         actionsPadding: const EdgeInsets.fromLTRB(22, 8, 22, 20),
         titleTextStyle: const TextStyle(
@@ -210,26 +212,26 @@ class SmartHrTheme {
           color: Color(0xFF334155),
         ),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(22),
-          side: const BorderSide(color: Color(0xFFD6E3F5)),
+          borderRadius: BorderRadius.circular(24),
+          side: const BorderSide(color: Color(0xFFDCE8FA), width: 1.2),
         ),
       ),
       datePickerTheme: DatePickerThemeData(
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
-        elevation: 10,
+        elevation: 12,
         headerBackgroundColor: primary,
         headerForegroundColor: Colors.white,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(22),
-          side: const BorderSide(color: Color(0xFFD6E3F5)),
+          borderRadius: BorderRadius.circular(24),
+          side: const BorderSide(color: Color(0xFFDCE8FA), width: 1.2),
         ),
       ),
       timePickerTheme: TimePickerThemeData(
         backgroundColor: Colors.white,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(22),
-          side: const BorderSide(color: Color(0xFFD6E3F5)),
+          borderRadius: BorderRadius.circular(24),
+          side: const BorderSide(color: Color(0xFFDCE8FA), width: 1.2),
         ),
       ),
       bottomSheetTheme: const BottomSheetThemeData(
@@ -250,14 +252,22 @@ class SmartHrTheme {
       ),
       dataTableTheme: DataTableThemeData(
         headingRowColor: const WidgetStatePropertyAll(Color(0xFFDCEAFF)),
+        dataRowColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.hovered)) {
+            return const Color(0xFFEDF5FF);
+          }
+          if (states.contains(WidgetState.selected)) {
+            return const Color(0xFFE3EEFF);
+          }
+          return null;
+        }),
         headingTextStyle: const TextStyle(
           fontWeight: FontWeight.w700,
           fontSize: 13,
           color: ink,
         ),
         dataTextStyle: const TextStyle(fontSize: 13, color: Color(0xFF1E293B)),
-        dividerThickness: 0.7,
-        horizontalMargin: 16,
+        dividerThickness: 0.6,
       ),
     );
   }
@@ -289,10 +299,23 @@ class SmartHrWorkspaceBackground extends StatelessWidget {
         right: -110,
         child: IgnorePointer(
           child: Container(
+            width: 380, height: 380,
+            decoration: const BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: RadialGradient(colors: [Color(0x280756B8), Color(0x000756B8)]),
+            ),
+          ),
+        ),
+      ),
+      Positioned(
+        bottom: -140,
+        left: -120,
+        child: IgnorePointer(
+          child: Container(
             width: 340, height: 340,
             decoration: const BoxDecoration(
               shape: BoxShape.circle,
-              gradient: RadialGradient(colors: [Color(0x25263F7B), Color(0x00263F7B)]),
+              gradient: RadialGradient(colors: [Color(0x2000A7A0), Color(0x0000A7A0)]),
             ),
           ),
         ),
@@ -321,29 +344,52 @@ class SmartHrSectionHeader extends StatelessWidget {
     ),
     child: Container(
     margin: const EdgeInsets.only(bottom: 10),
-    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
     decoration: BoxDecoration(
-      borderRadius: BorderRadius.circular(22),
-      gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF072D61), Color(0xFF0756B8), Color(0xFF1482DB)]),
-      boxShadow: const [BoxShadow(color: Color(0x2007479E), blurRadius: 20, offset: Offset(0, 8))],
+      borderRadius: BorderRadius.circular(24),
+      gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF062554), Color(0xFF0756B8), Color(0xFF0E7AD6)]),
+      boxShadow: const [BoxShadow(color: Color(0x2607479E), blurRadius: 22, offset: Offset(0, 9))],
     ),
-    child: Row(children: [
-      Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: .16),
-          borderRadius: BorderRadius.circular(15),
-          border: Border.all(color: Colors.white.withValues(alpha: .22)),
-        ),
-        child: Icon(icon, color: Colors.white, size: 26),
+    child: ClipRRect(
+      borderRadius: BorderRadius.circular(24),
+      child: Stack(
+        alignment: Alignment.centerLeft,
+        children: [
+          Positioned(
+            right: -12,
+            top: -18,
+            bottom: -18,
+            child: IgnorePointer(
+              child: SmartHrBlendedHeroArt(
+                size: 132,
+                opacity: 0.72,
+                floatAmplitude: 2.5,
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+            child: Row(children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: .16),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: Colors.white.withValues(alpha: .24)),
+                ),
+                child: Icon(icon, color: Colors.white, size: 26),
+              ),
+              const SizedBox(width: 15),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, style: const TextStyle(color: Colors.white, fontSize: 21, fontWeight: FontWeight.w800, letterSpacing: -0.35)),
+                const SizedBox(height: 3),
+                Text(subtitle, style: const TextStyle(color: Color(0xFFE0EAFF), fontSize: 12.5)),
+              ])),
+              const SizedBox(width: 72),
+            ]),
+          ),
+        ],
       ),
-      const SizedBox(width: 15),
-      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(title, style: const TextStyle(color: Colors.white, fontSize: 21, fontWeight: FontWeight.w800, letterSpacing: -0.3)),
-        const SizedBox(height: 3),
-        Text(subtitle, style: const TextStyle(color: Color(0xFFE0EAFF), fontSize: 12.5)),
-      ])),
-    ]),
+    ),
   ));
 }
 
@@ -433,22 +479,211 @@ class SmartHrReveal extends StatelessWidget {
   @override
   Widget build(BuildContext context) => TweenAnimationBuilder<double>(
     tween: Tween(begin: 0, end: 1),
-    duration: Duration(milliseconds: 340 + delayMs),
+    duration: Duration(milliseconds: 360 + delayMs),
     curve: Curves.easeOutCubic,
     builder: (context, value, content) {
       final progress = delayMs == 0
           ? value
-          : ((value * (340 + delayMs) - delayMs) / 340).clamp(0.0, 1.0);
+          : ((value * (360 + delayMs) - delayMs) / 360).clamp(0.0, 1.0);
       return Opacity(
         opacity: progress,
         child: Transform.translate(
           offset: Offset(0, travel * (1 - progress)),
-          child: content,
+          child: Transform.scale(
+            scale: 0.97 + (0.03 * progress),
+            child: content,
+          ),
         ),
       );
     },
     child: child,
   );
+}
+
+/// Interactive hover-lift container with accent border glow for cards & tiles.
+class SmartHrHoverCard extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  final Color accent;
+  final double borderRadius;
+  final EdgeInsetsGeometry? padding;
+  final Color? color;
+  final double lift;
+  const SmartHrHoverCard({
+    super.key,
+    required this.child,
+    this.onTap,
+    this.accent = SmartHrTheme.primary,
+    this.borderRadius = 18,
+    this.padding,
+    this.color,
+    this.lift = 3,
+  });
+
+  @override
+  State<SmartHrHoverCard> createState() => _SmartHrHoverCardState();
+}
+
+class _SmartHrHoverCardState extends State<SmartHrHoverCard> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(widget.borderRadius);
+    final dy = _pressed ? 0.0 : (_hovered ? -widget.lift : 0.0);
+    return MouseRegion(
+      cursor: widget.onTap != null ? SystemMouseCursors.click : MouseCursor.defer,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+        transform: Matrix4.translationValues(0, dy, 0),
+        decoration: BoxDecoration(
+          color: widget.color ?? Colors.white,
+          borderRadius: radius,
+          border: Border.all(
+            color: _hovered
+                ? widget.accent.withValues(alpha: 0.42)
+                : const Color(0xFFDCE7F5),
+            width: _hovered ? 1.3 : 1.0,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: _hovered
+                  ? widget.accent.withValues(alpha: 0.16)
+                  : const Color(0x0E0F294A),
+              blurRadius: _hovered ? 22 : 12,
+              offset: Offset(0, _hovered ? 8 : 4),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: radius,
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: radius,
+              onTap: widget.onTap,
+              onHighlightChanged: (v) {
+                if (mounted) setState(() => _pressed = v);
+              },
+              child: widget.padding == null
+                  ? widget.child
+                  : Padding(padding: widget.padding!, child: widget.child),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Pulsing status dot with gentle halo ring for live operational indicators.
+class SmartHrLivePulse extends StatefulWidget {
+  final Color color;
+  final double size;
+  const SmartHrLivePulse({
+    super.key,
+    this.color = const Color(0xFF16A34A),
+    this.size = 8,
+  });
+
+  @override
+  State<SmartHrLivePulse> createState() => _SmartHrLivePulseState();
+}
+
+class _SmartHrLivePulseState extends State<SmartHrLivePulse>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1600),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.size;
+    return SizedBox(
+      width: s * 2.2,
+      height: s * 2.2,
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, _) {
+          final t = Curves.easeOut.transform(_controller.value);
+          return Stack(
+            alignment: Alignment.center,
+            children: [
+              Container(
+                width: s + (s * 1.15 * t),
+                height: s + (s * 1.15 * t),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: widget.color.withValues(alpha: (1 - t) * 0.42),
+                ),
+              ),
+              Container(
+                width: s,
+                height: s,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: widget.color,
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Gentle continuous floating animation for hero/spot illustrations.
+class SmartHrFloatMotion extends StatefulWidget {
+  final Widget child;
+  final double amplitude;
+  const SmartHrFloatMotion({
+    super.key,
+    required this.child,
+    this.amplitude = 5.0,
+  });
+
+  @override
+  State<SmartHrFloatMotion> createState() => _SmartHrFloatMotionState();
+}
+
+class _SmartHrFloatMotionState extends State<SmartHrFloatMotion>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 2800),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, child) {
+        final offset = (Curves.easeInOut.transform(_controller.value) - 0.5) *
+            2 *
+            widget.amplitude;
+        return Transform.translate(offset: Offset(0, offset), child: child);
+      },
+      child: widget.child,
+    );
+  }
 }
 
 /// Compact professional section heading for form and history areas.
@@ -563,40 +798,651 @@ class SmartHrEmptyCard extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF0F5FF),
-              borderRadius: BorderRadius.circular(16),
+  Widget build(BuildContext context) => SmartHrReveal(
+    travel: 10,
+    child: Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Stack(
+              alignment: Alignment.center,
+              children: [
+                SmartHrBlendedSpotArt(
+                  size: 74,
+                  opacity: 0.28,
+                  floatAmplitude: 2.5,
+                ),
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF0F5FF).withValues(alpha: 0.92),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: const Color(0xFFD6E4FA)),
+                  ),
+                  child: Icon(icon, size: 28, color: SmartHrTheme.primary),
+                ),
+              ],
             ),
-            child: Icon(icon, size: 28, color: SmartHrTheme.primary),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            title,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-              color: SmartHrTheme.ink,
-            ),
-          ),
-          if (subtitle != null && subtitle!.isNotEmpty) ...[
-            const SizedBox(height: 4),
+            const SizedBox(height: 12),
             Text(
-              subtitle!,
+              title,
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: SmartHrTheme.ink,
+              ),
             ),
+            if (subtitle != null && subtitle!.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                subtitle!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     ),
   );
+}
+
+/// Seamless radial-faded 3D hero artwork that melts into royal blue gradients
+/// with zero rectangular edges or borders.
+class SmartHrBlendedHeroArt extends StatelessWidget {
+  final double size;
+  final double opacity;
+  final double floatAmplitude;
+  const SmartHrBlendedHeroArt({
+    super.key,
+    this.size = 120,
+    this.opacity = 1.0,
+    this.floatAmplitude = 4.0,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final art = Opacity(
+      opacity: opacity,
+      child: ShaderMask(
+        shaderCallback: (rect) => const RadialGradient(
+          center: Alignment.center,
+          radius: 0.5,
+          colors: [Colors.white, Colors.white, Colors.transparent],
+          stops: [0.0, 0.42, 1.0],
+        ).createShader(rect),
+        blendMode: BlendMode.dstIn,
+        child: Image.asset(
+          'assets/images/smarthr_hero_art.jpg',
+          width: size,
+          height: size,
+          cacheWidth: (size * 2).round().clamp(160, 520),
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => SizedBox(width: size, height: size),
+        ),
+      ),
+    );
+    return floatAmplitude > 0
+        ? SmartHrFloatMotion(amplitude: floatAmplitude, child: art)
+        : art;
+  }
+}
+
+/// Seamless borderless spot illustration whose pure white backdrop blends
+/// cleanly into light cards using multiply compositing + soft radial fade.
+class SmartHrBlendedSpotArt extends StatelessWidget {
+  final double size;
+  final double opacity;
+  final double floatAmplitude;
+  const SmartHrBlendedSpotArt({
+    super.key,
+    this.size = 76,
+    this.opacity = 1.0,
+    this.floatAmplitude = 3.0,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final art = Opacity(
+      opacity: opacity,
+      child: ShaderMask(
+        shaderCallback: (rect) => const RadialGradient(
+          center: Alignment.center,
+          radius: 0.5,
+          colors: [Colors.white, Colors.white, Colors.transparent],
+          stops: [0.0, 0.65, 1.0],
+        ).createShader(rect),
+        blendMode: BlendMode.dstIn,
+        child: Image.asset(
+          'assets/images/smarthr_punch_art.jpg',
+          width: size,
+          height: size,
+          cacheWidth: (size * 2).round().clamp(140, 320),
+          fit: BoxFit.cover,
+          colorBlendMode: BlendMode.multiply,
+          color: Colors.white,
+          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+        ),
+      ),
+    );
+    return floatAmplitude > 0
+        ? SmartHrFloatMotion(amplitude: floatAmplitude, child: art)
+        : art;
+  }
+}
+
+class _SmartHrPageTransitionsBuilder extends PageTransitionsBuilder {
+  const _SmartHrPageTransitionsBuilder();
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final curved = CurvedAnimation(
+      parent: animation,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+    return FadeTransition(
+      opacity: curved,
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(0, 0.025),
+          end: Offset.zero,
+        ).animate(curved),
+        child: child,
+      ),
+    );
+  }
+}
+
+/// Shared zebra row color resolver with subtle blue hover & selection highlight.
+WidgetStateProperty<Color?> smartHrZebraRowColor(int index) {
+  return WidgetStateProperty.resolveWith((states) {
+    if (states.contains(WidgetState.hovered)) {
+      return const Color(0xFFECF4FF);
+    }
+    if (states.contains(WidgetState.selected)) {
+      return const Color(0xFFE0ECFF);
+    }
+    return index.isOdd ? const Color(0xFFF8FBFF) : Colors.white;
+  });
+}
+
+/// Modern animated shimmer skeleton loader replacing plain loading spinners.
+class SmartHrSkeletonLoader extends StatefulWidget {
+  final bool dashboardLayout;
+  final int rows;
+  final bool withMetrics;
+
+  const SmartHrSkeletonLoader.page({
+    super.key,
+    this.rows = 5,
+    this.withMetrics = true,
+  }) : dashboardLayout = false;
+
+  const SmartHrSkeletonLoader.dashboard({
+    super.key,
+  })  : dashboardLayout = true,
+        rows = 4,
+        withMetrics = true;
+
+  @override
+  State<SmartHrSkeletonLoader> createState() => _SmartHrSkeletonLoaderState();
+}
+
+class _SmartHrSkeletonLoaderState extends State<SmartHrSkeletonLoader>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1350),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Widget _bar(double sweep, double? width, double height, {double radius = 10}) {
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        gradient: LinearGradient(
+          begin: Alignment(-1.5 + (sweep * 3.0), -0.2),
+          end: Alignment(-0.5 + (sweep * 3.0), 0.2),
+          colors: const [
+            Color(0xFFE2EAF5),
+            Color(0xFFF4F8FF),
+            Color(0xFFE2EAF5),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        final sweep = Curves.easeInOut.transform(_controller.value);
+        return Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1080),
+            child: ListView(
+              physics: const NeverScrollableScrollPhysics(),
+              padding: const EdgeInsets.all(16),
+              children: [
+                // Top Hero Banner Skeleton
+                Container(
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(24),
+                    border: Border.all(color: const Color(0xFFDCE7F5)),
+                  ),
+                  child: Row(
+                    children: [
+                      _bar(sweep, 48, 48, radius: 14),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _bar(sweep, 200, 18, radius: 8),
+                            const SizedBox(height: 8),
+                            _bar(sweep, 260, 12, radius: 6),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                if (widget.dashboardLayout) ...[
+                  Container(
+                    padding: const EdgeInsets.all(18),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(22),
+                      border: Border.all(color: const Color(0xFFDCE7F5)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _bar(sweep, 150, 26, radius: 8),
+                        const SizedBox(height: 10),
+                        _bar(sweep, double.infinity, 34, radius: 10),
+                        const SizedBox(height: 14),
+                        Row(
+                          children: [
+                            Expanded(child: _bar(sweep, null, 46, radius: 14)),
+                            const SizedBox(width: 10),
+                            Expanded(child: _bar(sweep, null, 46, radius: 14)),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                ],
+                if (widget.withMetrics) ...[
+                  LayoutBuilder(
+                    builder: (ctx, box) {
+                      final cols = box.maxWidth >= 650 ? 4 : 2;
+                      final w = (box.maxWidth - 12 * (cols - 1)) / cols;
+                      return Wrap(
+                        spacing: 12,
+                        runSpacing: 12,
+                        children: [
+                          for (var i = 0; i < 4; i++)
+                            Container(
+                              width: w,
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(color: const Color(0xFFDCE7F5)),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  _bar(sweep, 54, 22, radius: 7),
+                                  const SizedBox(height: 8),
+                                  _bar(sweep, 96, 12, radius: 6),
+                                ],
+                              ),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                ],
+                for (var i = 0; i < widget.rows; i++)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: const Color(0xFFDCE7F5)),
+                    ),
+                    child: Row(
+                      children: [
+                        _bar(sweep, 42, 42, radius: 21),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _bar(sweep, 180, 15, radius: 7),
+                              const SizedBox(height: 8),
+                              _bar(sweep, 120, 11, radius: 6),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        _bar(sweep, 68, 26, radius: 13),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Compact item shown in the dashboard's continuous running news ticker bar.
+class SmartHrNewsItem {
+  final String tag;
+  final String text;
+  final Color dotColor;
+
+  const SmartHrNewsItem({
+    required this.tag,
+    required this.text,
+    required this.dotColor,
+  });
+}
+
+/// Ultra-slim (~24px) continuous TV-style horizontal marquee for events,
+/// announcements, and upcoming holidays, flush below the AppBar.
+class SmartHrNewsTicker extends StatefulWidget {
+  final List<SmartHrNewsItem> items;
+  final VoidCallback? onTap;
+  final double speedPxPerSecond;
+
+  const SmartHrNewsTicker({
+    super.key,
+    required this.items,
+    this.onTap,
+    this.speedPxPerSecond = 50,
+  });
+
+  @override
+  State<SmartHrNewsTicker> createState() => _SmartHrNewsTickerState();
+}
+
+class _SmartHrNewsTickerState extends State<SmartHrNewsTicker>
+    with SingleTickerProviderStateMixin {
+  final GlobalKey _segmentKey = GlobalKey();
+  final ValueNotifier<double> _offsetPx = ValueNotifier<double>(0);
+  late final Ticker _ticker;
+  Duration? _lastElapsed;
+  double _segmentWidth = 0;
+  bool _paused = false;
+
+  String get _signature =>
+      widget.items.map((e) => '${e.tag}|${e.text}|${e.dotColor.toARGB32()}').join('::');
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = createTicker(_onTick)..start();
+    _scheduleMeasure();
+  }
+
+  @override
+  void didUpdateWidget(covariant SmartHrNewsTicker oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldSig = oldWidget.items
+        .map((e) => '${e.tag}|${e.text}|${e.dotColor.toARGB32()}')
+        .join('::');
+    if (oldSig != _signature) {
+      _offsetPx.value = 0;
+      _segmentWidth = 0;
+      _scheduleMeasure();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    _offsetPx.dispose();
+    super.dispose();
+  }
+
+  void _scheduleMeasure() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final ro = _segmentKey.currentContext?.findRenderObject();
+      if (ro is RenderBox && ro.hasSize) {
+        final w = ro.size.width;
+        if (w > 0 && (w - _segmentWidth).abs() > 0.5) {
+          setState(() => _segmentWidth = w);
+        }
+      }
+    });
+  }
+
+  void _onTick(Duration elapsed) {
+    final prev = _lastElapsed;
+    _lastElapsed = elapsed;
+    if (prev == null || _paused || _segmentWidth <= 0) return;
+    final dt = (elapsed - prev).inMicroseconds / 1000000.0;
+    if (dt <= 0 || dt > 0.2) return;
+    _offsetPx.value =
+        (_offsetPx.value + dt * widget.speedPxPerSecond) % _segmentWidth;
+  }
+
+  Widget _buildSegment({Key? key}) {
+    final displayItems = widget.items.isEmpty
+        ? const [
+            SmartHrNewsItem(
+              tag: 'UPDATES',
+              text: 'No active events or announcements right now — tap to view',
+              dotColor: Color(0xFF0756B8),
+            ),
+          ]
+        : widget.items;
+    return Row(
+      key: key,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final item in displayItems) ...[
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(
+              color: item.dotColor,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            '${item.tag}: ',
+            maxLines: 1,
+            softWrap: false,
+            style: const TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              color: SmartHrTheme.ink,
+              height: 1.1,
+            ),
+          ),
+          Text(
+            item.text,
+            maxLines: 1,
+            softWrap: false,
+            style: const TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w500,
+              color: Color(0xFF1E3A5F),
+              height: 1.1,
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 14),
+            child: Text(
+              '•',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF94A3B8),
+                height: 1.1,
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_segmentWidth <= 0) {
+      _scheduleMeasure();
+    }
+    return MouseRegion(
+      cursor: widget.onTap != null
+          ? SystemMouseCursors.click
+          : SystemMouseCursors.basic,
+      onEnter: (_) => _paused = true,
+      onExit: (_) => _paused = false,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Container(
+          height: 24,
+          width: double.infinity,
+          decoration: const BoxDecoration(
+            color: Color(0xFFE8F1FF),
+            border: Border(
+              bottom: BorderSide(color: Color(0xFFC8DCF8), width: 1),
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                margin: const EdgeInsets.only(left: 10, right: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: SmartHrTheme.primary,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Color(0xFF34D399),
+                        shape: BoxShape.circle,
+                      ),
+                      child: SizedBox(width: 5, height: 5),
+                    ),
+                    SizedBox(width: 4),
+                    Text(
+                      'UPDATES',
+                      style: TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                        letterSpacing: 0.5,
+                        height: 1.0,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, bounds) {
+                    final vw = bounds.maxWidth;
+                    final copies = _segmentWidth > 0 && vw > 0
+                        ? ((vw / _segmentWidth).ceil().clamp(1, 64) + 1)
+                        : 1;
+                    final strip = Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (var i = 0; i < copies; i++)
+                          _buildSegment(key: i == 0 ? _segmentKey : null),
+                      ],
+                    );
+                    return RepaintBoundary(
+                      child: ShaderMask(
+                        blendMode: BlendMode.dstIn,
+                        shaderCallback: (rect) => const LinearGradient(
+                          colors: [
+                            Colors.transparent,
+                            Colors.white,
+                            Colors.white,
+                            Colors.transparent,
+                          ],
+                          stops: [0.0, 0.025, 0.96, 1.0],
+                        ).createShader(rect),
+                        child: ClipRect(
+                          child: OverflowBox(
+                            minWidth: 0,
+                            maxWidth: double.infinity,
+                            minHeight: 0,
+                            maxHeight: 24,
+                            alignment: Alignment.centerLeft,
+                            child: ValueListenableBuilder<double>(
+                              valueListenable: _offsetPx,
+                              child: strip,
+                              builder: (_, offset, child) => Transform.translate(
+                                offset: Offset(-offset, 0),
+                                child: child,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              if (widget.onTap != null)
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 10),
+                  child: Text(
+                    'All ›',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: SmartHrTheme.primary,
+                      height: 1.0,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

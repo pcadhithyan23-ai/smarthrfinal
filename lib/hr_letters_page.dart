@@ -1,6 +1,7 @@
 import 'smarthr_dialog_utils.dart';
 import 'corporate_module_ui.dart';
 import 'phase19_theme.dart';
+import 'smarthr_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -27,10 +28,12 @@ class _HrLettersPageState extends State<HrLettersPage> {
     setState(() {busy=true; error=null;});
     try {
       final lettersFuture = () async {
+        final targetId = widget.employeeId ?? (widget.admin ? null : db.auth.currentUser?.id);
+        if (!widget.admin && targetId == null) return <Map<String, dynamic>>[];
         final all=<Map<String,dynamic>>[];
         for(var offset=0;;offset+=100){
           var q=db.from('hr_letters').select();
-          if(widget.employeeId!=null) q=q.eq('employee_id',widget.employeeId!);
+          if(targetId!=null) q=q.eq('employee_id',targetId);
           final page=await q.order('created_at',ascending:false).order('id').range(offset,offset+99);
           all.addAll(List<Map<String,dynamic>>.from(page)); if(page.length<100||all.length>=1000) break;
         }
@@ -155,12 +158,12 @@ class _HrLettersPageState extends State<HrLettersPage> {
   }
   Future<void> open(Map<String,dynamic> l)async{try{final url=await db.storage.from('hr-letters').createSignedUrl(l['pdf_path'].toString(),120);final uri=Uri.tryParse(url);if(uri==null||!uri.isScheme('https')||!await launchUrl(uri,mode:LaunchMode.externalApplication))message('Unable to open PDF.');}catch(e){message('Unable to open PDF.');}}
   @override Widget build(BuildContext context) => Theme(data:phase19Theme(context),child:Builder(builder:buildContent));
- Widget buildContent(BuildContext context){final visible=letters.where((l)=>(filter=='All'||l['letter_type']==filter)&&('${l['subject']} ${l['reason']} ${widget.admin?person(l['employee_id'].toString()):''}'.toLowerCase().contains(search))).toList();return Scaffold(appBar:AppBar(title:Text(widget.admin?'HR Letters':'My HR Letters'),actions:[IconButton(onPressed:busy?null:load,icon:const Icon(Icons.refresh)),if(widget.admin)IconButton(onPressed:busy?null:issue,icon:const Icon(Icons.add),tooltip:'Issue letter')]),floatingActionButton:widget.admin?FloatingActionButton.extended(onPressed:busy?null:issue,icon:const Icon(Icons.note_add_outlined),label:const Text('Issue letter')):null,body:busy?const Center(child:CircularProgressIndicator()):error!=null?Center(child:Text(error!)):ListView(padding:const EdgeInsets.all(16),children:[
-    Card(child:Padding(padding:const EdgeInsets.all(16),child:Row(children:[const Icon(Icons.description_outlined,size:36,color:Color(0xFF0756B8)),const SizedBox(width:12),Expanded(child:Text(widget.admin?'Employee letter history':'Your official HR letters',style:Theme.of(context).textTheme.titleLarge)),Text('${letters.length} total')]))),
+ Widget buildContent(BuildContext context){final visible=letters.where((l)=>(filter=='All'||l['letter_type']==filter)&&('${l['subject']} ${l['reason']} ${widget.admin?person(l['employee_id'].toString()):''}'.toLowerCase().contains(search))).toList();return Scaffold(appBar:AppBar(title:Text(widget.admin?'HR Letters':'My HR Letters'),actions:[IconButton(onPressed:busy?null:load,icon:const Icon(Icons.refresh)),if(widget.admin)IconButton(onPressed:busy?null:issue,icon:const Icon(Icons.add),tooltip:'Issue letter')]),floatingActionButton:widget.admin?FloatingActionButton.extended(onPressed:busy?null:issue,icon:const Icon(Icons.note_add_outlined),label:const Text('Issue letter')):null,body:busy?const SmartHrSkeletonLoader.page(rows:5,withMetrics:false):error!=null?Center(child:Text(error!)):ListView(padding:const EdgeInsets.all(16),children:[
+    SmartHrSectionHeader(title:widget.admin?'HR Letters':'My HR Letters',subtitle:widget.admin?'Issue and track employee official letters (${letters.length} total)':'View and acknowledge your official HR letters',icon:Icons.description_outlined),const SizedBox(height:12),
     CorporateMetricStrip(items:[for(final t in types) CorporateMetricItem(t,'${letters.where((l)=>l['letter_type']==t&&l['withdrawn_at']==null).length}',Icons.description_outlined,Colors.blue)]),const SizedBox(height:12),
     TextField(decoration:const InputDecoration(labelText:'Search letters / employee',prefixIcon:Icon(Icons.search)),onChanged:(v)=>setState(()=>search=v.toLowerCase())),
     DropdownButton<String>(value:filter,items:['All',...types].map((t)=>DropdownMenuItem(value:t,child:Text(t))).toList(),onChanged:(v)=>setState(()=>filter=v!)),
-    if(visible.isEmpty)const Padding(padding:EdgeInsets.all(24),child:Text('No letters found.')),
+    if(visible.isEmpty)const SmartHrEmptyCard(icon:Icons.description_outlined,title:'No letters found',subtitle:'Try another category or search filter.'),
     ...visible.map((l)=>Card(child:Padding(padding:const EdgeInsets.all(14),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('${l['letter_type']} • ${l['subject']}',style:Theme.of(context).textTheme.titleMedium),if(widget.admin)Text(person(l['employee_id'].toString())),Text('${l['issue_date']} • ${l['withdrawn_at']!=null?'Withdrawn':l['acknowledged_at']!=null?'Acknowledged':'Pending'}'),Text('${l['reason']}'),if(l['acknowledged_at']!=null)Text('Received: ${l['acknowledged_at']}'),if(l['reply']!=null)Text('Explanation: ${l['reply']}'),Wrap(spacing:8,children:[if(l['withdrawn_at']==null||widget.admin)TextButton(onPressed:()=>open(l),child:const Text('View / download PDF')),if(l['withdrawn_at']==null&&widget.admin)TextButton(onPressed:()=>action(l,'withdraw'),child:const Text('Withdraw')),if(l['withdrawn_at']==null&&!widget.admin&&l['acknowledged_at']==null)TextButton(onPressed:()=>action(l,'acknowledge'),child:const Text('Acknowledge')),if(l['withdrawn_at']==null&&!widget.admin&&l['letter_type']==types[2]&&l['reply']==null)TextButton(onPressed:()=>action(l,'reply'),child:const Text('Reply'))])]))))
   ]));}
 }

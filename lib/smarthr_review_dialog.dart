@@ -11,7 +11,7 @@ Future<bool> confirmSmartHrReview(
 }) async {
   final color = approve ? const Color(0xFF087F69) : const Color(0xFFB42332);
   final verb = approve ? 'Approve' : 'Reject';
-  final result = await showDialog<bool>(
+  final result = await showSmartHrGlassDialog<bool>(
     context: context,
     builder: (dialogContext) => AlertDialog(
       title: SmartHrDialogHeader(
@@ -46,12 +46,14 @@ Future<bool> confirmSmartHrReview(
       actions: [
         OutlinedButton(
           onPressed: () => Navigator.pop(dialogContext, false),
+          style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
           child: const Text('Cancel'),
         ),
         FilledButton.icon(
           style: FilledButton.styleFrom(
             backgroundColor: color,
             foregroundColor: Colors.white,
+            shape: const StadiumBorder(),
           ),
           onPressed: () => Navigator.pop(dialogContext, true),
           icon: Icon(approve ? Icons.check_rounded : Icons.close_rounded, size: 18),

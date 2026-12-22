@@ -1006,24 +1006,38 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
             title: const Text('Approval priority report'),
             subtitle: const Text('Leave and overtime aging by type; loaded snapshot only'),
             children: [
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: DataTable(
-                  columns: const [
-                    DataColumn(label: Text('Age')),
-                    DataColumn(label: Text('Leave')),
-                    DataColumn(label: Text('OT')),
-                  ],
-                  rows: [
-                    for (final category in const [
-                      '7+ days', '3-6 days', 'Under 3 days', 'Date unknown'
-                    ])
-                      DataRow(cells: [
-                        DataCell(Text(category)),
-                        DataCell(Text('${leave.where((r) => triageLabel(r) == category).length}')),
-                        DataCell(Text('${overtime.where((r) => triageLabel(r) == category).length}')),
-                      ]),
-                  ],
+              Container(
+                clipBehavior: Clip.antiAlias,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0xFFDCE7F5)),
+                ),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: DataTable(
+                    headingRowColor: WidgetStateProperty.all(const Color(0xFFDCEAFF)),
+                    columns: const [
+                      DataColumn(label: Text('Age')),
+                      DataColumn(label: Text('Leave')),
+                      DataColumn(label: Text('OT')),
+                    ],
+                    rows: [
+                      for (var idx = 0; idx < 4; idx++)
+                        () {
+                          const cats = ['7+ days', '3-6 days', 'Under 3 days', 'Date unknown'];
+                          final category = cats[idx];
+                          return DataRow(
+                            color: smartHrZebraRowColor(idx),
+                            cells: [
+                              DataCell(Text(category, style: const TextStyle(fontWeight: FontWeight.w600))),
+                              DataCell(Text('${leave.where((r) => triageLabel(r) == category).length}')),
+                              DataCell(Text('${overtime.where((r) => triageLabel(r) == category).length}')),
+                            ],
+                          );
+                        }(),
+                    ],
+                  ),
                 ),
               ),
               const ListTile(
@@ -1231,7 +1245,7 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
                 accountRows: view == 'pending' && visibleAccounts ? matchingAccounts : [],
               );
               try {
-                await saveCsv(Uint8List.fromList(utf8.encode('\uFEFF$csv')),
+                await saveCsv(Uint8List.fromList(utf8.encode(csv)),
                     'smarthr_approval_center_filtered.csv');
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(

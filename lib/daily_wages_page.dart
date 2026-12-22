@@ -156,15 +156,16 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
         }
       }
 
+      if (!mounted) return;
       for (final p in active) {
         final id = p['id'].toString();
         p['branch_id'] = nextUnits[id]?['branch_id'];
         p['department_id'] = nextUnits[id]?['department_id'];
-        final ctrl = _controllerFor(id);
-        ctrl.text = _formatRateInput(nextRates[id] ?? 0);
+        if (wageReadError == null) {
+          final ctrl = _controllerFor(id);
+          ctrl.text = _formatRateInput(nextRates[id] ?? 0);
+        }
       }
-
-      if (!mounted) return;
       setState(() {
         _people = active;
         _codes = loadedCodes;
@@ -202,8 +203,10 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
   bool _isDailyWage(String id) => (_savedRates[id] ?? 0) > 0;
 
   bool _isModified(String id) {
-    final current = double.tryParse(_controllerFor(id).text.trim());
-    if (current == null) return false;
+    final raw = _controllerFor(id).text.trim();
+    if (raw.isEmpty) return true;
+    final current = double.tryParse(raw);
+    if (current == null || !current.isFinite) return true;
     final saved = _savedRates[id] ?? 0;
     return (current - saved).abs() > 0.004;
   }
@@ -324,7 +327,7 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
             _modeFilter == 'all'
         ? 'all ${filtered.length} active employee(s)'
         : '${filtered.length} filtered employee(s)';
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showSmartHrGlassDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const SmartHrDialogHeader(
@@ -377,18 +380,12 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
 
   Future<void> _saveSelected() async {
     if (_selectedIds.isEmpty || _savingBulk) return;
-    final commonFallback = _parseValidRate(_commonRateController.text);
     final entries = <(Map<String, dynamic>, double)>[];
     for (final p in _people) {
       final id = p['id'].toString();
       if (!_selectedIds.contains(id)) continue;
       final raw = _controllerFor(id).text.trim();
-      double? rate;
-      if (raw.isEmpty && commonFallback != null) {
-        rate = commonFallback;
-      } else {
-        rate = _parseValidRate(raw);
-      }
+      final rate = _parseValidRate(raw);
       if (rate == null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Enter a valid rate (0-1000000) for ${_employeeName(p)}.')),
@@ -430,6 +427,7 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
     final succeededIds = <String>{};
     try {
       for (final (person, rate) in entries) {
+        if (!mounted) break;
         final id = person['id'].toString();
         try {
           await db.rpc('payroll_set_daily_wage', params: {
@@ -444,7 +442,7 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
           } else {
             _savedRates[id] = rate;
           }
-          _controllerFor(id).text = _formatRateInput(rate);
+          if (mounted) _controllerFor(id).text = _formatRateInput(rate);
         } catch (e) {
           failures.add('${_employeeName(person)}: ${smartHrErrorMessage(e)}');
         }
@@ -500,7 +498,7 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
             ],
           ),
           body: _loading && _people.isEmpty
-              ? const Center(child: CircularProgressIndicator())
+              ? const SmartHrSkeletonLoader.page(rows: 6)
               : Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1080),
@@ -897,9 +895,11 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
                                           ],
                                         );
 
-                                        final rateControls = Row(
-                                          mainAxisSize:
-                                              narrow ? MainAxisSize.max : MainAxisSize.min,
+                                        final rateControls = Wrap(
+                                          spacing: 8,
+                                          runSpacing: 8,
+                                          crossAxisAlignment:
+                                              WrapCrossAlignment.center,
                                           children: [
                                             SizedBox(
                                               width: narrow ? 155 : 170,
@@ -916,7 +916,6 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
                                                 ),
                                               ),
                                             ),
-                                            const SizedBox(width: 8),
                                             FilledButton.tonalIcon(
                                               onPressed: rowBusy
                                                   ? null
@@ -932,8 +931,7 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
                                                   : const Icon(Icons.save_outlined, size: 18),
                                               label: const Text('Save'),
                                             ),
-                                            if (isDw) ...[
-                                              const SizedBox(width: 4),
+                                            if (isDw)
                                               IconButton(
                                                 tooltip: 'Switch to Monthly Fixed (INR 0)',
                                                 onPressed: rowBusy
@@ -947,7 +945,6 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
                                                   color: Color(0xFF64748B),
                                                 ),
                                               ),
-                                            ],
                                           ],
                                         );
 

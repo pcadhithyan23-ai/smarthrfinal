@@ -230,15 +230,12 @@ class _BulkExtraPaymentPageState extends State<BulkExtraPaymentPage> {
 
   Future<void> _saveSelected() async {
     if (_chosenIds.isEmpty || _savingBulk) return;
-    final commonFallback = _validPositiveAmount(_commonAmountController.text);
     final payload = <Map<String, dynamic>>[];
     for (final p in widget.people) {
       final id = p['id'].toString();
       if (!_chosenIds.contains(id)) continue;
       final rawAmount = _amountControllers[id]!.text.trim();
-      final amount = (rawAmount.isEmpty || (double.tryParse(rawAmount) ?? 0) == 0)
-          ? commonFallback
-          : _validPositiveAmount(rawAmount);
+      final amount = _validPositiveAmount(rawAmount);
       final reason = _reasonControllers[id]!.text.trim();
       if (amount == null || reason.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -268,6 +265,7 @@ class _BulkExtraPaymentPageState extends State<BulkExtraPaymentPage> {
     final succeeded = <String>{};
     try {
       for (final item in payload) {
+        if (!mounted) break;
         final id = item['id'].toString();
         try {
           await db.rpc('extra_create', params: {
