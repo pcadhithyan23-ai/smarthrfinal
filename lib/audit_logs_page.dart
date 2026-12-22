@@ -1,5 +1,6 @@
 import 'smarthr_keyboard_field.dart';
 import 'smarthr_error_messages.dart';
+import 'smarthr_theme.dart';
 import 'package:flutter/material.dart';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -232,14 +233,18 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
       ]),
       body: SafeArea(child: LayoutBuilder(builder: (context, constraints) {
         final wide = constraints.maxWidth >= 850;
-        return ListView(padding: const EdgeInsets.all(12), children: [
-          Text('Activity history', style: Theme.of(context).textTheme.headlineSmall),
-          const SizedBox(height: 8),
-          Wrap(spacing: 8, runSpacing: 4, children: [
-            Chip(label: Text('${events.length} events · 30 days')),
-            Chip(label: Text('${events.where((e) => _status(e) == 'Success').length} success')),
-            Chip(label: Text('${events.where((e) => _status(e) == 'Failed').length} failed')),
-            Chip(label: Text('${events.where((e) => _status(e) == 'Unknown').length} unknown')),
+        return ListView(padding: const EdgeInsets.all(16), children: [
+          const SmartHrSectionHeader(
+            title: 'Audit Logs',
+            subtitle: 'Track security-sensitive changes and approvals (last 30 days)',
+            icon: Icons.policy_outlined,
+          ),
+          const SizedBox(height: 6),
+          Wrap(spacing: 8, runSpacing: 6, children: [
+            SmartHrStatusPill('${events.length} total', color: SmartHrTheme.primary),
+            SmartHrStatusPill('${events.where((e) => _status(e) == 'Success').length} success', color: const Color(0xFF16A34A)),
+            SmartHrStatusPill('${events.where((e) => _status(e) == 'Failed').length} failed', color: const Color(0xFFDC2626)),
+            SmartHrStatusPill('${events.where((e) => _status(e) == 'Unknown').length} unknown', color: const Color(0xFF64748B)),
           ]),
           const SizedBox(height: 8),
           Row(children: [
@@ -262,20 +267,40 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
           const SizedBox(height: 8),
           Text('${items.length} matching · Last 30 days · Unknown is not failure', style: Theme.of(context).textTheme.bodySmall),
           const SizedBox(height: 8),
-          if (loading) const Center(child: CircularProgressIndicator())
-          else if (error != null) SelectableText(error!)
-          else if (shown.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Center(child: Text('No matching audit events')))
+          if (loading) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
+          else if (error != null) Card(child: Padding(padding: const EdgeInsets.all(14), child: SelectableText(error!, style: const TextStyle(color: Colors.red))))
+          else if (shown.isEmpty) const SmartHrEmptyCard(icon: Icons.history_toggle_off, title: 'No matching audit events', subtitle: 'Adjust your search or filters to view other events.')
           else if (wide) Card(child: Column(children: [
-            const Padding(padding: EdgeInsets.all(12), child: Row(children: [Expanded(flex: 3, child: Text('Activity')), Expanded(flex: 2, child: Text('Performed by')), Expanded(flex: 2, child: Text('Date & time')), Expanded(child: Text('Status')), SizedBox(width: 24)])),
+            Container(
+              decoration: const BoxDecoration(
+                color: Color(0xFFDCEAFF),
+                borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: const Row(children: [
+                Expanded(flex: 3, child: Text('Activity', style: TextStyle(fontWeight: FontWeight.w700, color: SmartHrTheme.ink))),
+                Expanded(flex: 2, child: Text('Performed by', style: TextStyle(fontWeight: FontWeight.w700, color: SmartHrTheme.ink))),
+                Expanded(flex: 2, child: Text('Date & time', style: TextStyle(fontWeight: FontWeight.w700, color: SmartHrTheme.ink))),
+                Expanded(child: Text('Status', style: TextStyle(fontWeight: FontWeight.w700, color: SmartHrTheme.ink))),
+                SizedBox(width: 24),
+              ]),
+            ),
             const Divider(height: 1),
             for (final e in shown) InkWell(onTap: () => _details(e), child: Column(children: [Padding(padding: const EdgeInsets.all(12), child: Row(children: [
-              Expanded(flex: 3, child: Text('${e['action'] ?? 'Activity'}'.replaceAll('_', ' '))),
+              Expanded(flex: 3, child: Text('${e['action'] ?? 'Activity'}'.replaceAll('_', ' '), style: const TextStyle(fontWeight: FontWeight.w600))),
               Expanded(flex: 2, child: Text(person(e['actor_id']), maxLines: 2, overflow: TextOverflow.ellipsis)),
               Expanded(flex: 2, child: Text(_displayTime(e))),
-              Expanded(child: Text(_status(e))), const Icon(Icons.chevron_right),
+              Expanded(child: Align(alignment: Alignment.centerLeft, child: SmartHrStatusPill(_status(e)))),
+              const Icon(Icons.chevron_right, color: Color(0xFF94A3B8)),
             ])), const Divider(height: 1)])),
           ]))
-          else for (final e in shown) Card(child: ListTile(title: Text('${e['action'] ?? 'Activity'}'.replaceAll('_', ' ')), subtitle: Text('${person(e['actor_id'])}\n${_displayTime(e)} · ${_status(e)}'), trailing: const Icon(Icons.chevron_right), onTap: () => _details(e))),
+          else for (final e in shown) Card(child: ListTile(
+            title: Text('${e['action'] ?? 'Activity'}'.replaceAll('_', ' '), style: const TextStyle(fontWeight: FontWeight.w700)),
+            subtitle: Text('${person(e['actor_id'])}\n${_displayTime(e)}'),
+            isThreeLine: true,
+            trailing: SmartHrStatusPill(_status(e)),
+            onTap: () => _details(e),
+          )),
 
         ]);
       })),

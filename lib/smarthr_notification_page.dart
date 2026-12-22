@@ -1,11 +1,7 @@
 import 'dart:async';
-import 'attendance_page.dart' deferred as attendance_page;
-import 'attendance_corrections_page.dart' deferred as att_corr_page;
-import 'hr_letters_page.dart' deferred as hr_letters_page;
-import 'helpdesk_page.dart' deferred as helpdesk_page;
-import 'payroll_page.dart' deferred as payroll_page;
-import 'announcements_events_page.dart' deferred as announcements_page;
 import 'smarthr_error_messages.dart';
+import 'smarthr_notification_router.dart';
+import 'smarthr_sound.dart';
 import 'smarthr_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -19,12 +15,20 @@ class SmartHrNotificationPage extends StatefulWidget {
     this.canHelpdesk = false,
     this.canAnnouncements = false,
     this.canAttendance = false,
+    this.canLeave = false,
+    this.canOvertime = false,
+    this.canCompOff = false,
+    this.onOpenDashboard,
   });
   final bool admin;
   final bool canHrLetters;
   final bool canHelpdesk;
   final bool canAnnouncements;
   final bool canAttendance;
+  final bool canLeave;
+  final bool canOvertime;
+  final bool canCompOff;
+  final VoidCallback? onOpenDashboard;
   @override
   State<SmartHrNotificationPage> createState() => _SmartHrNotificationPageState();
 }
@@ -55,7 +59,13 @@ class _SmartHrNotificationPageState extends State<SmartHrNotificationPage> {
             column: 'recipient_id',
             value: uid,
           ),
-          callback: (_) => refresh(),
+          callback: (payload) {
+            if (payload.eventType == PostgresChangeEvent.insert) {
+              final id = payload.newRecord['id']?.toString();
+              unawaited(SmartHrSound.playNotification(dedupKey: id));
+            }
+            refresh();
+          },
         ).subscribe();
     }
   }
@@ -189,38 +199,18 @@ class _SmartHrNotificationPageState extends State<SmartHrNotificationPage> {
                   onTap: () async {
                     if (unread) await markRead('${n['id']}');
                     if (!context.mounted) return;
-                    final event = '${n['event_type']}';
-                    Widget? page;
-                    try {
-                      if (event == 'hr_letter') {
-                        await hr_letters_page.loadLibrary();
-                        page = hr_letters_page.HrLettersPage(admin: widget.canHrLetters);
-                      } else if (event == 'helpdesk') {
-                        await helpdesk_page.loadLibrary();
-                        page = helpdesk_page.HelpdeskPage(admin: widget.canHelpdesk);
-                      } else if (event == 'payroll_extra') {
-                        await payroll_page.loadLibrary();
-                        page = payroll_page.PayrollPage(admin: false, canDistributeSalary: false);
-                      } else if (event == 'announcement' || event == 'company_event') {
-                        await announcements_page.loadLibrary();
-                        page = announcements_page.AnnouncementsEventsPage(admin: widget.canAnnouncements);
-                      } else if (event == 'attendance_late_in' || event == 'attendance_early_out') {
-                        await att_corr_page.loadLibrary();
-                        page = att_corr_page.AttendanceCorrectionsPage(canReview: false);
-                      } else if (event.startsWith('attendance')) {
-                        await attendance_page.loadLibrary();
-                        page = attendance_page.AttendancePage();
-                      }
-                    } catch (_) {
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Unable to open screen. Check your connection and try again.')),
-                        );
-                      }
-                      return;
-                    }
-                    if (!context.mounted) return;
-                    if (page != null) await Navigator.push(context, MaterialPageRoute(builder: (_) => page!));
+                    await openSmartHrNotificationTarget(
+                      context,
+                      '${n['event_type'] ?? ''}',
+                      canLeave: widget.canLeave,
+                      canOvertime: widget.canOvertime,
+                      canCompOff: widget.canCompOff,
+                      canAttendance: widget.canAttendance,
+                      canHrLetters: widget.canHrLetters,
+                      canHelpdesk: widget.canHelpdesk,
+                      canAnnouncements: widget.canAnnouncements,
+                      onOpenDashboard: widget.onOpenDashboard,
+                    );
                   },
                   child: Padding(padding: const EdgeInsets.all(14), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Container(padding: const EdgeInsets.all(11), decoration: BoxDecoration(

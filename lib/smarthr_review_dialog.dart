@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'smarthr_dialog_utils.dart';
 
 /// Shared, accessible confirmation dialog for HR review decisions.
 /// Returns false when dismissed, cancelled or when the user declines.
@@ -13,25 +14,48 @@ Future<bool> confirmSmartHrReview(
   final result = await showDialog<bool>(
     context: context,
     builder: (dialogContext) => AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      title: Row(children: [
-        Icon(approve ? Icons.check_circle_outline : Icons.cancel_outlined, color: color),
-        const SizedBox(width: 10),
-        Expanded(child: Text('$verb $subject?', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
-      ]),
-      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(detail ?? 'This decision will update the employee request.'),
-        const SizedBox(height: 12),
-        Text('Please verify the request before continuing.',
-            style: TextStyle(color: Theme.of(dialogContext).colorScheme.onSurfaceVariant, fontSize: 12)),
-      ]),
-      actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+      title: SmartHrDialogHeader(
+        icon: approve
+            ? Icons.check_circle_outline_rounded
+            : Icons.cancel_outlined,
+        accent: color,
+        title: '$verb $subject?',
+        subtitle: 'Please verify before saving this decision',
+      ),
+      content: SmartHrDialogWidth(
+        maxWidth: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              detail ?? 'This decision will immediately update the employee request.',
+              style: const TextStyle(fontSize: 14, color: Color(0xFF1E293B)),
+            ),
+            const SizedBox(height: 12),
+            SmartHrDialogNotice(
+              icon: Icons.verified_user_outlined,
+              accent: color,
+              text: approve
+                  ? 'Approved records are audited and trigger notifications.'
+                  : 'Rejection notifies the employee and records your review.',
+            ),
+          ],
+        ),
+      ),
       actions: [
-        OutlinedButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
-        FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: color, foregroundColor: Colors.white),
+        OutlinedButton(
+          onPressed: () => Navigator.pop(dialogContext, false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(
+            backgroundColor: color,
+            foregroundColor: Colors.white,
+          ),
           onPressed: () => Navigator.pop(dialogContext, true),
-          child: Text(verb),
+          icon: Icon(approve ? Icons.check_rounded : Icons.close_rounded, size: 18),
+          label: Text(verb),
         ),
       ],
     ),

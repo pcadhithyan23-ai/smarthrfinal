@@ -1,3 +1,4 @@
+import 'smarthr_dialog_utils.dart';
 import 'smarthr_keyboard_field.dart';
 import 'smarthr_error_messages.dart';
 import 'smarthr_theme.dart';
@@ -116,34 +117,27 @@ class _TimesheetsPageState extends State<TimesheetsPage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Row(children: [
-          Icon(Icons.fact_check_outlined, color: SmartHrTheme.primary),
-          SizedBox(width: 10),
-          Expanded(child: Text('Confirm work entry')),
-        ]),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Project / Task', style: Theme.of(dialogContext).textTheme.labelMedium),
-            Text(taskName, style: const TextStyle(fontWeight: FontWeight.w700)),
-            const SizedBox(height: 12),
-            Text('Work date', style: Theme.of(dialogContext).textTheme.labelMedium),
-            Text(dateString),
-            const SizedBox(height: 12),
-            Text('Duration', style: Theme.of(dialogContext).textTheme.labelMedium),
-            Text('${m ~/ 60}h ${m % 60}m ($m minutes)'),
-            if (taskNotes.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Text('Remarks', style: Theme.of(dialogContext).textTheme.labelMedium),
-              Text(taskNotes, maxLines: 4, overflow: TextOverflow.ellipsis),
+        title: const SmartHrDialogHeader(
+          icon: Icons.fact_check_outlined,
+          title: 'Confirm Work Entry',
+          subtitle: 'Verify timesheet details before saving',
+        ),
+        content: SmartHrDialogWidth(
+          maxWidth: 420,
+          child: SmartHrDialogInfoCard(
+            rows: [
+              ('Project / Task', taskName),
+              ('Work Date', dateString),
+              ('Duration', '${m ~/ 60}h ${m % 60}m ($m min)'),
+              if (taskNotes.isNotEmpty) ('Remarks', taskNotes),
             ],
-          ]),
+          ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+          OutlinedButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
           FilledButton.icon(
             onPressed: () => Navigator.pop(dialogContext, true),
-            icon: const Icon(Icons.check),
+            icon: const Icon(Icons.check, size: 18),
             label: const Text('Save entry'),
           ),
         ],
@@ -250,7 +244,7 @@ class _TimesheetsPageState extends State<TimesheetsPage> {
                 maxLength: 1000,
                 decoration: const InputDecoration(
                     labelText: 'Work remarks / notes',
-                    helperText: 'Explain the work completed or important observations',
+                    helperText: 'Optional (max 1,000 characters)',
                     border: OutlineInputBorder())),
             FilledButton.icon(
                 onPressed: busy ? null : addEntry,

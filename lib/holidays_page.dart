@@ -1,5 +1,7 @@
+import 'smarthr_dialog_utils.dart';
 import 'smarthr_keyboard_field.dart';
 import 'smarthr_error_messages.dart';
+import 'smarthr_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -140,17 +142,29 @@ class _HolidaysPageState extends State<HolidaysPage> {
     final ok = await showDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
-                title: const Row(children: [Icon(Icons.event_busy_outlined, color: Colors.redAccent), SizedBox(width: 10), Expanded(child: Text('Delete holiday?'))]),
-                content: const Text(
-                    'Delete this holiday? This action will be recorded in the audit log.'),
+                title: SmartHrDialogHeader(
+                  icon: Icons.event_busy_outlined,
+                  accent: Colors.red.shade700,
+                  title: 'Delete Holiday',
+                  subtitle: 'This action will be recorded in the audit log',
+                ),
+                content: SmartHrDialogWidth(
+                  maxWidth: 400,
+                  child: SmartHrDialogNotice(
+                    icon: Icons.warning_amber_rounded,
+                    accent: Colors.red.shade700,
+                    text: 'Are you sure you want to delete this holiday? It will immediately disappear from employee calendars.',
+                  ),
+                ),
                 actions: [
-                  TextButton(
+                  OutlinedButton(
                       onPressed: () => Navigator.pop(c, false),
                       child: const Text('Cancel')),
-                  FilledButton(
-                      style: FilledButton.styleFrom(backgroundColor: Colors.red),
+                  FilledButton.icon(
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                      style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
                       onPressed: () => Navigator.pop(c, true),
-                      child: const Text('Delete'))
+                      label: const Text('Delete'))
                 ]));
     if (ok != true || !mounted) return;
     try {
@@ -191,32 +205,35 @@ class _HolidaysPageState extends State<HolidaysPage> {
     optional = false;
     await showDialog<void>(context: context, builder: (dialogContext) => StatefulBuilder(
       builder: (context, updateDialog) => AlertDialog(
-        title: const Row(children: [Icon(Icons.event_available_outlined, color: Color(0xFF2563EB)), SizedBox(width: 10), Expanded(child: Text('Add Holiday'))]),
-        content: SizedBox(width: (MediaQuery.of(dialogContext).size.width - 64).clamp(260.0, 420.0).toDouble(), child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Align(alignment: Alignment.centerLeft, child: Text('Holiday details', style: TextStyle(fontWeight: FontWeight.w600))),
-          const SizedBox(height: 12),
+        title: const SmartHrDialogHeader(
+          icon: Icons.event_available_outlined,
+          title: 'Add Holiday',
+          subtitle: 'Configure date, branch scope and optional flag',
+        ),
+        content: SmartHrDialogWidth(maxWidth: 440, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           SmartHrKeyboardField(controller: title, maxLength: 120, textInputAction: TextInputAction.done,
             onSubmitted: (_) async {
               if (busy) return;
               if (title.text.trim().length < 2) { message('Enter a holiday name'); return; }
               Navigator.pop(dialogContext);
               await create();
-            }, decoration: const InputDecoration(labelText: 'Holiday name', border: OutlineInputBorder())),
-          const SizedBox(height: 10),
+            }, decoration: const InputDecoration(labelText: 'Holiday name *', helperText: 'Minimum 2 characters required', border: OutlineInputBorder())),
+          const SizedBox(height: 12),
           OutlinedButton.icon(onPressed: () async {
             final selected = await showDatePicker(context: dialogContext, initialDate: date, firstDate: DateTime(2020), lastDate: DateTime(2100));
             if (selected != null && dialogContext.mounted) updateDialog(() => date = selected);
           }, icon: const Icon(Icons.calendar_month_outlined), label: Text('Date: ${iso(date)}')),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           DropdownButtonFormField<String>(initialValue: branchId == null || branches.any((b) => b['id'].toString() == branchId) ? branchId : null, isExpanded: true,
             decoration: const InputDecoration(labelText: 'Branch', border: OutlineInputBorder()),
             items: [const DropdownMenuItem<String>(value: null, child: Text('All Branches')),
               ...branches.map((b) => DropdownMenuItem<String>(value: b['id'].toString(), child: Text(b['name'].toString())))],
             onChanged: (v) => updateDialog(() => branchId = v)),
+          const SizedBox(height: 6),
           SwitchListTile(contentPadding: EdgeInsets.zero, secondary: const Icon(Icons.event_note_outlined), title: const Text('Optional holiday'), subtitle: const Text('Employees may choose whether to observe this holiday'), value: optional,
             onChanged: (v) => updateDialog(() => optional = v)),
         ]))),
-        actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+        actions: [OutlinedButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
           FilledButton.icon(icon: const Icon(Icons.save_outlined, size: 18), onPressed: busy ? null : () async {
             if (title.text.trim().length < 2) { message('Enter a holiday name'); return; }
             Navigator.pop(dialogContext);
@@ -226,13 +243,32 @@ class _HolidaysPageState extends State<HolidaysPage> {
   }
 
   Widget metric(IconData icon, String number, String label, Color tint) => Expanded(child: Container(
-    padding: const EdgeInsets.all(16),
-    decoration: BoxDecoration(color: tint.withValues(alpha: .09), borderRadius: BorderRadius.circular(14)),
-    child: Row(children: [Icon(icon, color: tint, size: 29), const SizedBox(width: 12),
-      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(number, style: const TextStyle(fontSize: 23, fontWeight: FontWeight.bold)),
-        Text(label, style: const TextStyle(fontSize: 12)),
-      ]))])));
+    decoration: BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(15),
+      border: Border.all(color: const Color(0xFFDCE7F5)),
+      boxShadow: const [BoxShadow(color: Color(0x0A10294B), blurRadius: 10, offset: Offset(0, 3))],
+    ),
+    child: ClipRRect(
+      borderRadius: BorderRadius.circular(15),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(border: Border(left: BorderSide(color: tint, width: 4))),
+        child: Row(children: [
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(number, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: SmartHrTheme.ink)),
+            const SizedBox(height: 3),
+            Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF60758F))),
+          ])),
+          Container(
+            padding: const EdgeInsets.all(9),
+            decoration: BoxDecoration(color: tint.withValues(alpha: .11), borderRadius: BorderRadius.circular(11)),
+            child: Icon(icon, color: tint, size: 22),
+          ),
+        ]),
+      ),
+    ),
+  ));
 
   static const months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
   Widget employeeView() {
@@ -271,7 +307,7 @@ class _HolidaysPageState extends State<HolidaysPage> {
             return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               if (i == 0 || prevDate == null || curDate.month != prevDate.month)
                 Padding(padding: const EdgeInsets.only(top: 18, bottom: 8), child: Text(months[curDate.month - 1], style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
-              Card(child: ListTile(contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4), leading: Container(width: 48, height: 52, decoration: BoxDecoration(color: const Color(0xFFE8F1FF), borderRadius: BorderRadius.circular(10)), alignment: Alignment.center, child: Text('${curDate.day}', style: const TextStyle(fontSize: 22, color: Color(0xFF095CB9), fontWeight: FontWeight.bold))), title: Text(records[i]['title'].toString(), style: const TextStyle(fontWeight: FontWeight.w700)), subtitle: Text('${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][curDate.weekday - 1]} • ${branchName(records[i])}'), trailing: Chip(label: Text(records[i]['is_optional'] == true ? 'Optional' : curDate.isBefore(start) ? 'Past' : 'Upcoming')))),
+              Card(child: ListTile(contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6), leading: Container(width: 48, height: 52, decoration: BoxDecoration(color: const Color(0xFFE8F1FF), borderRadius: BorderRadius.circular(12)), alignment: Alignment.center, child: Text('${curDate.day}', style: const TextStyle(fontSize: 22, color: Color(0xFF095CB9), fontWeight: FontWeight.bold))), title: Text(records[i]['title'].toString(), style: const TextStyle(fontWeight: FontWeight.w700)), subtitle: Text('${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][curDate.weekday - 1]} • ${branchName(records[i])}'), trailing: SmartHrStatusPill(records[i]['is_optional'] == true ? 'Optional' : curDate.isBefore(start) ? 'Past' : 'Upcoming', color: records[i]['is_optional'] == true ? const Color(0xFF7C3AED) : curDate.isBefore(start) ? const Color(0xFF64748B) : const Color(0xFF0284C7)))),
             ]);
           }),
         ],
@@ -291,14 +327,23 @@ class _HolidaysPageState extends State<HolidaysPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('Holiday Management'), actions: [IconButton(onPressed: refresh, icon: const Icon(Icons.refresh), tooltip: 'Refresh')]),
       body: ListView(padding: const EdgeInsets.all(18), children: [
-        Row(children: [
-          const Icon(Icons.calendar_month_outlined, color: Color(0xff0861ed), size: 34),
-          const SizedBox(width: 12),
-          const Expanded(child: Text('Holiday Management', style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold))),
-          if (widget.canManage) FilledButton.icon(onPressed: busy ? null : addHolidayDialog,
-            icon: const Icon(Icons.add), label: const Text('Add Holiday')),
-        ]),
-        const SizedBox(height: 20),
+        const SmartHrSectionHeader(
+          title: 'Holiday Management',
+          subtitle: 'Create public and optional holidays across branches',
+          icon: Icons.calendar_month_outlined,
+        ),
+        if (widget.canManage)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton.icon(
+                onPressed: busy ? null : addHolidayDialog,
+                icon: const Icon(Icons.add),
+                label: const Text('Add Holiday'),
+              ),
+            ),
+          ),
         LayoutBuilder(builder: (context, constraints) {
           final cards = [
             metric(Icons.event_available_outlined, '$holidaysCount', 'Holidays', Colors.green),
@@ -349,8 +394,10 @@ class _HolidaysPageState extends State<HolidaysPage> {
                   DataCell(Text(parsedDate == null ? '${h['holiday_date'] ?? '—'}' : '${parsedDate.day.toString().padLeft(2, '0')}/${parsedDate.month.toString().padLeft(2, '0')}/${parsedDate.year}')),
                   DataCell(Text(parsedDate == null ? '—' : days[parsedDate.weekday - 1])),
                   DataCell(SizedBox(width: 190, child: Text(h['title'].toString()))),
-                  DataCell(Chip(label: Text(h['is_optional'] == true ? 'Optional' : 'Holiday'),
-                    backgroundColor: h['is_optional'] == true ? const Color(0xffede7ff) : const Color(0xffd9fae7))),
+                  DataCell(SmartHrStatusPill(
+                    h['is_optional'] == true ? 'Optional' : 'Holiday',
+                    color: h['is_optional'] == true ? const Color(0xFF7C3AED) : const Color(0xFF16A34A),
+                  )),
                   DataCell(SizedBox(width: 135, child: Text(branchName(h)))),
                   DataCell(widget.canManage && !system
                     ? IconButton(onPressed: () => remove(h['id'].toString()),

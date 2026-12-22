@@ -1,4 +1,5 @@
 import 'smarthr_dialog_utils.dart';
+import 'smarthr_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'smarthr_error_messages.dart';
@@ -40,22 +41,30 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
     String type='announcement', target='all'; String? branchId, departmentId; DateTime date=DateTime.now(); TimeOfDay time=TimeOfDay.now(); String? failure;
     bool publishing = false;
     await showDialog<void>(context:context,barrierDismissible:false,builder:(ctx)=>StatefulBuilder(builder:(ctx,change)=>AlertDialog(
-      title:const Row(children:[Icon(Icons.campaign_outlined,color:Color(0xFF0756B8)),SizedBox(width:10),Expanded(child:Text('Create announcement / event'))]),
-      content:SizedBox(width:520,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+      title:const SmartHrDialogHeader(icon:Icons.campaign_outlined,title:'Create Announcement / Event',subtitle:'Publish updates or calendar events to selected teams'),
+      content:SmartHrDialogWidth(maxWidth:520,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
         DropdownButtonFormField<String>(initialValue:type,decoration:const InputDecoration(labelText:'Type'),items:const [DropdownMenuItem(value:'announcement',child:Text('Announcement')),DropdownMenuItem(value:'event',child:Text('Event'))],onChanged:publishing?null:(v)=>change(()=>type=v??'announcement')),
-        TextField(controller:title,decoration:const InputDecoration(labelText:'Title *',hintText:'Enter a clear title'),maxLength:120),
-        TextField(controller:message,decoration:const InputDecoration(labelText:'Message *'),maxLines:4,maxLength:1000),
+        const SizedBox(height:12),
+        TextField(controller:title,decoration:const InputDecoration(labelText:'Title *',hintText:'Enter a clear title',helperText:'Minimum 1 character required'),maxLength:120),
+        const SizedBox(height:12),
+        TextField(controller:message,decoration:const InputDecoration(labelText:'Message *',helperText:'Minimum 1 character required'),maxLines:4,maxLength:1000),
         if(type=='event')...[
-          ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.calendar_today_outlined),title:const Text('Event date'),subtitle:Text(dateLabel(date.toIso8601String())),onTap:()async{final d=await showDatePicker(context:ctx,initialDate:date,firstDate:DateTime.now().subtract(const Duration(days:1)),lastDate:DateTime(2100));if(d!=null&&ctx.mounted)change(()=>date=d);}),
-          ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.access_time),title:const Text('Event time'),subtitle:Text(time.format(ctx)),onTap:()async{final t=await showTimePicker(context:ctx,initialTime:time);if(t!=null&&ctx.mounted)change(()=>time=t);}),
+          const SizedBox(height:12),
+          Row(children:[
+            Expanded(child:OutlinedButton.icon(icon:const Icon(Icons.calendar_today_outlined,size:18),label:Text(dateLabel(date.toIso8601String())),onPressed:()async{final d=await showDatePicker(context:ctx,initialDate:date,firstDate:DateTime.now().subtract(const Duration(days:1)),lastDate:DateTime(2100));if(d!=null&&ctx.mounted)change(()=>date=d);})),
+            const SizedBox(width:10),
+            Expanded(child:OutlinedButton.icon(icon:const Icon(Icons.access_time,size:18),label:Text(time.format(ctx)),onPressed:()async{final t=await showTimePicker(context:ctx,initialTime:time);if(t!=null&&ctx.mounted)change(()=>time=t);})),
+          ]),
+          const SizedBox(height:12),
           TextField(controller:venue,decoration:const InputDecoration(labelText:'Venue / meeting link (optional)')),
         ],
-        const SizedBox(height:8),DropdownButtonFormField<String>(initialValue:target,decoration:const InputDecoration(labelText:'Send to'),items:const [DropdownMenuItem(value:'all',child:Text('All active employees')),DropdownMenuItem(value:'branch',child:Text('Selected branch')),DropdownMenuItem(value:'department',child:Text('Selected department'))],onChanged:publishing?null:(v)=>change(()=>target=v??'all')),
-        if(target=='branch')DropdownButtonFormField<String>(initialValue:branchId,decoration:const InputDecoration(labelText:'Branch'),items:branches.map((b)=>DropdownMenuItem(value:'${b['id']}',child:Text('${b['name']}'))).toList(),onChanged:publishing?null:(v)=>change(()=>branchId=v)),
-        if(target=='department')DropdownButtonFormField<String>(initialValue:departmentId,decoration:const InputDecoration(labelText:'Department'),items:departments.map((d)=>DropdownMenuItem(value:'${d['id']}',child:Text('${d['name']}'))).toList(),onChanged:publishing?null:(v)=>change(()=>departmentId=v)),
-        if(failure!=null)Padding(padding:const EdgeInsets.only(top:8),child:Text(failure!,style:const TextStyle(color:Colors.red))),
+        const SizedBox(height:12),
+        DropdownButtonFormField<String>(initialValue:target,decoration:const InputDecoration(labelText:'Send to'),items:const [DropdownMenuItem(value:'all',child:Text('All active employees')),DropdownMenuItem(value:'branch',child:Text('Selected branch')),DropdownMenuItem(value:'department',child:Text('Selected department'))],onChanged:publishing?null:(v)=>change(()=>target=v??'all')),
+        if(target=='branch')...[const SizedBox(height:12),DropdownButtonFormField<String>(initialValue:branchId,decoration:const InputDecoration(labelText:'Branch'),items:branches.map((b)=>DropdownMenuItem(value:'${b['id']}',child:Text('${b['name']}'))).toList(),onChanged:publishing?null:(v)=>change(()=>branchId=v))],
+        if(target=='department')...[const SizedBox(height:12),DropdownButtonFormField<String>(initialValue:departmentId,decoration:const InputDecoration(labelText:'Department'),items:departments.map((d)=>DropdownMenuItem(value:'${d['id']}',child:Text('${d['name']}'))).toList(),onChanged:publishing?null:(v)=>change(()=>departmentId=v))],
+        if(failure!=null)...[const SizedBox(height:12),SmartHrDialogNotice(icon:Icons.error_outline_rounded,accent:Colors.red.shade700,text:failure!)],
       ]))),
-      actions:[TextButton(onPressed:publishing?null:()=>Navigator.pop(ctx),child:const Text('Cancel')),FilledButton.icon(onPressed:publishing?null:()async{
+      actions:[OutlinedButton(onPressed:publishing?null:()=>Navigator.pop(ctx),child:const Text('Cancel')),FilledButton.icon(onPressed:publishing?null:()async{
         if(title.text.trim().isEmpty||message.text.trim().isEmpty){change(()=>failure='Enter both title and message.');return;}
         if(target=='branch'&&branchId==null){change(()=>failure='Select a branch.');return;}
         if(target=='department'&&departmentId==null){change(()=>failure='Select a department.');return;}
@@ -64,7 +73,7 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
           await db.from('company_announcements').insert({'title':title.text.trim(),'message':message.text.trim(),'item_type':type,'event_date':type=='event'?date.toIso8601String().substring(0,10):null,'event_time':type=='event'?'${time.hour.toString().padLeft(2,'0')}:${time.minute.toString().padLeft(2,'0')}:00':null,'venue':type=='event'?venue.text.trim():null,'target_type':target,'branch_id':target=='branch'?branchId:null,'department_id':target=='department'?departmentId:null,'is_published':true});
           if(ctx.mounted)Navigator.pop(ctx); await refresh(); if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Published. Notifications sent to the selected audience.')));
         }catch(e){if(ctx.mounted)change((){publishing=false;failure='Could not publish. ${smartHrErrorMessage(e)}';});}
-      },icon:publishing?const SizedBox(width:16,height:16,child:CircularProgressIndicator(strokeWidth:2)):const Icon(Icons.send_rounded),label:Text(publishing?'Publishing…':'Publish'))]
+      },icon:publishing?const SizedBox(width:16,height:16,child:CircularProgressIndicator(strokeWidth:2)):const Icon(Icons.send_rounded,size:18),label:Text(publishing?'Publishing…':'Publish'))]
     )));
     smarthrDisposeLater([title,message,venue]);
   }
@@ -112,98 +121,47 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
                   onRefresh: refresh,
                   child: items.isEmpty
                       ? ListView(
+                          padding: const EdgeInsets.all(16),
                           children: const [
-                            SizedBox(height: 90),
-                            Icon(
-                              Icons.campaign_outlined,
-                              size: 54,
-                              color: Colors.blueGrey,
+                            SmartHrSectionHeader(
+                              title: 'Company Updates',
+                              subtitle: 'Important announcements and upcoming events',
+                              icon: Icons.campaign_rounded,
                             ),
-                            SizedBox(height: 12),
-                            Center(
-                              child: Text(
-                                'No announcements or events yet.',
-                              ),
+                            SizedBox(height: 24),
+                            SmartHrEmptyCard(
+                              icon: Icons.campaign_outlined,
+                              title: 'No announcements or events yet',
+                              subtitle: 'Published company notices and events will appear here.',
                             ),
                           ],
                         )
                       : ListView(
                           padding: const EdgeInsets.all(16),
                           children: [
-                            Container(
-                              padding: const EdgeInsets.all(18),
-                              decoration: BoxDecoration(
-                                gradient: const LinearGradient(
-                                  colors: [
-                                    Color(0xFF123B78),
-                                    Color(0xFF168BD5),
-                                  ],
-                                ),
-                                borderRadius: BorderRadius.circular(18),
-                              ),
-                              child: const Row(
-                                children: [
-                                  Icon(
-                                    Icons.campaign_rounded,
-                                    color: Colors.white,
-                                    size: 36,
-                                  ),
-                                  SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          'Company updates',
-                                          style: TextStyle(
-                                            color: Colors.white,
-                                            fontWeight: FontWeight.w800,
-                                            fontSize: 18,
-                                          ),
-                                        ),
-                                        Text(
-                                          'Important announcements and upcoming events',
-                                          style: TextStyle(
-                                            color: Colors.white70,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
+                            const SmartHrSectionHeader(
+                              title: 'Company Updates',
+                              subtitle: 'Important announcements and upcoming events',
+                              icon: Icons.campaign_rounded,
                             ),
-                            const SizedBox(height: 12),
+                            const SizedBox(height: 10),
                             ...items.map((a) {
                               final event = a['item_type'] == 'event';
                               final dt = a['event_date'];
+                              final badgeColor = event ? const Color(0xFF7C3AED) : SmartHrTheme.primary;
 
                               return Card(
                                 child: Padding(
-                                  padding: const EdgeInsets.all(15),
+                                  padding: const EdgeInsets.all(16),
                                   child: Column(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
                                       Row(
                                         children: [
-                                          Icon(
-                                            event
-                                                ? Icons.event_available_rounded
-                                                : Icons.campaign_outlined,
-                                            color: const Color(0xFF1769C2),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          Text(
-                                            event
-                                                ? 'EVENT'
-                                                : 'ANNOUNCEMENT',
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.w800,
-                                              color: Color(0xFF1769C2),
-                                              fontSize: 11,
-                                            ),
+                                          SmartHrStatusPill(
+                                            event ? 'EVENT' : 'ANNOUNCEMENT',
+                                            color: badgeColor,
                                           ),
                                           const Spacer(),
                                           Text(

@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'smarthr_notification_router.dart';
+import 'smarthr_sound.dart';
 import 'web_push_notice.dart';
 
 // Public Firebase web configuration (safe to keep in the app) and Web Push key.
@@ -21,13 +24,48 @@ const FirebaseOptions _webOptions = FirebaseOptions(
 /// failure (no permission, Firebase not configured, offline) is ignored.
 class SmartHrPush {
   static GlobalKey<ScaffoldMessengerState> messengerKey = GlobalKey<ScaffoldMessengerState>();
+  static GlobalKey<NavigatorState>? navigatorKey;
   static bool _started = false;
+
+  static Future<void> _openPushMessage(RemoteMessage message) async {
+    final eventType = message.data['event_type']?.toString().trim() ?? '';
+    final notifId = (message.data['id'] ?? message.data['notification_id'])?.toString().trim() ?? '';
+    final db = Supabase.instance.client;
+    final uid = db.auth.currentUser?.id;
+    if (notifId.isNotEmpty && uid != null) {
+      unawaited(
+        db
+            .from('smarthr_notifications')
+            .update({'read_at': DateTime.now().toUtc().toIso8601String()})
+            .eq('id', notifId)
+            .eq('recipient_id', uid)
+            .isFilter('read_at', null)
+            .catchError((_) => <dynamic>[]),
+      );
+    }
+
+    for (var attempt = 0; attempt < 24; attempt++) {
+      final navCtx = navigatorKey?.currentContext;
+      if (navCtx != null && navCtx.mounted && db.auth.currentUser != null) {
+        if (eventType.isNotEmpty) {
+          await openSmartHrNotificationTarget(navCtx, eventType);
+        }
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+  }
 
   static void _showForegroundNotification(RemoteMessage message) {
     final title = (message.notification?.title ?? message.data['title']?.toString() ?? 'SmartHr').trim();
     final body = (message.notification?.body ?? message.data['body']?.toString() ?? '').trim();
     if (title.isEmpty && body.isEmpty) return;
 
+    final key = message.messageId ??
+        message.data['notification_id']?.toString() ??
+        '$title|$body';
+    final eventType = message.data['event_type']?.toString().trim() ?? '';
+    unawaited(SmartHrSound.playNotification(dedupKey: key));
     showBrowserPushNotice(title.isEmpty ? 'SmartHr' : title, body);
 
     final messenger = messengerKey.currentState;
@@ -38,6 +76,15 @@ class SmartHrPush {
         SnackBar(
           behavior: SnackBarBehavior.floating,
           duration: const Duration(seconds: 6),
+          action: eventType.isNotEmpty && navigatorKey != null
+              ? SnackBarAction(
+                  label: 'Open',
+                  textColor: const Color(0xFF93C5FD),
+                  onPressed: () {
+                    unawaited(_openPushMessage(message));
+                  },
+                )
+              : null,
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -50,8 +97,12 @@ class SmartHrPush {
       );
   }
 
-  static Future<void> start({GlobalKey<ScaffoldMessengerState>? key}) async {
+  static Future<void> start({
+    GlobalKey<ScaffoldMessengerState>? key,
+    GlobalKey<NavigatorState>? navigatorKey,
+  }) async {
     if (key != null) messengerKey = key;
+    if (navigatorKey != null) SmartHrPush.navigatorKey = navigatorKey;
     if (_started) return;
     _started = true;
     try {
@@ -63,6 +114,13 @@ class SmartHrPush {
       } catch (_) {}
 
       FirebaseMessaging.onMessage.listen(_showForegroundNotification);
+      FirebaseMessaging.onMessageOpenedApp.listen((m) {
+        unawaited(_openPushMessage(m));
+      });
+      final initialMessage = await messaging.getInitialMessage();
+      if (initialMessage != null) {
+        unawaited(_openPushMessage(initialMessage));
+      }
 
       Future<void> register() async {
         try {

@@ -63,6 +63,11 @@ String smartHrErrorMessage(Object? error) {
   if (raw.contains('confirmed payments exist') || raw.contains('paid extra payments reference')) {
     return 'This payroll run has confirmed or paid entries and cannot be regenerated.';
   }
+  if (raw.contains('code verifier') || raw.contains('otp_expired') ||
+      raw.contains('token has expired') || raw.contains('expired or is invalid') ||
+      raw.contains('link is invalid or has expired')) {
+    return 'This reset code or link is invalid or already used/expired. Request a new reset code and enter only the latest code.';
+  }
   if (raw.contains('unauthorized') || raw.contains('forbidden') ||
       raw.contains('permission denied') || raw.contains('row-level security') ||
       raw.contains('403') || raw.contains('42501') || raw.contains('not allowed')) {
@@ -71,6 +76,84 @@ String smartHrErrorMessage(Object? error) {
   if (raw.contains('session expired') || raw.contains('jwt expired') ||
       raw.contains('refresh token') || raw.contains('invalid jwt')) {
     return 'Your session has expired. Please sign in again.';
+  }
+  if (raw.contains('over_email_send_rate_limit') ||
+      raw.contains('rate limit') ||
+      raw.contains('only request this after') ||
+      raw.contains('once every') ||
+      raw.contains('too many requests') ||
+      raw.contains('statuscode: 429')) {
+    return 'Too many requests. Please wait 60 seconds and try again.';
+  }
+  if (raw.contains('error sending recovery') ||
+      raw.contains('error sending confirmation') ||
+      raw.contains('error sending magic') ||
+      raw.contains('error sending email') ||
+      raw.contains('unexpected_failure') ||
+      raw.contains('statuscode: 500') ||
+      raw.contains('statuscode: 502') ||
+      raw.contains('statuscode: 503') ||
+      raw.contains('statuscode: 504') ||
+      raw.contains('smtp') ||
+      raw.contains('535 ') ||
+      raw.contains('authentication failed') ||
+      raw.contains('template')) {
+    return 'Unable to send email. Verify Custom SMTP host, port, sender Gmail, 16-digit App Password (without spaces), and email template.';
+  }
+  if (raw.contains('email_address_invalid')) {
+    return 'Enter a valid email address.';
+  }
+  if (raw.contains('different from the old password') || raw.contains('same_password')) {
+    return 'Choose a new password that is different from your current password.';
+  }
+  if (raw.contains('weak_password') || raw.contains('password should be at least')) {
+    return 'Password is too weak. Use at least 8 characters with letters and numbers.';
+  }
+  if (raw.contains('reason must contain at least 10 characters') ||
+      raw.contains('reason must have at least 10 characters') ||
+      raw.contains('reason must be 10 to 1000 characters')) {
+    return 'Please enter a reason of at least 10 characters.';
+  }
+  if (raw.contains('review note must be 5-500 characters')) {
+    return 'Please enter an HR review note of 5 to 500 characters.';
+  }
+  if (raw.contains('employee already has an open attendance session') ||
+      raw.contains('already clocked in')) {
+    return 'Employee already has an unclosed attendance session. Close the open session first.';
+  }
+  if (raw.contains('requested times overlap') || raw.contains('overlaps another session')) {
+    return 'The requested punch times overlap an existing attendance session on this employee.';
+  }
+  if (raw.contains('valid punch-in and punch-out required')) {
+    return 'Both valid punch-in and punch-out times (not in the future) are required.';
+  }
+  if (raw.contains('future attendance') || raw.contains('no future times')) {
+    return 'Future dates or times cannot be submitted for attendance correction.';
+  }
+  if (raw.contains('corrected attendance cannot exceed 24 hours') ||
+      raw.contains('invalid punch out time')) {
+    return 'Punch-out must follow punch-in and cannot exceed 24 hours.';
+  }
+  if (raw.contains('punch time must match') || raw.contains('session must match') ||
+      raw.contains('must match the selected')) {
+    return 'Selected punch time or session does not match the chosen attendance date.';
+  }
+  if (raw.contains('active employee not found')) {
+    return 'Only active employees can have attendance adjusted.';
+  }
+  if (raw.contains('cannot delete a shift that is assigned') ||
+      raw.contains('shift is assigned') ||
+      raw.contains('cannot delete shift')) {
+    return 'This shift template is assigned to employees or schedules. Reassign them before deleting.';
+  }
+  if (raw.contains('cannot review your own attendance correction')) {
+    return 'You cannot approve or reject your own attendance correction request.';
+  }
+  if (raw.contains('while punch-out is missing')) {
+    return 'This punch session is still open. Choose Correct Out Time or Correct Both Times.';
+  }
+  if (raw.contains('already pending for this')) {
+    return 'A correction request is already pending for this date or session.';
   }
   if (raw.contains('already exists') || raw.contains('duplicate key') ||
       raw.contains('23505')) {

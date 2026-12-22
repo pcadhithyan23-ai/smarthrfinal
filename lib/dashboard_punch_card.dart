@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'smarthr_error_messages.dart';
+import 'smarthr_shift_resolver.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -26,6 +27,10 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
   bool isError = false;
   String? message;
   Map<String, dynamic>? session;
+  String? _shiftText;
+  bool _isOffOrHoliday = false;
+  bool _isUnassignedShift = false;
+  int _refreshSeq = 0;
   Timer? _clockTimer;
 
   @override
@@ -51,23 +56,144 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
     super.dispose();
   }
 
+  String _formatShiftClock(Object? raw) {
+    final text = raw?.toString().trim() ?? '';
+    final parts = text.split(':');
+    if (parts.length < 2) return text;
+    final h = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    if (h == null || m == null || h < 0 || h > 23 || m < 0 || m > 59) {
+      return text;
+    }
+    final hour = h % 12 == 0 ? 12 : h % 12;
+    return '$hour:${m.toString().padLeft(2, '0')} ${h >= 12 ? 'PM' : 'AM'}';
+  }
+
+  Future<({String label, bool offOrHoliday, bool unassigned})> _loadTodayShift(
+    String uid,
+  ) async {
+    final db = Supabase.instance.client;
+    final now = DateTime.now();
+    final day = DateTime(now.year, now.month, now.day);
+    final todayKey = smarthrDateKey(day);
+
+    final initial = await Future.wait<List<Map<String, dynamic>>>([
+      db
+          .from('shift_assignments')
+          .select('employee_id,work_date,shift_id,shift_templates(name,start_time,end_time,grace_minutes)')
+          .eq('employee_id', uid)
+          .eq('work_date', todayKey),
+      db
+          .from('holidays')
+          .select('title,holiday_date,branch_id,is_optional')
+          .eq('holiday_date', todayKey),
+    ]);
+
+    final shifts = List<Map<String, dynamic>>.from(initial[0]);
+    final holidays = initial[1];
+    final schedule = await smarthrFillRecurringShifts(
+      db,
+      shifts,
+      from: day,
+      to: day,
+      employeeIds: {uid},
+    );
+
+    final todayShift = shifts
+        .where((s) => (s['work_date']?.toString() ?? '').startsWith(todayKey))
+        .firstOrNull;
+    final template = todayShift?['shift_templates'];
+    if (template is Map) {
+      final rawName = (template['name'] ?? '').toString().trim();
+      final shiftName = rawName.isEmpty ? 'Assigned Shift' : rawName;
+      final startTime = template['start_time'];
+      final endTime = template['end_time'];
+      final startLabel = _formatShiftClock(startTime);
+      final endLabel = _formatShiftClock(endTime);
+      final badge = smarthrShiftBadge(startTime, endTime);
+      final timeRange = (startLabel.isNotEmpty && endLabel.isNotEmpty)
+          ? '$startLabel - $endLabel$badge'
+          : '';
+      final line = timeRange.isEmpty
+          ? "Today's Shift: $shiftName"
+          : "Today's Shift: $shiftName ($timeRange)";
+      return (label: line, offOrHoliday: false, unassigned: false);
+    }
+
+    if (schedule.isHoliday(uid, day)) {
+      final empBranch = schedule.employeeBranch[uid];
+      final matchedHoliday = holidays.where((h) {
+        if (h['is_optional'] == true) return false;
+        final b = h['branch_id']?.toString();
+        return b == null || (empBranch != null && b == empBranch);
+      }).firstOrNull;
+      final title = (matchedHoliday?['title'] ?? '').toString().trim();
+      return (
+        label: title.isEmpty
+            ? "Today's Schedule: Holiday"
+            : "Today's Schedule: Holiday ($title)",
+        offOrHoliday: true,
+        unassigned: false,
+      );
+    }
+
+    if (schedule.isWeeklyOff(uid, day)) {
+      return (
+        label: "Today's Schedule: Weekly Off",
+        offOrHoliday: true,
+        unassigned: false,
+      );
+    }
+
+    return (
+      label: "Today's Shift: Not assigned",
+      offOrHoliday: false,
+      unassigned: true,
+    );
+  }
+
   Future<void> refresh() async {
     final uid = Supabase.instance.client.auth.currentUser?.id;
     if (uid == null) {
       if (mounted) setState(() => loading = false);
       return;
     }
+    final seq = ++_refreshSeq;
     if (mounted) setState(() { loading = true; message = null; isError = false; });
     try {
-      final row = await Supabase.instance.client.from('attendance_sessions')
+      final sessionFuture = Supabase.instance.client
+          .from('attendance_sessions')
           .select('id,clock_in,clock_out')
-          .eq('user_id', uid).order('clock_in', ascending: false)
-          .limit(1).maybeSingle();
-      if (mounted) setState(() => session = row);
+          .eq('user_id', uid)
+          .order('clock_in', ascending: false)
+          .limit(1)
+          .maybeSingle();
+      final shiftFuture = _loadTodayShift(uid)
+          .then<({String label, bool offOrHoliday, bool unassigned})?>((v) => v)
+          .catchError((_) => null);
+
+      final results = await Future.wait<dynamic>([sessionFuture, shiftFuture]);
+      if (!mounted || seq != _refreshSeq) return;
+      final row = results[0] as Map<String, dynamic>?;
+      final shiftInfo =
+          results[1] as ({String label, bool offOrHoliday, bool unassigned})?;
+      setState(() {
+        session = row;
+        if (shiftInfo != null) {
+          _shiftText = shiftInfo.label;
+          _isOffOrHoliday = shiftInfo.offOrHoliday;
+          _isUnassignedShift = shiftInfo.unassigned;
+        }
+      });
     } catch (e) {
-      if (mounted) setState(() { isError = true; message = 'Unable to load attendance: ${smartHrErrorMessage(e)}'; });
+      if (mounted && seq == _refreshSeq) {
+        setState(() {
+          isError = true;
+          message = 'Unable to load attendance: ${smartHrErrorMessage(e)}';
+        });
+      }
     } finally {
-      if (mounted) setState(() => loading = false);
+      if (mounted && seq == _refreshSeq) setState(() => loading = false);
     }
   }
 
@@ -139,6 +265,22 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
         inTime.month == today.month && inTime.day == today.day;
     final outTime = session?['clock_out'];
     final theme = Theme.of(context);
+    final shiftBg = _isOffOrHoliday
+        ? const Color(0xFFECFEFF)
+        : _isUnassignedShift
+            ? const Color(0xFFFFFBEB)
+            : const Color(0xFFECF4FF);
+    final shiftBorder = _isOffOrHoliday
+        ? const Color(0xFF99F6E4)
+        : _isUnassignedShift
+            ? const Color(0xFFFDE68A)
+            : const Color(0xFFBFDBFE);
+    final shiftFg = _isOffOrHoliday
+        ? const Color(0xFF0D7A5F)
+        : _isUnassignedShift
+            ? const Color(0xFF92400E)
+            : const Color(0xFF0F4C9C);
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(22),
@@ -157,18 +299,61 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
         Text(timeOf(DateTime.now().toIso8601String()), style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: Color(0xFF0A2B5A))),
         Text('${today.day}/${today.month}/${today.year}  •  GPS required',
           style: const TextStyle(fontSize: 12, color: Color(0xFF526781))),
+        if (_shiftText != null) ...[
+          const SizedBox(height: 10),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              color: shiftBg,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: shiftBorder),
+            ),
+            child: Row(children: [
+              Icon(
+                _isOffOrHoliday ? Icons.event_available_rounded : Icons.schedule_rounded,
+                size: 16,
+                color: shiftFg,
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  _shiftText!,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: shiftFg,
+                  ),
+                ),
+              ),
+            ]),
+          ),
+        ],
         const SizedBox(height: 12),
         if (loading || busy) const LinearProgressIndicator(),
         if (!loading) Row(children: [
           Expanded(child: FilledButton.icon(
             onPressed: busy || open ? null : () => punch(true),
-            style: FilledButton.styleFrom(backgroundColor: const Color(0xFF008F43),
-              padding: const EdgeInsets.symmetric(vertical: 14)),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF008F43),
+              foregroundColor: Colors.white,
+              disabledBackgroundColor: const Color(0xFFE2E8F0),
+              disabledForegroundColor: const Color(0xFF94A3B8),
+              padding: const EdgeInsets.symmetric(vertical: 14),
+            ),
             icon: const Icon(Icons.login), label: const Text('Punch In'))),
           const SizedBox(width: 10),
-          Expanded(child: OutlinedButton.icon(
+          Expanded(child: FilledButton.icon(
             onPressed: busy || !open ? null : () => punch(false),
-            style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF008F43),
+              foregroundColor: Colors.white,
+              disabledBackgroundColor: const Color(0xFFE2E8F0),
+              disabledForegroundColor: const Color(0xFF94A3B8),
+              padding: const EdgeInsets.symmetric(vertical: 14),
+            ),
             icon: const Icon(Icons.logout), label: const Text('Punch Out'))),
         ]),
         const SizedBox(height: 12),

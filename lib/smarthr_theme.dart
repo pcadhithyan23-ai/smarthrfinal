@@ -59,28 +59,30 @@ class SmartHrTheme {
       cardTheme: CardThemeData(
         color: Colors.white,
         elevation: 2,
-        shadowColor: const Color(0x263F51A4),
+        shadowColor: const Color(0x180F294A),
         surfaceTintColor: Colors.transparent,
-        margin: const EdgeInsets.symmetric(vertical: 4),
+        margin: const EdgeInsets.symmetric(vertical: 5),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(18),
-          side: const BorderSide(color: Color(0xFFE9EEFA)),
+          side: const BorderSide(color: Color(0xFFE0E9F6)),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: Colors.white,
         isDense: true,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        prefixIconConstraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-        suffixIconConstraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        prefixIconConstraints: const BoxConstraints(minWidth: 42, minHeight: 42),
+        suffixIconConstraints: const BoxConstraints(minWidth: 42, minHeight: 42),
+        labelStyle: const TextStyle(color: Color(0xFF475569), fontWeight: FontWeight.w500),
+        helperStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 11.5),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(13),
-          borderSide: const BorderSide(color: Color(0xFFDDE4F0)),
+          borderSide: const BorderSide(color: Color(0xFFD5E1F0)),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(13),
-          borderSide: const BorderSide(color: Color(0xFFDDE4F0)),
+          borderSide: const BorderSide(color: Color(0xFFD5E1F0)),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(13),
@@ -121,10 +123,16 @@ class SmartHrTheme {
         backgroundColor: primary, foregroundColor: Colors.white,
       ),
       chipTheme: base.chipTheme.copyWith(
-        backgroundColor: const Color(0xFFF0F3FB),
-        selectedColor: const Color(0xFFE2E7FF),
-        side: const BorderSide(color: Color(0xFFE2E7F0)),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        backgroundColor: const Color(0xFFF3F7FD),
+        selectedColor: const Color(0xFFDDEAFF),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        labelStyle: const TextStyle(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w600,
+          color: ink,
+        ),
+        side: const BorderSide(color: Color(0xFFD6E3F5)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
       ),
       bottomNavigationBarTheme: const BottomNavigationBarThemeData(
         backgroundColor: Colors.white,
@@ -186,18 +194,70 @@ class SmartHrTheme {
       dialogTheme: DialogThemeData(
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.transparent,
-        elevation: 5,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 28),
-        titleTextStyle: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, letterSpacing: -0.35, color: ink),
-        contentTextStyle: const TextStyle(fontSize: 14, height: 1.5, color: ink),
+        elevation: 10,
+        shadowColor: const Color(0x1F0F294A),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        actionsPadding: const EdgeInsets.fromLTRB(22, 8, 22, 20),
+        titleTextStyle: const TextStyle(
+          fontSize: 18,
+          fontWeight: FontWeight.w800,
+          letterSpacing: -0.3,
+          color: ink,
+        ),
+        contentTextStyle: const TextStyle(
+          fontSize: 14,
+          height: 1.5,
+          color: Color(0xFF334155),
+        ),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: Color(0xFFDCE7F7)),
+          borderRadius: BorderRadius.circular(22),
+          side: const BorderSide(color: Color(0xFFD6E3F5)),
         ),
       ),
-      dataTableTheme: const DataTableThemeData(
-        headingRowColor: WidgetStatePropertyAll(Color(0xFFEEF2FC)),
-        dividerThickness: 0.6,
+      datePickerTheme: DatePickerThemeData(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        elevation: 10,
+        headerBackgroundColor: primary,
+        headerForegroundColor: Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: const BorderSide(color: Color(0xFFD6E3F5)),
+        ),
+      ),
+      timePickerTheme: TimePickerThemeData(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: const BorderSide(color: Color(0xFFD6E3F5)),
+        ),
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        elevation: 10,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+      ),
+      expansionTileTheme: ExpansionTileThemeData(
+        backgroundColor: Colors.transparent,
+        collapsedBackgroundColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        collapsedShape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        iconColor: primary,
+        collapsedIconColor: const Color(0xFF64748B),
+      ),
+      dataTableTheme: DataTableThemeData(
+        headingRowColor: const WidgetStatePropertyAll(Color(0xFFDCEAFF)),
+        headingTextStyle: const TextStyle(
+          fontWeight: FontWeight.w700,
+          fontSize: 13,
+          color: ink,
+        ),
+        dataTextStyle: const TextStyle(fontSize: 13, color: Color(0xFF1E293B)),
+        dividerThickness: 0.7,
+        horizontalMargin: 16,
       ),
     );
   }
@@ -260,24 +320,28 @@ class SmartHrSectionHeader extends StatelessWidget {
       ),
     ),
     child: Container(
-    margin: const EdgeInsets.only(bottom: 8),
-    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+    margin: const EdgeInsets.only(bottom: 10),
+    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
     decoration: BoxDecoration(
-      borderRadius: BorderRadius.circular(28),
-      gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF062A5C), Color(0xFF0756B8), Color(0xFF168BE3)]),
-      boxShadow: const [BoxShadow(color: Color(0x284338CA), blurRadius: 24, offset: Offset(0, 9))],
+      borderRadius: BorderRadius.circular(22),
+      gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF072D61), Color(0xFF0756B8), Color(0xFF1482DB)]),
+      boxShadow: const [BoxShadow(color: Color(0x2007479E), blurRadius: 20, offset: Offset(0, 8))],
     ),
     child: Row(children: [
       Container(
         padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(color: Colors.white.withValues(alpha: .16), borderRadius: BorderRadius.circular(16)),
-        child: Icon(icon, color: Colors.white, size: 27),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: .16),
+          borderRadius: BorderRadius.circular(15),
+          border: Border.all(color: Colors.white.withValues(alpha: .22)),
+        ),
+        child: Icon(icon, color: Colors.white, size: 26),
       ),
       const SizedBox(width: 15),
       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(title, style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
-        const SizedBox(height: 4),
-        Text(subtitle, style: const TextStyle(color: Color(0xFFE0EAFF), fontSize: 12)),
+        Text(title, style: const TextStyle(color: Colors.white, fontSize: 21, fontWeight: FontWeight.w800, letterSpacing: -0.3)),
+        const SizedBox(height: 3),
+        Text(subtitle, style: const TextStyle(color: Color(0xFFE0EAFF), fontSize: 12.5)),
       ])),
     ]),
   ));
@@ -414,5 +478,125 @@ class SmartHrSectionTitle extends StatelessWidget {
         style: Theme.of(context).textTheme.titleLarge?.copyWith(
           fontWeight: FontWeight.w800, color: SmartHrTheme.ink))),
     ]),
+  );
+}
+
+/// Reusable colored pill status badge with indicator dot for tables and cards.
+class SmartHrStatusPill extends StatelessWidget {
+  final String label;
+  final Color? color;
+  const SmartHrStatusPill(this.label, {super.key, this.color});
+
+  static Color _inferColor(String text) {
+    final s = text.trim().toLowerCase();
+    if (s.contains('approv') || s.contains('present') || s.contains('paid') ||
+        s.contains('active') || s.contains('resolv') || s.contains('credit') ||
+        s.contains('verified') || s.contains('pass')) {
+      return const Color(0xFF16A34A);
+    }
+    if (s.contains('reject') || s.contains('absent') || s.contains('fail') ||
+        s.contains('inact') || s.contains('revok') || s.contains('deduct') ||
+        s.contains('urgent') || s.contains('lock') || s.contains('cancel')) {
+      return const Color(0xFFDC2626);
+    }
+    if (s.contains('late') || s.contains('pend') || s.contains('draft') ||
+        s.contains('warn') || s.contains('high') || s.contains('missing') ||
+        s.contains('early')) {
+      return const Color(0xFFD97706);
+    }
+    if (s.contains('duty') || s.contains('open') || s.contains('progress') ||
+        s.contains('onboard')) {
+      return const Color(0xFF0284C7);
+    }
+    if (s.contains('leave') || s.contains('comp')) {
+      return const Color(0xFF7C3AED);
+    }
+    if (s.contains('holiday') || s.contains('weekly') || s.contains('off')) {
+      return const Color(0xFF0D9488);
+    }
+    return const Color(0xFF475569);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = color ?? _inferColor(label);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.11),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: accent.withValues(alpha: 0.3)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: accent,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Consistent modern empty state card with icon badge and message.
+class SmartHrEmptyCard extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  const SmartHrEmptyCard({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.subtitle,
+  });
+
+  @override
+  Widget build(BuildContext context) => Card(
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF0F5FF),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Icon(icon, size: 28, color: SmartHrTheme.primary),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: SmartHrTheme.ink,
+            ),
+          ),
+          if (subtitle != null && subtitle!.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              subtitle!,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+            ),
+          ],
+        ],
+      ),
+    ),
   );
 }

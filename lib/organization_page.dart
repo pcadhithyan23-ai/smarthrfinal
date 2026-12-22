@@ -51,33 +51,36 @@ class _OrganizationPageState extends State<OrganizationPage> {
     bool saving = false;
     await showDialog<void>(context: context, builder: (ctx) => StatefulBuilder(
       builder: (context, update) => AlertDialog(
-        title: Row(children: [
-          const Icon(Icons.account_tree_outlined, color: Color(0xFF175CD3)),
-          const SizedBox(width: 10),
-          Expanded(child: Text(row == null ? 'Add $editingSection' : 'Edit $editingSection')),
-        ]),
-        content: SizedBox(width: 420, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        title: SmartHrDialogHeader(
+          icon: Icons.account_tree_outlined,
+          title: row == null ? 'Add $editingSection' : 'Edit $editingSection',
+          subtitle: editingTable == 'branches'
+              ? 'Manage unit name and GPS punch geofence'
+              : 'Configure organization unit name and status',
+        ),
+        content: SmartHrDialogWidth(maxWidth: 450, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           SmartHrKeyboardField(controller: controller, maxLength: 100,
-            decoration: const InputDecoration(labelText: 'Name', border: OutlineInputBorder())),
+            decoration: const InputDecoration(labelText: 'Name *', border: OutlineInputBorder())),
           if (editingTable == 'branches') ...[
-            const Divider(height: 20),
-            const Align(alignment: Alignment.centerLeft, child: Text('GPS Geofence Settings', style: TextStyle(fontWeight: FontWeight.w700))),
-            const SizedBox(height: 8),
+            const Divider(height: 24),
+            const Text('GPS Geofence Settings', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: Color(0xFF10294B))),
+            const SizedBox(height: 10),
             Row(children: [
               Expanded(child: SmartHrKeyboardField(controller: latitudeController, decoration: const InputDecoration(labelText: 'Latitude', hintText: 'e.g. 9.9312', border: OutlineInputBorder()), keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true))),
-              const SizedBox(width: 8),
+              const SizedBox(width: 10),
               Expanded(child: SmartHrKeyboardField(controller: longitudeController, decoration: const InputDecoration(labelText: 'Longitude', hintText: 'e.g. 76.2673', border: OutlineInputBorder()), keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true))),
             ]),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             SmartHrKeyboardField(controller: radiusController, decoration: const InputDecoration(labelText: 'Geofence Radius (meters)', border: OutlineInputBorder()), keyboardType: TextInputType.number),
-            const SizedBox(height: 6),
-            const Text('Leave both coordinates empty to allow employee punches from anywhere. If configured, both coordinates and a positive radius are required.', style: TextStyle(fontSize: 12, color: Colors.black54)),
+            const SizedBox(height: 10),
+            const SmartHrDialogNotice(text: 'Leave both coordinates empty to allow employee punches from anywhere. Otherwise set both coordinates and a positive radius.'),
           ],
-          SwitchListTile(title: const Text('Active'), value: active,
+          const SizedBox(height: 6),
+          SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Active'), value: active,
             onChanged: saving ? null : (v) => update(() => active = v)),
         ]))),
         actions: [
-          TextButton(onPressed: saving ? null : () => Navigator.pop(ctx), child: const Text('Cancel')),
+          OutlinedButton(onPressed: saving ? null : () => Navigator.pop(ctx), child: const Text('Cancel')),
           FilledButton(onPressed: saving ? null : () async {
             final name = controller.text.trim();
             final latitudeText = latitudeController.text.trim();
@@ -118,11 +121,22 @@ class _OrganizationPageState extends State<OrganizationPage> {
               final confirmed = await showDialog<bool>(
                 context: ctx,
                 builder: (confirmCtx) => AlertDialog(
-                  title: const Row(children: [Icon(Icons.warning_amber_rounded, color: Colors.deepOrange), SizedBox(width: 8), Expanded(child: Text('Deactivate organization unit?'))]),
-                  content: Text('Deactivate "$name"? Existing employee records '
-                      'will be retained, but this unit will be marked inactive.'),
+                  title: const SmartHrDialogHeader(
+                    icon: Icons.warning_amber_rounded,
+                    accent: Colors.deepOrange,
+                    title: 'Deactivate Unit?',
+                    subtitle: 'Please confirm status change',
+                  ),
+                  content: SmartHrDialogWidth(
+                    maxWidth: 400,
+                    child: SmartHrDialogNotice(
+                      icon: Icons.warning_amber_rounded,
+                      accent: Colors.deepOrange,
+                      text: 'Deactivate "$name"? Existing employee records are retained, but this unit will be marked inactive.',
+                    ),
+                  ),
                   actions: [
-                    TextButton(
+                    OutlinedButton(
                       onPressed: () => Navigator.pop(confirmCtx, false),
                       child: const Text('Cancel'),
                     ),

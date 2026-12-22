@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'smarthr_sound.dart';
 import 'smarthr_notification_page.dart' deferred as notif_page;
 
 class SmartHrNotificationBell extends StatefulWidget {
@@ -11,6 +12,10 @@ class SmartHrNotificationBell extends StatefulWidget {
     this.canHelpdesk = false,
     this.canAnnouncements = false,
     this.canAttendance = false,
+    this.canLeave = false,
+    this.canOvertime = false,
+    this.canCompOff = false,
+    this.onOpenDashboard,
     this.refreshTick = 0,
   });
 
@@ -19,6 +24,10 @@ class SmartHrNotificationBell extends StatefulWidget {
   final bool canHelpdesk;
   final bool canAnnouncements;
   final bool canAttendance;
+  final bool canLeave;
+  final bool canOvertime;
+  final bool canCompOff;
+  final VoidCallback? onOpenDashboard;
   final int refreshTick;
 
   @override
@@ -29,6 +38,7 @@ class SmartHrNotificationBell extends StatefulWidget {
 class _SmartHrNotificationBellState extends State<SmartHrNotificationBell> {
   final db = Supabase.instance.client;
   int count = 0;
+  int? _lastCount;
   bool _opening = false;
   Timer? timer;
   RealtimeChannel? channel;
@@ -50,7 +60,13 @@ class _SmartHrNotificationBellState extends State<SmartHrNotificationBell> {
               column: 'recipient_id',
               value: uid,
             ),
-            callback: (_) => refresh(),
+            callback: (payload) {
+              if (payload.eventType == PostgresChangeEvent.insert) {
+                final id = payload.newRecord['id']?.toString();
+                unawaited(SmartHrSound.playNotification(dedupKey: id));
+              }
+              refresh();
+            },
           )
           .subscribe();
       timer = Timer.periodic(const Duration(seconds: 60), (_) => refresh());
@@ -75,7 +91,13 @@ class _SmartHrNotificationBellState extends State<SmartHrNotificationBell> {
           .eq('recipient_id', uid)
           .isFilter('read_at', null)
           .count(CountOption.exact);
-      if (mounted) setState(() => count = res.count);
+      if (mounted) {
+        if (_lastCount != null && res.count > _lastCount!) {
+          unawaited(SmartHrSound.playNotification());
+        }
+        _lastCount = res.count;
+        setState(() => count = res.count);
+      }
     } catch (_) {}
   }
 
@@ -94,6 +116,10 @@ class _SmartHrNotificationBellState extends State<SmartHrNotificationBell> {
             canHelpdesk: widget.canHelpdesk,
             canAnnouncements: widget.canAnnouncements,
             canAttendance: widget.canAttendance,
+            canLeave: widget.canLeave,
+            canOvertime: widget.canOvertime,
+            canCompOff: widget.canCompOff,
+            onOpenDashboard: widget.onOpenDashboard,
           ),
         ),
       );

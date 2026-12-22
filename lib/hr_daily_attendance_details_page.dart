@@ -2,6 +2,7 @@ import 'smarthr_shift_resolver.dart';
 import 'employee_code_lookup.dart';
 import 'smarthr_keyboard_field.dart';
 import 'smarthr_error_messages.dart';
+import 'smarthr_theme.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'csv_export.dart';
@@ -66,6 +67,9 @@ class _HrDailyAttendanceDetailsPageState extends State<HrDailyAttendanceDetailsP
         pages('employee_records', 'user_id,employee_code,branch_id,department_id', (q) => q, 'user_id'),
         pages('branches', 'id,name', (q) => q, 'id'),
         pages('departments', 'id,name', (q) => q, 'id'),
+        pages('overtime_requests', 'employee_id',
+            (q) => q.eq('status', 'approved').eq('work_date', day), 'employee_id')
+            .catchError((_) => <Map<String, dynamic>>[]),
       ]);
       final profiles = fetched[0];
       final sessions = fetched[1];
@@ -74,6 +78,7 @@ class _HrDailyAttendanceDetailsPageState extends State<HrDailyAttendanceDetailsP
       final records = fetched[4];
       final branchRows = fetched[5];
       final deptRows = fetched[6];
+      final approvedOt = fetched[7];
 
       final activeIds = profiles.map((p) => p['id'].toString()).toSet();
       // Recurring shifts (no expiry) use the shared effective-shift resolution.
@@ -84,7 +89,10 @@ class _HrDailyAttendanceDetailsPageState extends State<HrDailyAttendanceDetailsP
       final deptLabels = {for (final r in deptRows) r['id'].toString(): (r['name'] ?? 'Unnamed').toString()};
       final departments = {for (final r in records) r['user_id'].toString(): r['department_id']?.toString()};
       final assignedCodes = {for (final r in records) r['user_id'].toString(): (r['employee_code']?.toString().trim() ?? '')};
-      final punched = sessions.map((r) => r['user_id']?.toString()).whereType<String>().toSet();
+      final punched = {
+        ...sessions.map((r) => r['user_id']?.toString()).whereType<String>(),
+        ...approvedOt.map((r) => r['employee_id']?.toString()).whereType<String>(),
+      };
       final onLeave = leaves.map((r) => r['employee_id']?.toString()).whereType<String>().toSet();
       final branches = <String, String?>{
         for (final r in records) r['user_id'].toString(): r['branch_id']?.toString(),
@@ -201,81 +209,126 @@ class _HrDailyAttendanceDetailsPageState extends State<HrDailyAttendanceDetailsP
             icon: const Icon(Icons.refresh)),
       ]),
       body: Padding(padding: const EdgeInsets.all(16), child: Column(children: [
-        Row(children: [
-          OutlinedButton.icon(onPressed: loading ? null : () async {
-            final picked = await showDatePicker(context: context,
-              initialDate: date, firstDate: DateTime(2020), lastDate: DateTime.now());
-            if (picked != null && mounted) { setState(() => date = picked); await load(); }
-          }, icon: const Icon(Icons.date_range), label: Text(ymd(date))),
-          const SizedBox(width: 12),
-          if (loading) const Expanded(child: LinearProgressIndicator()),
-        ]),
-        const SizedBox(height: 12),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final entry in <String, String>{
-            'all': 'All (${rows.length})',
-            'punched': 'Punched in (${counts['punched']})',
-            'leave': 'Approved leave (${counts['leave']})',
-            'absent': 'Absent (${counts['absent']})',
-            'unassessed': 'Not assessed (${counts['unassessed']})',
-          }.entries)
-            ChoiceChip(label: Text(entry.value), selected: filter == entry.key,
-              onSelected: (_) => setState(() => filter = entry.key)),
-        ]),
-        const SizedBox(height: 12),
-        Wrap(spacing: 12, runSpacing: 8, children: [
-          DropdownButton<String>(
-            value: branchFilter == 'all' || branchFilter.isEmpty || branchNames.containsKey(branchFilter) ? branchFilter : 'all',
-            hint: const Text('Branch'),
-            items: [
-              const DropdownMenuItem(value: 'all', child: Text('All branches')),
-              const DropdownMenuItem(value: '', child: Text('Unassigned branch')),
-              for (final e in branchNames.entries)
-                DropdownMenuItem(value: e.key, child: Text(e.value)),
-            ],
-            onChanged: (v) => setState(() => branchFilter = v ?? 'all'),
+        const SmartHrSectionHeader(
+          title: 'Daily Attendance Snapshot',
+          subtitle: 'Check punch activity, approved leaves, and unpunched shifts by date',
+          icon: Icons.fact_check_outlined,
+        ),
+        const SizedBox(height: 6),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    OutlinedButton.icon(onPressed: loading ? null : () async {
+                      final picked = await showDatePicker(context: context,
+                        initialDate: date, firstDate: DateTime(2020), lastDate: DateTime.now());
+                      if (picked != null && mounted) { setState(() => date = picked); await load(); }
+                    }, icon: const Icon(Icons.date_range), label: Text(ymd(date))),
+                    SizedBox(
+                      width: 190,
+                      child: DropdownButtonFormField<String>(
+                        initialValue: branchFilter == 'all' || branchFilter.isEmpty || branchNames.containsKey(branchFilter) ? branchFilter : 'all',
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'Branch', isDense: true),
+                        items: [
+                          const DropdownMenuItem(value: 'all', child: Text('All branches')),
+                          const DropdownMenuItem(value: '', child: Text('Unassigned branch')),
+                          for (final e in branchNames.entries)
+                            DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis)),
+                        ],
+                        onChanged: (v) => setState(() => branchFilter = v ?? 'all'),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 190,
+                      child: DropdownButtonFormField<String>(
+                        initialValue: departmentFilter == 'all' || departmentFilter.isEmpty || departmentNames.containsKey(departmentFilter) ? departmentFilter : 'all',
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'Department', isDense: true),
+                        items: [
+                          const DropdownMenuItem(value: 'all', child: Text('All departments')),
+                          const DropdownMenuItem(value: '', child: Text('Unassigned department')),
+                          for (final e in departmentNames.entries)
+                            DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis)),
+                        ],
+                        onChanged: (v) => setState(() => departmentFilter = v ?? 'all'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  for (final entry in <String, String>{
+                    'all': 'All (${rows.length})',
+                    'punched': 'Punched in (${counts['punched']})',
+                    'leave': 'Approved leave (${counts['leave']})',
+                    'absent': 'Absent (${counts['absent']})',
+                    'unassessed': 'Not assessed (${counts['unassessed']})',
+                  }.entries)
+                    ChoiceChip(label: Text(entry.value), selected: filter == entry.key,
+                      showCheckmark: false,
+                      onSelected: (_) => setState(() => filter = entry.key)),
+                ]),
+                const SizedBox(height: 10),
+                SmartHrKeyboardField(decoration: const InputDecoration(labelText: 'Search employee',
+                    prefixIcon: Icon(Icons.search), border: OutlineInputBorder()),
+                    onChanged: (v) => setState(() => search = v)),
+              ],
+            ),
           ),
-          DropdownButton<String>(
-            value: departmentFilter == 'all' || departmentFilter.isEmpty || departmentNames.containsKey(departmentFilter) ? departmentFilter : 'all',
-            hint: const Text('Department'),
-            items: [
-              const DropdownMenuItem(value: 'all', child: Text('All departments')),
-              const DropdownMenuItem(value: '', child: Text('Unassigned department')),
-              for (final e in departmentNames.entries)
-                DropdownMenuItem(value: e.key, child: Text(e.value)),
-            ],
-            onChanged: (v) => setState(() => departmentFilter = v ?? 'all'),
-          ),
-        ]),
-        const SizedBox(height: 12),
-        SmartHrKeyboardField(decoration: const InputDecoration(labelText: 'Search employee',
-            prefixIcon: Icon(Icons.search), border: OutlineInputBorder()),
-            onChanged: (v) => setState(() => search = v)),
-        const SizedBox(height: 8),
-        const Text('Punched in = at least one clock-in on this date; not payroll-approved present. '
-            'Absent = active employee with a completed assigned shift and no punch, '
-            'excluding approved leave, weekly off and mandatory holidays. '
-            'Not assessed includes unassigned and ongoing shifts.',
-            style: TextStyle(fontSize: 12)),
-        if (error != null) SelectableText(error!),
-        const SizedBox(height: 8),
-        Expanded(child: ListView.builder(itemCount: visible.length,
-          itemBuilder: (_, i) {
-            final row = visible[i];
-            final status = row['status']!;
-            return Card(child: ListTile(
-              leading: Icon(status == 'punched' ? Icons.login :
-                  status == 'leave' ? Icons.event_available :
-                  status == 'absent' ? Icons.event_busy : Icons.help_outline),
-              title: Text(row['name']!),
-              subtitle: Text('${row['id']} • ${branchNames[row['branch']] ?? 'Unassigned branch'}'
-                ' • ${departmentNames[row['department']] ?? 'Unassigned department'}'),
-              trailing: Text({
-                'punched': 'Punched in', 'leave': 'Approved leave',
-                'absent': 'Absent', 'unassessed': 'Not assessed',
-              }[status]!),
-            ));
-          })),
+        ),
+        if (loading) const Padding(padding: EdgeInsets.symmetric(vertical: 6), child: LinearProgressIndicator()),
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 4),
+          child: Text('Punched in = at least one clock-in or approved Comp-Off/OT work on this date. '
+              'Absent = active employee with a completed assigned shift and no punch, '
+              'excluding approved leave, weekly off and mandatory holidays.',
+              style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
+        ),
+        if (error != null) Padding(padding: const EdgeInsets.only(bottom: 6), child: SelectableText(error!, style: const TextStyle(color: Colors.red))),
+        Expanded(
+          child: visible.isEmpty && !loading
+              ? const SmartHrEmptyCard(
+                  icon: Icons.people_outline,
+                  title: 'No matching employees',
+                  subtitle: 'Adjust the selected status, branch, department or date.',
+                )
+              : ListView.builder(itemCount: visible.length,
+                  itemBuilder: (_, i) {
+                    final row = visible[i];
+                    final status = row['status']!;
+                    final labelText = {
+                      'punched': 'Punched in', 'leave': 'Approved leave',
+                      'absent': 'Absent', 'unassessed': 'Not assessed',
+                    }[status]!;
+                    final pillColor = switch (status) {
+                      'punched' => const Color(0xFF16A34A),
+                      'leave' => const Color(0xFF7C3AED),
+                      'absent' => const Color(0xFFDC2626),
+                      _ => const Color(0xFF64748B),
+                    };
+                    return Card(child: ListTile(
+                      leading: CircleAvatar(
+                        backgroundColor: pillColor.withValues(alpha: 0.12),
+                        child: Icon(status == 'punched' ? Icons.login :
+                            status == 'leave' ? Icons.event_available :
+                            status == 'absent' ? Icons.event_busy : Icons.help_outline,
+                            color: pillColor),
+                      ),
+                      title: Text(row['name']!, style: const TextStyle(fontWeight: FontWeight.w700)),
+                      subtitle: Text('${row['employee_code']?.isNotEmpty == true ? row['employee_code'] : 'No ID'} • ${branchNames[row['branch']] ?? 'Unassigned branch'}'
+                        ' • ${departmentNames[row['department']] ?? 'Unassigned department'}'),
+                      trailing: SmartHrStatusPill(labelText, color: pillColor),
+                    ));
+                  }),
+        ),
       ])),
     );
   }

@@ -126,8 +126,25 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
       lastUpdated = null;
     });
     try {
-      final leaveQuery = db.from('leave_requests')
-          .select('id,employee_id,leave_type,start_date,end_date,reason,created_at,status');
+      Future<List<dynamic>> loadLeaveRows() async {
+        const colsWithHalf =
+            'id,employee_id,leave_type,start_date,end_date,reason,created_at,status,day_fraction,half_day_period';
+        const colsBase =
+            'id,employee_id,leave_type,start_date,end_date,reason,created_at,status';
+        Future<List<dynamic>> run(String cols) {
+          final q = db.from('leave_requests').select(cols);
+          return (requestedView == 'pending'
+                  ? q.eq('status', 'pending')
+                  : q.neq('status', 'pending'))
+              .order('created_at', ascending: false)
+              .limit(200);
+        }
+        try {
+          return await run(colsWithHalf);
+        } catch (_) {
+          return await run(colsBase);
+        }
+      }
       final overtimeQuery = db.from('overtime_requests')
           .select('id,employee_id,work_date,minutes,reason,status,created_at');
       if (db.auth.currentUser == null) {
@@ -181,10 +198,7 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
       }();
 
       final settled = await Future.wait<dynamic>([
-        (requestedView == 'pending'
-            ? leaveQuery.eq('status', 'pending')
-            : leaveQuery.neq('status', 'pending'))
-          .order('created_at', ascending: false).limit(200),
+        loadLeaveRows(),
         (requestedView == 'pending'
             ? overtimeQuery.eq('status', 'pending')
             : overtimeQuery.neq('status', 'pending'))
@@ -861,7 +875,11 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
           for (final r in matchingLeave)
             Card(child: ListTile(
               leading: const Icon(Icons.event_available_outlined),
-              title: Text('${r['leave_type'] ?? 'Leave'} • ${r['start_date']} – ${r['end_date']}'),
+              title: Text(
+                (double.tryParse('${r['day_fraction'] ?? 1}') ?? 1.0) < 0.99
+                    ? '${r['leave_type'] ?? 'Leave'} • ${r['start_date']} (0.5 day • ${r['half_day_period'] == 'second_half' ? 'Second half' : 'First half'})'
+                    : '${r['leave_type'] ?? 'Leave'} • ${r['start_date']} – ${r['end_date']}',
+              ),
               subtitle: Text('Status: ${r['status'] ?? 'Unknown'} • ${_employeeLabel(r['employee_id'])}\n${r['reason'] ?? ''}\n${view == 'pending' ? 'Pending age' : 'Age since creation'}: ${requestAgeDays(r)?.toString() ?? 'Unknown'} days'),
               isThreeLine: true,
               trailing: const Icon(Icons.info_outline),

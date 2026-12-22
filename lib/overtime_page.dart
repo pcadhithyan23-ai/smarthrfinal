@@ -1,3 +1,4 @@
+import 'smarthr_dialog_utils.dart';
 import 'smarthr_review_dialog.dart';
 import 'smarthr_keyboard_field.dart';
 import 'smarthr_error_messages.dart';
@@ -144,41 +145,99 @@ class _OvertimePageState extends State<OvertimePage> {
     if (approved) {
       final choice = await showDialog<String>(
         context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('OT settlement'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Choose an optional Comp Off credit for this approved OT.'),
-              const SizedBox(height: 12),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('No Comp Off'),
-                subtitle: const Text('Approve OT without adding Comp Off balance'),
-                onTap: () => Navigator.pop(dialogContext, 'none'),
+        builder: (dialogContext) {
+          Widget optionTile({
+            required String value,
+            required IconData icon,
+            required Color accent,
+            required String title,
+            required String subtitle,
+          }) =>
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Material(
+                  color: const Color(0xFFF8FAFF),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: const BorderSide(color: Color(0xFFDCE7F5)),
+                  ),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => Navigator.pop(dialogContext, value),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: accent.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Icon(icon, size: 20, color: accent),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(title, style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF10294B))),
+                                const SizedBox(height: 2),
+                                Text(subtitle, style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                              ],
+                            ),
+                          ),
+                          const Icon(Icons.chevron_right_rounded, color: Color(0xFF94A3B8)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+
+          return AlertDialog(
+            title: const SmartHrDialogHeader(
+              icon: Icons.more_time_rounded,
+              title: 'OT Settlement',
+              subtitle: 'Choose optional Comp Off credit before approving',
+            ),
+            content: SmartHrDialogWidth(
+              maxWidth: 420,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  optionTile(
+                    value: 'none',
+                    icon: Icons.payments_outlined,
+                    accent: const Color(0xFF0756B8),
+                    title: 'No Comp Off (OT only)',
+                    subtitle: 'Approve overtime without adding Comp Off balance',
+                  ),
+                  optionTile(
+                    value: 'half',
+                    icon: Icons.event_available_outlined,
+                    accent: const Color(0xFFD97706),
+                    title: '0.5 Day Comp Off',
+                    subtitle: 'Credit half-day Comp Off balance on approval',
+                  ),
+                  optionTile(
+                    value: 'full',
+                    icon: Icons.verified_outlined,
+                    accent: const Color(0xFF087F69),
+                    title: '1.0 Day Comp Off',
+                    subtitle: 'Credit full-day Comp Off balance on approval',
+                  ),
+                ],
               ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('0.5 Day'),
-                subtitle: const Text('Half-day Comp Off credit'),
-                onTap: () => Navigator.pop(dialogContext, 'half'),
-              ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('1.0 Day'),
-                subtitle: const Text('Full-day Comp Off credit'),
-                onTap: () => Navigator.pop(dialogContext, 'full'),
+            ),
+            actions: [
+              OutlinedButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Cancel'),
               ),
             ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancel'),
-            ),
-          ],
-        ),
+          );
+        },
       );
       if (choice == null || !mounted) return;
       if (choice == 'half') {
@@ -234,7 +293,7 @@ class _OvertimePageState extends State<OvertimePage> {
             padding: const EdgeInsets.all(18),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const SmartHrSectionTitle(title: 'New OT request', icon: Icons.more_time_rounded),
-          TextButton.icon(
+          OutlinedButton.icon(
               onPressed: busy
                   ? null
                   : () async {
@@ -247,7 +306,8 @@ class _OvertimePageState extends State<OvertimePage> {
                       if (d != null && mounted) setState(() => date = d);
                     },
               icon: const Icon(Icons.event),
-              label: Text(date.toIso8601String().substring(0, 10))),
+              label: Text('OT Date: ${date.toIso8601String().substring(0, 10)}')),
+          const SizedBox(height: 12),
           SmartHrKeyboardField(
               controller: minutes,
               keyboardType: TextInputType.number,
@@ -258,8 +318,10 @@ class _OvertimePageState extends State<OvertimePage> {
               controller: reason,
               maxLength: 1000,
               decoration: const InputDecoration(
-                  labelText: 'Reason', border: OutlineInputBorder())),
-          const SizedBox(height: 8),
+                  labelText: 'Reason *',
+                  helperText: 'Minimum 3 characters required',
+                  border: OutlineInputBorder())),
+          const SizedBox(height: 12),
           FilledButton.icon(
               onPressed: busy ? null : submit,
               icon: const Icon(Icons.send_rounded),
@@ -273,32 +335,52 @@ class _OvertimePageState extends State<OvertimePage> {
             icon: Icons.history_rounded),
           if (loading) const LinearProgressIndicator(),
           if (!loading && rows.isEmpty)
-            const Card(child: Padding(padding: EdgeInsets.all(20),
-              child: Text('No OT requests found.'))),
+            const SmartHrEmptyCard(
+              icon: Icons.more_time_outlined,
+              title: 'No OT requests found',
+              subtitle: 'Submitted and reviewed overtime requests appear here.',
+            ),
           for (final r in rows)
             Card(
               child: Padding(
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.all(15),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (widget.canReview) ...[
-                      Text(employeeDetails[r['employee_id']?.toString()]?['name']
-                          ?? 'Name unavailable',
-                          style: const TextStyle(fontWeight: FontWeight.bold)),
-                      const SizedBox(height: 3),
-                      Text('Employee ID: ${employeeDetails[r['employee_id']?.toString()]?['code'] ?? 'Not assigned'}'),
-                      const SizedBox(height: 8),
-                    ],
-                    Text('Date: ${r['work_date']}  •  OT: ${r['minutes']} minutes',
-                        style: const TextStyle(fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 4),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (widget.canReview) ...[
+                                Text(employeeDetails[r['employee_id']?.toString()]?['name']
+                                    ?? 'Name unavailable',
+                                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                                const SizedBox(height: 2),
+                                Text('Employee ID: ${employeeDetails[r['employee_id']?.toString()]?['code'] ?? 'Not assigned'}',
+                                  style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                                const SizedBox(height: 6),
+                              ],
+                              Text('Date: ${r['work_date']}  •  OT: ${r['minutes']} minutes',
+                                  style: const TextStyle(fontWeight: FontWeight.w700, color: SmartHrTheme.ink)),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        SmartHrStatusPill(r['status']?.toString().toUpperCase() ?? 'UNKNOWN'),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
                     Text('Reason: ${r['reason']?.toString().isNotEmpty == true ? r['reason'] : 'Not provided'}'),
-                    const SizedBox(height: 4),
-                    Text('Status: ${r['status']?.toString().toUpperCase() ?? 'UNKNOWN'}'),
-                    if (r['settlement_type']?.toString() == 'comp_off')
-                      Text('Comp Off credit: ${r['comp_off_credit_days'] ?? 'Not selected'} day(s)',
-                        style: const TextStyle(color: Colors.green, fontWeight: FontWeight.w600)),
+                    if (r['settlement_type']?.toString() == 'comp_off') ...[
+                      const SizedBox(height: 6),
+                      SmartHrStatusPill(
+                        'Comp Off credit: ${r['comp_off_credit_days'] ?? 'Not selected'} day(s)',
+                        color: const Color(0xFF16A34A),
+                      ),
+                    ],
                     if (widget.canReview &&
                         r['status']?.toString().toLowerCase() == 'pending' &&
                         r['employee_id']?.toString() == Supabase.instance.client.auth.currentUser?.id)

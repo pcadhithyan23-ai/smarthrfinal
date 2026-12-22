@@ -160,8 +160,25 @@ class _PayrollPaymentPageState extends State<PayrollPaymentPage>{
   final eligible=visible.where((r)=>!paid.contains('${r['id']}')&&(double.tryParse('${r['net']}')??0)>0).toList();
   final allSelected=eligible.isNotEmpty&&eligible.every((r)=>selected.contains('${r['id']}'));
   return Scaffold(appBar:AppBar(title:const Text('Salary Payment Management'),actions:[IconButton(onPressed:busy?null:load,icon:const Icon(Icons.refresh))]),body:ListView(padding:const EdgeInsets.all(18),children:[
-   Card(color:const Color(0xFF0B438A),child:Padding(padding:const EdgeInsets.all(20),child:Text('Salary payments • ${paid.length} confirmed',style:const TextStyle(color:Colors.white,fontSize:22,fontWeight:FontWeight.bold)))),
-   const Padding(padding:EdgeInsets.symmetric(vertical:12),child:Text('Record completed bank payments. No money is transferred by SmartHr.')),
+   Container(
+    margin:const EdgeInsets.only(bottom:10),
+    padding:const EdgeInsets.symmetric(horizontal:18,vertical:16),
+    decoration:BoxDecoration(
+     borderRadius:BorderRadius.circular(22),
+     gradient:const LinearGradient(colors:[Color(0xFF072D61),Color(0xFF0756B8),Color(0xFF1482DB)]),
+     boxShadow:const [BoxShadow(color:Color(0x2007479E),blurRadius:20,offset:Offset(0,8))],
+    ),
+    child:Row(children:[
+     Container(padding:const EdgeInsets.all(12),decoration:BoxDecoration(color:Colors.white.withValues(alpha:.16),borderRadius:BorderRadius.circular(15)),child:const Icon(Icons.payments_outlined,color:Colors.white,size:26)),
+     const SizedBox(width:14),
+     Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      Text('Salary Payments • ${paid.length} confirmed',style:const TextStyle(color:Colors.white,fontSize:20,fontWeight:FontWeight.w800)),
+      const SizedBox(height:3),
+      const Text('Record completed bank payments. No money is transferred by SmartHr.',style:TextStyle(color:Color(0xFFE0EAFF),fontSize:12.5)),
+     ])),
+    ]),
+   ),
+   const SizedBox(height:8),
    TextField(decoration:const InputDecoration(prefixIcon:Icon(Icons.search),labelText:'Search employee name or ID',border:OutlineInputBorder()),onChanged:(v)=>setState(()=>search=v)),
    const SizedBox(height:8),
    Wrap(spacing:12,runSpacing:8,crossAxisAlignment:WrapCrossAlignment.center,children:[
@@ -172,7 +189,7 @@ class _PayrollPaymentPageState extends State<PayrollPaymentPage>{
    if(busy)const LinearProgressIndicator(),if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),
    for(final r in visible)Card(child:ListTile(
     leading:Checkbox(value:paid.contains('${r['id']}')?true:selected.contains('${r['id']}'),onChanged:busy||paid.contains('${r['id']}')||(double.tryParse('${r['net']}')??0)<=0?null:(v)=>setState((){if(v==true){selected.add('${r['id']}');}else{selected.remove('${r['id']}');}})),
-    title:Text('${r['name']}'),subtitle:Text('${r['code']??'ID not assigned'} • INR ${r['net']}'),
+    title:Text('${r['name']}',style:const TextStyle(fontWeight:FontWeight.w700)),subtitle:Text('${r['code']??'ID not assigned'} • INR ${r['net']}'),
     trailing:Row(mainAxisSize:MainAxisSize.min,children:[
      IconButton(
       tooltip:'Download payslip PDF',
@@ -180,7 +197,7 @@ class _PayrollPaymentPageState extends State<PayrollPaymentPage>{
       icon:const Icon(Icons.picture_as_pdf_outlined,color:Color(0xFF0B438A)),
      ),
      if(paid.contains('${r['id']}'))
-      const Padding(padding:EdgeInsets.only(left:4),child:Text('Paid',style:TextStyle(color:Colors.green,fontWeight:FontWeight.w700)))
+      Container(padding:const EdgeInsets.symmetric(horizontal:10,vertical:5),decoration:BoxDecoration(color:const Color(0xFFDCFCE7),borderRadius:BorderRadius.circular(999),border:Border.all(color:const Color(0xFFBBF7D0))),child:const Text('Paid',style:TextStyle(color:Color(0xFF15803D),fontWeight:FontWeight.w700,fontSize:12)))
      else
       OutlinedButton(onPressed:busy||(double.tryParse('${r['net']}')??0)<=0?null:()=>confirm(r),child:const Text('Confirm paid')),
     ]))),

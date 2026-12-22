@@ -8,6 +8,40 @@ class SmartHrPdfStyle {
   static const pale = PdfColor.fromInt(0xFFEAF3FF);
   static const border = PdfColor.fromInt(0xFFDCE6F3);
   static const ink = PdfColor.fromInt(0xFF14284A);
+  /// Normalizes common Unicode punctuation and currency symbols into
+  /// printable ASCII so PDF Type1 Helvetica never renders missing-glyph boxes.
+  static String safe(Object? value) {
+    final text = (value ?? '').toString();
+    if (text.isEmpty) return '';
+    return text
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n')
+        .replaceAll('\u2013', '-')
+        .replaceAll('\u2014', '-')
+        .replaceAll('\u2212', '-')
+        .replaceAll('\u2010', '-')
+        .replaceAll('\u2011', '-')
+        .replaceAll(' \u2022 ', ' - ')
+        .replaceAll(' \u00B7 ', ' - ')
+        .replaceAll('\u2022', '*')
+        .replaceAll('\u00B7', '-')
+        .replaceAll('\u2192', '->')
+        .replaceAll('\u2190', '<-')
+        .replaceAll('\u20B9 ', 'INR ')
+        .replaceAll('\u20B9', 'INR ')
+        .replaceAll('\u2026', '...')
+        .replaceAll('\u2018', "'")
+        .replaceAll('\u2019', "'")
+        .replaceAll('\u201C', '"')
+        .replaceAll('\u201D', '"')
+        .replaceAll('\u00A0', ' ')
+        .replaceAll('\u2007', ' ')
+        .replaceAll('\u202F', ' ')
+        .replaceAll('\u200B', '')
+        .replaceAll('\uFEFF', '')
+        .replaceAll(RegExp(r'[^\x0A\x20-\x7E]'), ' ');
+  }
+
   static pw.Widget header(String title, {String? subtitle}) => pw.Container(
     padding: const pw.EdgeInsets.symmetric(vertical: 13, horizontal: 15),
     decoration: pw.BoxDecoration(color: pale, borderRadius: pw.BorderRadius.circular(9)),
@@ -20,15 +54,15 @@ class SmartHrPdfStyle {
       ]),
       pw.Spacer(),
       pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.end, children: [
-        pw.Text(title, style: pw.TextStyle(color: navy, fontWeight: pw.FontWeight.bold, fontSize: 16)),
-        if (subtitle != null) pw.Text(subtitle, style: const pw.TextStyle(color: ink, fontSize: 9)),
+        pw.Text(safe(title), style: pw.TextStyle(color: navy, fontWeight: pw.FontWeight.bold, fontSize: 16)),
+        if (subtitle != null) pw.Text(safe(subtitle), style: const pw.TextStyle(color: ink, fontSize: 9)),
       ]),
     ]),
   );
   static pw.Widget section(String title) => pw.Container(
     width: double.infinity, padding: const pw.EdgeInsets.all(8),
     decoration: pw.BoxDecoration(color: pale, borderRadius: pw.BorderRadius.circular(5)),
-    child: pw.Text(title, style: pw.TextStyle(color: navy, fontWeight: pw.FontWeight.bold, fontSize: 11)),
+    child: pw.Text(safe(title), style: pw.TextStyle(color: navy, fontWeight: pw.FontWeight.bold, fontSize: 11)),
   );
   static pw.Widget footer(pw.Context context) => pw.Column(children: [
     pw.Divider(color: PdfColors.blueGrey200),
@@ -44,8 +78,8 @@ class SmartHrPdfStyle {
     required List<List<String>> rows,
     Map<int, pw.TableColumnWidth>? columnWidths,
   }) => pw.TableHelper.fromTextArray(
-    headers: headers,
-    data: rows,
+    headers: headers.map(safe).toList(),
+    data: rows.map((row) => row.map(safe).toList()).toList(),
     headerDecoration: const pw.BoxDecoration(color: pale),
     headerStyle: pw.TextStyle(color: navy, fontWeight: pw.FontWeight.bold, fontSize: 9),
     cellStyle: const pw.TextStyle(color: ink, fontSize: 8),
@@ -62,8 +96,8 @@ class SmartHrPdfStyle {
     padding: const pw.EdgeInsets.all(15),
     decoration: pw.BoxDecoration(color: navy, borderRadius: pw.BorderRadius.circular(8)),
     child: pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
-      pw.Text(label, style: pw.TextStyle(color: PdfColors.white, fontWeight: pw.FontWeight.bold, fontSize: 14)),
-      pw.Text(amount, style: pw.TextStyle(color: PdfColors.white, fontWeight: pw.FontWeight.bold, fontSize: 19)),
+      pw.Text(safe(label), style: pw.TextStyle(color: PdfColors.white, fontWeight: pw.FontWeight.bold, fontSize: 14)),
+      pw.Text(safe(amount), style: pw.TextStyle(color: PdfColors.white, fontWeight: pw.FontWeight.bold, fontSize: 19)),
     ]),
   );
 }

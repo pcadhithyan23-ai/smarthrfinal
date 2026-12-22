@@ -21,6 +21,8 @@ class _LeavePageState extends State<LeavePage> {
   final client = Supabase.instance.client;
   final reason = TextEditingController();
   String type = 'casual';
+  bool isHalfDay = false;
+  String halfDayPeriod = 'first_half';
   String historyFilter = 'all';
   DateTime start = DateTime.now(), end = DateTime.now();
   List<Map<String,dynamic>> requests = [];
@@ -37,7 +39,20 @@ class _LeavePageState extends State<LeavePage> {
     if (!mounted) return;
     setState(() {busy=true; error=null;});
     try {
-      final rows = await client.from('leave_requests').select('id,employee_id,leave_type,start_date,end_date,reason,status,created_at').order('created_at',ascending:false).limit(100);
+      List<dynamic> rows;
+      try {
+        rows = await client
+            .from('leave_requests')
+            .select('id,employee_id,leave_type,start_date,end_date,reason,status,created_at,day_fraction,half_day_period')
+            .order('created_at', ascending: false)
+            .limit(100);
+      } catch (_) {
+        rows = await client
+            .from('leave_requests')
+            .select('id,employee_id,leave_type,start_date,end_date,reason,status,created_at')
+            .order('created_at', ascending: false)
+            .limit(100);
+      }
       final directory = <String, Map<String, String>>{};
       final taken = <String, Map<String, double>>{};
       double? fetchedCompOffBalance;
@@ -113,13 +128,28 @@ class _LeavePageState extends State<LeavePage> {
     finally {if(mounted) setState(()=>busy=false);}
   }
   Future<void> pickDates() async {
+    if (isHalfDay) {
+      final picked = await showDatePicker(
+        context: context,
+        initialDate: start,
+        firstDate: DateTime(2020),
+        lastDate: DateTime(2035),
+      );
+      if (picked != null && mounted) {
+        setState(() {
+          start = picked;
+          end = picked;
+        });
+      }
+      return;
+    }
     final range = await showDateRangePicker(context:context,firstDate:DateTime(2020),lastDate:DateTime(2035),initialDateRange:DateTimeRange(start:start,end:end));
     if(range!=null && mounted) setState(() {start=range.start;end=range.end;});
   }
   String date(DateTime d)=>'${d.year.toString().padLeft(4,'0')}-${d.month.toString().padLeft(2,'0')}-${d.day.toString().padLeft(2,'0')}';
   Future<void> submit() async {
     if (busy) return;
-    if (end.isBefore(start)) {
+    if (!isHalfDay && end.isBefore(start)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('End date must not be before start date')));
       return;
@@ -131,11 +161,30 @@ class _LeavePageState extends State<LeavePage> {
     }
     setState(() { busy = true; error = null; });
     try {
-      await client.rpc('submit_leave',params:{'p_type':type,'p_start':date(start),'p_end':date(end),'p_reason':reason.text});
+      final effectiveEnd = isHalfDay ? start : end;
+      final params = <String, dynamic>{
+        'p_type': type,
+        'p_start': date(start),
+        'p_end': date(effectiveEnd),
+        'p_reason': reason.text.trim(),
+      };
+      if (isHalfDay) {
+        params['p_day_fraction'] = 0.5;
+        params['p_half_day_period'] = halfDayPeriod;
+      }
+      await client.rpc('submit_leave', params: params);
       if (!mounted) return;
       reason.clear(); await refresh();
       if(mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Leave request submitted')));
-    } catch(e) {if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(smartHrErrorMessage(e))));}
+    } catch(e) {
+      final raw = '$e';
+      if (mounted) {
+        final msg = (raw.contains('PGRST202') || raw.contains('Could not find')) && isHalfDay
+            ? 'Run PHASE125_HALF_DAY_LEAVE_AND_DAILY_WAGE.sql in Supabase SQL Editor to enable half-day leave.'
+            : smartHrErrorMessage(e);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      }
+    }
     finally { if (mounted) setState(() => busy = false); }
   }
   Future<void> review(String id, bool approve) async {
@@ -166,6 +215,12 @@ class _LeavePageState extends State<LeavePage> {
     final status = '${r['status'] ?? 'pending'}';
     final color = leaveColor(status);
     final isPending = status == 'pending';
+    final fraction = double.tryParse('${r['day_fraction'] ?? 1}') ?? 1.0;
+    final halfPeriod = '${r['half_day_period'] ?? ''}';
+    final isHalf = (fraction - 0.5).abs() < 0.01;
+    final halfLabel = isHalf
+        ? '0.5 DAY • ${halfPeriod == 'second_half' ? 'SECOND HALF' : 'FIRST HALF'}'
+        : null;
     final employee = employeeDirectory[r['employee_id']?.toString()] ?? const <String, String>{};
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
@@ -180,7 +235,12 @@ class _LeavePageState extends State<LeavePage> {
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('${r['leave_type'] ?? 'Leave'}'.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.w800)),
               const SizedBox(height: 3),
-              Text('${r['start_date']}  –  ${r['end_date']}', style: Theme.of(context).textTheme.bodySmall),
+              Text(
+                isHalf
+                    ? '${r['start_date']}  •  $halfLabel'
+                    : '${r['start_date']}  –  ${r['end_date']}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             ])),
             Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(color: color.withValues(alpha: .10), borderRadius: BorderRadius.circular(20)),
@@ -388,12 +448,48 @@ class _LeavePageState extends State<LeavePage> {
                 onChanged: busy ? null : (v) { if (v != null) setState(() => type = v); },
               ),
               const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  ChoiceChip(
+                    label: const Text('Full day (1.0)'),
+                    selected: !isHalfDay,
+                    onSelected: busy ? null : (_) => setState(() => isHalfDay = false),
+                  ),
+                  ChoiceChip(
+                    label: const Text('Half day • First half (0.5)'),
+                    selected: isHalfDay && halfDayPeriod == 'first_half',
+                    onSelected: busy ? null : (_) => setState(() {
+                      isHalfDay = true;
+                      halfDayPeriod = 'first_half';
+                      end = start;
+                    }),
+                  ),
+                  ChoiceChip(
+                    label: const Text('Half day • Second half (0.5)'),
+                    selected: isHalfDay && halfDayPeriod == 'second_half',
+                    onSelected: busy ? null : (_) => setState(() {
+                      isHalfDay = true;
+                      halfDayPeriod = 'second_half';
+                      end = start;
+                    }),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
               OutlinedButton.icon(onPressed: busy ? null : pickDates,
                 icon: const Icon(Icons.date_range_rounded),
-                label: Text('${date(start)}  →  ${date(end)}')),
+                label: Text(isHalfDay
+                    ? '${date(start)}  (0.5 day • ${halfDayPeriod == 'second_half' ? 'Second half' : 'First half'})'
+                    : '${date(start)}  →  ${date(end)}')),
               const SizedBox(height: 12),
-              SmartHrKeyboardField(controller: reason, maxLines: 2,
-                decoration: const InputDecoration(labelText: 'Reason', prefixIcon: Icon(Icons.edit_note_rounded))),
+              SmartHrKeyboardField(controller: reason, maxLines: 2, maxLength: 1000,
+                decoration: const InputDecoration(
+                  labelText: 'Reason *',
+                  helperText: 'Minimum 1 character required',
+                  prefixIcon: Icon(Icons.edit_note_rounded),
+                )),
               const SizedBox(height: 16),
               Align(alignment: Alignment.centerRight, child: FilledButton.icon(onPressed: busy ? null : submit,
                 icon: const Icon(Icons.send_rounded), label: const Text('Submit leave request'))),

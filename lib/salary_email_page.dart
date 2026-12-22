@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
 import 'employee_code_lookup.dart';
+import 'smarthr_dialog_utils.dart';
 import 'smarthr_error_messages.dart';
 import 'smarthr_payslip_pdf.dart';
+import 'smarthr_theme.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class SalaryEmailPage extends StatefulWidget {
@@ -70,17 +72,15 @@ class _SalaryEmailPageState extends State<SalaryEmailPage> {
   bool eligible(Map<String,dynamic> r)=>configured && r['eligible']==true && ['pending','failed'].contains(r['status']);
   Future<void> send(List<Map<String,dynamic>> targets) async {
     final yes=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(
-      shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(18)),
-      title:const Row(children:[Icon(Icons.mark_email_read_outlined,color:Color(0xFF175CD3)),SizedBox(width:10),Expanded(child:Text('Confirm salary payment'))]),
-      content:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Text('Payroll month: $monthLabel',style:const TextStyle(fontWeight:FontWeight.w600)),
-        const SizedBox(height:8),
-        Text('Selected employees: ${targets.length}'),
-        const SizedBox(height:14),
-        const Text('Confirm only after salary has actually been credited. Each selected employee will receive their own payslip email.'),
-        const SizedBox(height:8),
-        Text('This action does not transfer money.',style:TextStyle(fontSize:12,color:Theme.of(c).colorScheme.onSurfaceVariant)),
-      ]),
+      title:const SmartHrDialogHeader(icon:Icons.mark_email_read_outlined,title:'Confirm Salary Payment',subtitle:'Send payslip emails after bank credit'),
+      content:SmartHrDialogWidth(maxWidth:430,child:Column(mainAxisSize:MainAxisSize.min,children:[
+        SmartHrDialogInfoCard(rows:[
+          ('Payroll Month',monthLabel),
+          ('Selected Staff','${targets.length} employees'),
+        ]),
+        const SizedBox(height:12),
+        const SmartHrDialogNotice(text:'Confirm only after salary has actually been credited. Each selected employee receives their own payslip email. This does not transfer money.'),
+      ])),
       actions:[OutlinedButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton.icon(icon:const Icon(Icons.send_outlined,size:18),onPressed:()=>Navigator.pop(c,true),label:const Text('Confirm paid & send'))]));
     if(yes!=true||!mounted||!configured)return;
     setState((){busy=true;message=null;});
@@ -137,31 +137,48 @@ class _SalaryEmailPageState extends State<SalaryEmailPage> {
       );
     } catch(e){if(mounted)setState(()=>message='Unable to download payslip: ${smartHrErrorMessage(e)}');}
   }
-  Widget metric(String title,String value,IconData icon,Color color)=>SizedBox(width:165,child:Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Icon(icon,color:color),const SizedBox(height:8),Text(title),Text(value,style:TextStyle(fontSize:24,fontWeight:FontWeight.bold,color:color))]))));
+  Widget metric(String title,String value,IconData icon,Color color)=>SizedBox(width:170,child:Container(decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(15),border:Border.all(color:const Color(0xFFDCE7F5)),boxShadow:const [BoxShadow(color:Color(0x0A10294B),blurRadius:10,offset:Offset(0,3))]),child:ClipRRect(borderRadius:BorderRadius.circular(15),child:Container(padding:const EdgeInsets.fromLTRB(14,12,14,12),decoration:BoxDecoration(border:Border(left:BorderSide(color:color,width:4))),child:Row(children:[Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(value,style:const TextStyle(fontSize:22,fontWeight:FontWeight.w800,color:Color(0xFF10294B))),const SizedBox(height:4),Text(title,style:const TextStyle(fontSize:12,fontWeight:FontWeight.w600,color:Color(0xFF60758F)))])),Container(padding:const EdgeInsets.all(9),decoration:BoxDecoration(color:color.withValues(alpha:0.11),borderRadius:BorderRadius.circular(11)),child:Icon(icon,color:color,size:20))])))));
   String count(String status)=>configured?rows.where((r)=>r['status']==status).length.toString():'—';
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Salary Email Distribution')),body:ListView(padding:const EdgeInsets.all(18),children:[
-    Card(color:const Color(0xFF0B438A),child:Padding(padding:const EdgeInsets.all(22),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('Salary Distribution',style:TextStyle(color:Colors.white,fontSize:24,fontWeight:FontWeight.bold)),const SizedBox(height:8),Text('Salary month: $monthLabel',style:const TextStyle(color:Colors.white)),const SizedBox(height:6),const Text('Individual salary details and payslips',style:TextStyle(color:Color(0xFFDCEAFF)))]))),
-    const SizedBox(height:12),
-    OutlinedButton.icon(onPressed:busy?null:chooseMonth,icon:const Icon(Icons.calendar_month),label:Text('Select month • $monthLabel')),
-    if(!configured) Card(child:ListTile(leading:const Icon(Icons.mail_outline,color:Color(0xFF0866D9)),title:const Text('Email Setup Required'),subtitle:const Text('Company email is not connected or the email service is unavailable. Salary details can still be reviewed.'),trailing:TextButton(onPressed:()=>showDialog<void>(context:context,builder:(c)=>AlertDialog(title:const Text('Company Email Settings'),content:const Text('Your administrator must configure a verified company sender and the secure email service before sending salary emails.'),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:const Text('Close'))])),child:const Text('Setup info')))),
+    SmartHrSectionHeader(title:'Salary Distribution • $monthLabel',subtitle:'Send verified payslip emails and download PDFs',icon:Icons.mark_email_read_outlined),
+    const SizedBox(height:8),
+    Align(alignment:Alignment.centerLeft,child:OutlinedButton.icon(onPressed:busy?null:chooseMonth,icon:const Icon(Icons.calendar_month),label:Text('Select month • $monthLabel'))),
+    const SizedBox(height:8),
+    if(!configured) Card(child:ListTile(leading:const Icon(Icons.mail_outline,color:Color(0xFF0866D9)),title:const Text('Email Setup Required'),subtitle:const Text('Company email is not connected or the email service is unavailable. Salary details can still be reviewed.'),trailing:TextButton(onPressed:()=>showDialog<void>(context:context,builder:(c)=>AlertDialog(title:const SmartHrDialogHeader(icon:Icons.mail_outline,title:'Company Email Settings'),content:const SmartHrDialogWidth(maxWidth:420,child:SmartHrDialogNotice(text:'Your administrator must configure a verified company sender and the secure email service before sending salary emails.')),actions:[FilledButton(onPressed:()=>Navigator.pop(c),child:const Text('Close'))])),child:const Text('Setup info')))),
     Wrap(spacing:10,runSpacing:10,children:[metric('Employees',loaded?rows.length.toString():'—',Icons.groups,Colors.blue),metric('Sent',count('sent'),Icons.check_circle,Colors.green),metric('Pending',count('pending'),Icons.schedule,Colors.orange),metric('Failed',count('failed'),Icons.error_outline,Colors.red)]),
-    const SizedBox(height:12),
+    const SizedBox(height:14),
     Wrap(spacing:8,runSpacing:8,children:[FilledButton.icon(onPressed:busy||!rows.any(eligible)?null:()=>send(rows.where(eligible).toList()),icon:const Icon(Icons.send),label:const Text('Send all paid / pending emails')),OutlinedButton.icon(onPressed:busy?null:load,icon:const Icon(Icons.refresh),label:const Text('Refresh'))]),
-    if(busy)const LinearProgressIndicator(),if(message!=null)Text(message!),
-    const SizedBox(height:12),const Text('Employee salary details',style:TextStyle(fontSize:18,fontWeight:FontWeight.bold)),
-    if(loaded&&rows.isEmpty)const Padding(padding:EdgeInsets.all(16),child:Text('No salary records for this month.')),
+    if(busy)const Padding(padding:EdgeInsets.only(top:8),child:LinearProgressIndicator()),if(message!=null)Padding(padding:const EdgeInsets.only(top:8),child:Text(message!,style:const TextStyle(color:Colors.red))),
+    const SizedBox(height:12),const SmartHrSectionTitle(title:'Employee Salary Details',icon:Icons.receipt_long_outlined),
+    if(loaded&&rows.isEmpty)const SmartHrEmptyCard(icon:Icons.receipt_outlined,title:'No salary records for this month',subtitle:'Select an approved payroll run month above.'),
     for(final r in rows) Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      Text('${r['name']}',style:const TextStyle(fontSize:17,fontWeight:FontWeight.bold)),
-      Text('Employee ID: ${r['employee_code']??'Not assigned'}'),
-      Text('Email: ${r['email']??'Not verified / unavailable'}'),
-      Text('Payment: ${r['paid']==true?'Confirmed':'Not confirmed'} • Email: ${r['status']}'),
+      Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text('${r['name']}',style:const TextStyle(fontSize:16,fontWeight:FontWeight.w800,color:SmartHrTheme.ink)),
+          const SizedBox(height:2),
+          Text('${r['employee_code']??'Not assigned'} • ${r['email']??'Email unavailable'}',style:const TextStyle(fontSize:12.5,color:Color(0xFF64748B))),
+        ])),
+        Wrap(spacing:6,runSpacing:6,children:[
+          SmartHrStatusPill(r['paid']==true?'Paid':'Unpaid',color:r['paid']==true?const Color(0xFF16A34A):const Color(0xFFD97706)),
+          SmartHrStatusPill('Email: ${r['status'] ?? 'pending'}'),
+        ]),
+      ]),
       const SizedBox(height:12),
-      Wrap(spacing:24,runSpacing:8,children:[Text('Gross: ${money(r['gross'])}'),Text('Deductions: ${money(r['deductions'])}'),Text('Net: ${money(r['net'])}',style:const TextStyle(fontWeight:FontWeight.bold))]),
-      const SizedBox(height:10),
+      Container(
+        width:double.infinity,
+        padding:const EdgeInsets.symmetric(horizontal:14,vertical:10),
+        decoration:BoxDecoration(color:const Color(0xFFF6F9FF),borderRadius:BorderRadius.circular(12),border:Border.all(color:const Color(0xFFDCE7F5))),
+        child:Wrap(spacing:24,runSpacing:8,children:[
+          Text('Gross: ${money(r['gross'])}',style:const TextStyle(fontWeight:FontWeight.w600)),
+          Text('Deductions: ${money(r['deductions'])}',style:const TextStyle(fontWeight:FontWeight.w600)),
+          Text('Net: ${money(r['net'])}',style:const TextStyle(fontWeight:FontWeight.w800,color:SmartHrTheme.primary)),
+        ]),
+      ),
+      const SizedBox(height:12),
       Wrap(spacing:8,runSpacing:8,children:[
-        OutlinedButton.icon(onPressed:busy?null:()=>previewPayslip(r),icon:const Icon(Icons.visibility_outlined),label:const Text('View payslip')),
-        OutlinedButton.icon(onPressed:busy?null:()=>downloadPayslip(r),icon:const Icon(Icons.picture_as_pdf_outlined),label:const Text('Download PDF')),
-        TextButton(onPressed:busy||!eligible(r)?null:()=>send([r]),child:Text(r['status']=='failed'?'Resend':'Send')),
+        OutlinedButton.icon(onPressed:busy?null:()=>previewPayslip(r),icon:const Icon(Icons.visibility_outlined,size:18),label:const Text('View payslip')),
+        OutlinedButton.icon(onPressed:busy?null:()=>downloadPayslip(r),icon:const Icon(Icons.picture_as_pdf_outlined,size:18),label:const Text('Download PDF')),
+        FilledButton.icon(onPressed:busy||!eligible(r)?null:()=>send([r]),icon:const Icon(Icons.send_outlined,size:18),label:Text(r['status']=='failed'?'Resend':'Send email')),
       ]),
     ]))),
     ExpansionTile(title:const Text('More information'),children:[const Padding(padding:EdgeInsets.all(12),child:Text('Record completed bank payments in Salary Payment Management before sending. Sending status may require manual reconciliation; do not resend uncertain deliveries. Sent means accepted by the email service, not confirmed inbox delivery. Select another month from Payroll.'))]),

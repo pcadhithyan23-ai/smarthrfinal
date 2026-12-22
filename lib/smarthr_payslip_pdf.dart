@@ -43,7 +43,8 @@ Future<List<Map<String, dynamic>>> attachPayslipBreakupDetails(
   final structures = <String, Map<String, dynamic>>{};
   final versionsByEmp = <String, List<Map<String, dynamic>>>{};
   final dailyRates = <String, double>{};
-  final lopDaysByEmp = <String, int>{};
+  final lopDaysByEmp = <String, num>{};
+  final payableByEmp = <String, double>{};
 
   await Future.wait([
     () async {
@@ -103,9 +104,13 @@ Future<List<Map<String, dynamic>>> attachPayslipBreakupDetails(
           for (final r in (result as List)) {
             if (r is! Map) continue;
             final eid = r['employee_id']?.toString();
-            final payable = int.tryParse('${r['payable_days']}');
+            final payable = double.tryParse('${r['payable_days'] ?? ''}');
             if (eid != null && eid.isNotEmpty && payable != null) {
-              lopDaysByEmp[eid] = (calDays - payable).clamp(0, 31).toInt();
+              payableByEmp[eid] = payable;
+              final diff = (calDays - payable).clamp(0.0, 31.0);
+              lopDaysByEmp[eid] = (diff - diff.roundToDouble()).abs() < 0.01
+                  ? diff.round()
+                  : double.parse(diff.toStringAsFixed(2));
             }
           }
         } catch (_) {}
@@ -127,10 +132,13 @@ Future<List<Map<String, dynamic>>> attachPayslipBreakupDetails(
       copy['lop_days'] = lopDaysByEmp[id];
     }
     if (dailyRates.containsKey(id)) {
+      copy['daily_rate'] = dailyRates[id]!;
+      copy['payable_days'] = payableByEmp[id];
       copy['fixed_basic'] = _num(row['basic']);
       copy['fixed_hra'] = 0.0;
       copy['fixed_allowances'] = 0.0;
       copy['lop_amount'] = 0.0;
+      copy['lop_days'] = null;
       copy['is_daily_wage'] = true;
       return copy;
     }
@@ -314,14 +322,17 @@ Future<Uint8List> buildSmartHrPayslipPdfBytes({
               child: pw.Column(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
-                  pw.Text('Employee: $employeeName',
+                  pw.Text(SmartHrPdfStyle.safe('Employee: $employeeName'),
                       style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10)),
                   pw.SizedBox(height: 4),
-                  pw.Text('Employee ID: $employeeCode', style: const pw.TextStyle(fontSize: 9.5)),
+                  pw.Text(SmartHrPdfStyle.safe('Employee ID: $employeeCode'),
+                      style: const pw.TextStyle(fontSize: 9.5)),
                   pw.SizedBox(height: 4),
                   pw.Text(
-                    'Attended Days: ${attended ?? '—'} / ${expected ?? '—'}'
-                    '${lopDays != null ? '  |  LOP Days: $lopDays' : ''}',
+                    SmartHrPdfStyle.safe(
+                      'Attended Days: ${attended ?? '-'} / ${expected ?? '-'}'
+                      '${lopDays != null ? '  |  LOP Days: $lopDays' : ''}',
+                    ),
                     style: const pw.TextStyle(fontSize: 9.5),
                   ),
                 ],
@@ -332,10 +343,13 @@ Future<Uint8List> buildSmartHrPayslipPdfBytes({
               child: pw.Column(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
-                  pw.Text('Payroll Month: $monthLabel', style: const pw.TextStyle(fontSize: 9.5)),
+                  pw.Text(SmartHrPdfStyle.safe('Payroll Month: $monthLabel'),
+                      style: const pw.TextStyle(fontSize: 9.5)),
                   pw.SizedBox(height: 4),
                   pw.Text(
-                    'Status: $statusLabel${paymentConfirmed == true ? ' (Paid)' : ''}',
+                    SmartHrPdfStyle.safe(
+                      'Status: $statusLabel${paymentConfirmed == true ? ' (Paid)' : ''}',
+                    ),
                     style: const pw.TextStyle(fontSize: 9.5),
                   ),
                   pw.SizedBox(height: 4),
@@ -356,10 +370,16 @@ Future<Uint8List> buildSmartHrPayslipPdfBytes({
               borderRadius: pw.BorderRadius.circular(4),
             ),
             child: pw.Text(
-              'Monthly Basic (Fixed): INR ${_amt(item['fixed_basic'])}'
-              '${_num(item['fixed_hra']) > 0 ? '  |  Fixed HRA: INR ${_amt(item['fixed_hra'])}' : ''}'
-              '${_num(item['fixed_allowances']) > 0 ? '  |  Fixed Allowances: INR ${_amt(item['fixed_allowances'])}' : ''}'
-              '${lopAmount > 0 ? '  |  Attendance LOP Cut: - INR ${_amt(lopAmount)}' : ''}',
+              item['is_daily_wage'] == true
+                  ? SmartHrPdfStyle.safe(
+                      'Daily Wage Rate: INR ${_amt(item['daily_rate'])} / day'
+                      '${item['payable_days'] != null ? '  |  Payable Days: ${_num(item['payable_days']) == _num(item['payable_days']).roundToDouble() ? _num(item['payable_days']).round() : _num(item['payable_days']).toStringAsFixed(1)}' : ''}'
+                      '  |  Earned Daily Wages: INR ${_amt(item['fixed_basic'])}',
+                    )
+                  : 'Monthly Basic (Fixed): INR ${_amt(item['fixed_basic'])}'
+                    '${_num(item['fixed_hra']) > 0 ? '  |  Fixed HRA: INR ${_amt(item['fixed_hra'])}' : ''}'
+                    '${_num(item['fixed_allowances']) > 0 ? '  |  Fixed Allowances: INR ${_amt(item['fixed_allowances'])}' : ''}'
+                    '${lopAmount > 0 ? '  |  Attendance LOP Cut: - INR ${_amt(lopAmount)}' : ''}',
               style: const pw.TextStyle(fontSize: 8.5),
             ),
           ),

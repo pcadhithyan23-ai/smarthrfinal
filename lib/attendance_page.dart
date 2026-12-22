@@ -17,6 +17,7 @@ class _AttendancePageState extends State<AttendancePage> {
   bool busy = false;
   String? error;
   List<Map<String, dynamic>> records = [];
+  Map<String, dynamic>? latestSession;
   DateTime? recentSelectedDay; // null = latest sessions
 
   DateTime selectedMonth = DateTime(DateTime.now().year, DateTime.now().month);
@@ -26,6 +27,7 @@ class _AttendancePageState extends State<AttendancePage> {
   List<Map<String, dynamic>> monthShifts = [];
   Map<String, Map<String, dynamic>> shiftTemplates = {};
   List<int> weeklyOffDays = [];
+  Set<String> monthApprovedOtDates = {};
   bool monthBusy = false;
   int _monthLoadSeq = 0;
   String? monthError;
@@ -61,10 +63,19 @@ class _AttendancePageState extends State<AttendancePage> {
       final client = Supabase.instance.client;
       final uid = client.auth.currentUser?.id;
       final day = recentSelectedDay;
+      final latestFuture = uid == null || day == null
+          ? Future<Map<String, dynamic>?>.value(null)
+          : client
+              .from('attendance_sessions')
+              .select('id,clock_in,clock_out')
+              .eq('user_id', uid)
+              .order('clock_in', ascending: false)
+              .limit(1)
+              .maybeSingle();
       // Fetch only the current user's sessions (HR/Admin RLS allows reading all users).
-      final rows = uid == null
-          ? <Map<String, dynamic>>[]
-          : await (() {
+      final rowsFuture = uid == null
+          ? Future.value(<Map<String, dynamic>>[])
+          : (() {
               final query = client
                   .from('attendance_sessions')
                   .select('id,clock_in,clock_out')
@@ -76,7 +87,17 @@ class _AttendancePageState extends State<AttendancePage> {
                       .lt('clock_in', DateTime(day.year, day.month, day.day + 1).toUtc().toIso8601String())
                       .order('clock_in', ascending: false);
             })();
-      if (mounted) setState(() => records = List<Map<String, dynamic>>.from(rows));
+      final fetched = await Future.wait<dynamic>([rowsFuture, latestFuture]);
+      final rowList = List<Map<String, dynamic>>.from(fetched[0] as List);
+      final latestRow = day == null
+          ? (rowList.isEmpty ? null : Map<String, dynamic>.from(rowList.first))
+          : (fetched[1] as Map<String, dynamic>?);
+      if (mounted) {
+        setState(() {
+          records = rowList;
+          latestSession = latestRow;
+        });
+      }
     } catch (e) {
       if (mounted) setState(() => error = 'Unable to load attendance: ${smartHrErrorMessage(e)}');
     } finally {
@@ -125,6 +146,14 @@ class _AttendancePageState extends State<AttendancePage> {
                 .catchError((_) => <Map<String, dynamic>>[]),
         uid == null ? Future.value(null) :
             client.from('employee_weekly_off').select('weekdays').eq('employee_id', uid).maybeSingle(),
+        uid == null ? Future.value(<Map<String, dynamic>>[]) :
+            client.from('overtime_requests').select('work_date')
+                .eq('employee_id', uid)
+                .eq('status', 'approved')
+                .gte('work_date', startKey)
+                .lt('work_date', endExclusiveKey)
+                .then((v) => List<Map<String, dynamic>>.from(v))
+                .catchError((_) => <Map<String, dynamic>>[]),
       ]);
 
       if (!mounted || seq != _monthLoadSeq) return;
@@ -140,6 +169,19 @@ class _AttendancePageState extends State<AttendancePage> {
       final recurring = baseResults[5] as Map<String, dynamic>?;
       final history = List<Map<String, dynamic>>.from(baseResults[6] as List);
       final weeklyOff = baseResults[7] as Map<String, dynamic>?;
+      final approvedOtRows = List<Map<String, dynamic>>.from(baseResults[8] as List);
+      final approvedOtDates = approvedOtRows
+          .map((r) => r['work_date']?.toString().split('T').first)
+          .whereType<String>()
+          .where((s) => s.isNotEmpty)
+          .toSet();
+      final weeklySet = (weeklyOff?['weekdays'] as List<dynamic>? ?? [])
+          .whereType<num>().map((n) => n.toInt()).toSet();
+      final mandatoryHolidayKeys = holidays
+          .where((r) => r['is_optional'] != true)
+          .map((r) => r['holiday_date']?.toString())
+          .whereType<String>()
+          .toSet();
 
       // Build recurring timeline matching smarthrFillRecurringShifts (history + current).
       final timeline = <({DateTime date, String shiftId, int rank})>[];
@@ -165,6 +207,9 @@ class _AttendancePageState extends State<AttendancePage> {
           final date = DateTime(start.year, start.month, day);
           final key = '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
           if (existingDates.contains(key)) continue;
+          if (weeklySet.contains(date.weekday) || mandatoryHolidayKeys.contains(key)) {
+            continue;
+          }
           String? matchedShiftId;
           for (final c in timeline) {
             if (c.date.isAfter(date)) break;
@@ -191,6 +236,7 @@ class _AttendancePageState extends State<AttendancePage> {
         setState(() {
         weeklyOffDays = (weeklyOff?['weekdays'] as List<dynamic>? ?? [])
             .whereType<num>().map((n) => n.toInt()).toList();
+        monthApprovedOtDates = approvedOtDates;
         monthShifts = shifts;
         shiftTemplates = templateMap;
         monthRecords = rows;
@@ -214,6 +260,7 @@ class _AttendancePageState extends State<AttendancePage> {
       monthShifts = [];
       shiftTemplates = {};
       weeklyOffDays = [];
+      monthApprovedOtDates = {};
     });
     loadMonth();
   }
@@ -229,6 +276,9 @@ class _AttendancePageState extends State<AttendancePage> {
       _ => 'Leave',
     };
   }
+
+  String _daySessionStatus(List<Map<String, dynamic>> sessions) =>
+      sessions.any((r) => r['clock_out'] != null) ? 'Present' : 'Open';
 
   Map<String, int> monthlySummary() {
     final counts = <String, int>{
@@ -255,10 +305,12 @@ class _AttendancePageState extends State<AttendancePage> {
         return from != null && to != null && !date.isBefore(from) && !date.isAfter(to);
       }).firstOrNull;
       final holiday = monthHolidays.any((r) => r['holiday_date'] == key && r['is_optional'] != true);
+      final hasApprovedOt = monthApprovedOtDates.contains(key);
       final scheduled = monthShifts.any((r) => r['work_date'] == key);
       final future = date.isAfter(DateTime(today.year, today.month, today.day));
       final status = sessions.isNotEmpty
-          ? (sessions.any((r) => r['clock_out'] == null) ? 'Open' : 'Present')
+          ? _daySessionStatus(sessions)
+          : hasApprovedOt ? 'Present'
           : holiday ? 'Holiday'
           : weeklyOffDays.contains(date.weekday) ? 'Weekly off'
           : approvedLeave != null ? _leaveStatusLabel(approvedLeave)
@@ -298,10 +350,12 @@ class _AttendancePageState extends State<AttendancePage> {
           return from != null && to != null && !date.isBefore(from) && !date.isAfter(to);
         }).firstOrNull;
         final holiday = monthHolidays.any((r) => r['holiday_date'] == key && r['is_optional'] != true);
+        final hasApprovedOt = monthApprovedOtDates.contains(key);
         final scheduled = monthShifts.any((r) => r['work_date'] == key);
         final future = date.isAfter(DateTime(today.year, today.month, today.day));
         final status = sessions.isNotEmpty
-            ? (sessions.any((r) => r['clock_out'] == null) ? 'Open' : 'Present')
+            ? _daySessionStatus(sessions)
+            : hasApprovedOt ? 'Present'
             : holiday ? 'Holiday'
             : weeklyOffDays.contains(date.weekday) ? 'Weekly off'
             : approvedLeave != null ? _leaveStatusLabel(approvedLeave)
@@ -365,13 +419,14 @@ class _AttendancePageState extends State<AttendancePage> {
       return clockIn != null && !clockIn.isBefore(start) &&
           clockIn.isBefore(end!);
     }).toList();
-    if (relevant.isEmpty || relevant.any((r) => r['clock_out'] == null)) {
-      return null; // Never calculate OT from an incomplete punch session.
+    final completed = relevant.where((r) => r['clock_out'] != null).toList();
+    if (completed.isEmpty) {
+      return null; // Require at least one completed punch-out to assess shift metrics.
     }
-    final ins = relevant.map((r) =>
+    final ins = completed.map((r) =>
         DateTime.tryParse('${r['clock_in']}')?.toLocal())
         .whereType<DateTime>().toList()..sort();
-    final outs = relevant.map((r) =>
+    final outs = completed.map((r) =>
         DateTime.tryParse('${r['clock_out']}')?.toLocal())
         .whereType<DateTime>().toList()..sort();
     if (ins.isEmpty || outs.isEmpty) return null;
@@ -511,6 +566,13 @@ class _AttendancePageState extends State<AttendancePage> {
                 title: const Text('Recorded working time'),
                 trailing: Text(_minutesLabel(completedMinutes)),
               ),
+              if (monthApprovedOtDates.contains(_dayKey(day)))
+                const ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.verified_outlined, color: Colors.green),
+                  title: Text('Worked on Holiday / Weekly off'),
+                  subtitle: Text('Approved OT / Comp Off credit recorded for this date'),
+                ),
               if (metrics != null) ...[
                 ListTile(title: const Text('Late'), trailing: Text(_minutesLabel(metrics['late'] ?? 0))),
                 ListTile(title: const Text('Early exit'), trailing: Text(_minutesLabel(metrics['early'] ?? 0))),
@@ -559,14 +621,16 @@ class _AttendancePageState extends State<AttendancePage> {
       final scheduled = assignment != null;
       final metrics = assignment == null ? null : _shiftMetrics(assignment);
       final weeklyOff = weeklyOffDays.contains(date.weekday);
+      final hasApprovedOt = monthApprovedOtDates.contains(dayKey);
       final label = sessions.isNotEmpty
-          ? (sessions.any((r) => r['clock_out'] == null) ? 'Open' : 'Present')
+          ? _daySessionStatus(sessions)
+          : hasApprovedOt ? 'Present'
           : holiday ? 'Holiday'
           : weeklyOff ? 'Weekly off'
           : approvedLeave != null ? _leaveStatusLabel(approvedLeave)
           : isFuture ? (scheduled ? 'Shift' : '')
           : scheduled && !isToday ? 'Absent' : 'No record';
-      final displayLabel = label == 'Present' && (metrics?['late'] ?? 0) > 0
+      final displayLabel = !holiday && !weeklyOff && label == 'Present' && (metrics?['late'] ?? 0) > 0
           ? 'Late' : label;
       final statusColor = switch (displayLabel) {
         'Present' => Colors.green,
@@ -727,7 +791,7 @@ class _AttendancePageState extends State<AttendancePage> {
 
   @override
   Widget build(BuildContext context) {
-    final open = records.any((r) => r['clock_out'] == null);
+    final open = latestSession != null && latestSession!['clock_out'] == null;
     String format(dynamic date) => date == null
         ? 'In progress'
         : DateTime.tryParse(date.toString())

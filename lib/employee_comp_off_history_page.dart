@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'smarthr_error_messages.dart';
+import 'smarthr_theme.dart';
 
 class EmployeeCompOffHistoryPage extends StatefulWidget {
   const EmployeeCompOffHistoryPage({super.key});
@@ -61,15 +62,22 @@ class _EmployeeCompOffHistoryPageState extends State<EmployeeCompOffHistoryPage>
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            const SmartHrSectionHeader(
+              title: 'My Comp Off Balance',
+              subtitle: 'Track earned credits, used leave, and HR adjustments',
+              icon: Icons.event_available_outlined,
+            ),
+            const SizedBox(height: 10),
             Container(
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
-                gradient: const LinearGradient(colors: [Color(0xFF203B78), Color(0xFF426AC0)]),
+                gradient: const LinearGradient(colors: [Color(0xFF0A3168), Color(0xFF0756B8), Color(0xFF1482DB)]),
                 borderRadius: BorderRadius.circular(20),
+                boxShadow: const [BoxShadow(color: Color(0x2007479E), blurRadius: 18, offset: Offset(0, 6))],
               ),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text('Available Comp Off Balance', style: TextStyle(color: Colors.white70)),
-                const SizedBox(height: 8),
+                const Text('Available Comp Off Balance', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                const SizedBox(height: 6),
                 Text('${balance.toStringAsFixed(2)} days',
                   style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w800)),
                 const SizedBox(height: 14),
@@ -79,13 +87,16 @@ class _EmployeeCompOffHistoryPageState extends State<EmployeeCompOffHistoryPage>
                 ]),
               ]),
             ),
-            const SizedBox(height: 18),
-            const Text('Transaction history', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 8),
+            const SizedBox(height: 16),
+            const SmartHrSectionTitle(title: 'Transaction History', icon: Icons.history_rounded),
             if (loading) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
-            if (error != null) Card(child: Padding(padding: const EdgeInsets.all(14), child: Text('Unable to load history: $error'))),
+            if (error != null) Card(child: Padding(padding: const EdgeInsets.all(14), child: Text('Unable to load history: $error', style: const TextStyle(color: Colors.red)))),
             if (!loading && error == null && entries.isEmpty)
-              const Card(child: Padding(padding: EdgeInsets.all(18), child: Text('No Comp Off transactions found yet.'))),
+              const SmartHrEmptyCard(
+                icon: Icons.event_note_outlined,
+                title: 'No Comp Off transactions yet',
+                subtitle: 'Earned credits and approved Comp Off leaves appear here.',
+              ),
             ...entries.map(_entryCard),
             const SizedBox(height: 20),
             const Center(child: Text('Developed by Vignesh', style: TextStyle(fontSize: 11, color: Colors.grey))),
@@ -117,8 +128,10 @@ class _EmployeeCompOffHistoryPageState extends State<EmployeeCompOffHistoryPage>
         subtitle: Text('${entry['event_date'] ?? ''}  •  ${entry['reason'] ?? ''}\nRecorded by ${entry['actor_name'] ?? 'HR'}',
           maxLines: 3, overflow: TextOverflow.ellipsis),
         isThreeLine: true,
-        trailing: Text('${days > 0 ? '+' : ''}${days.toStringAsFixed(2)} d',
-          style: TextStyle(color: color, fontWeight: FontWeight.w800)),
+        trailing: SmartHrStatusPill(
+          '${days > 0 ? '+' : ''}${days.toStringAsFixed(2)} d',
+          color: color,
+        ),
       ),
     );
   }

@@ -10,6 +10,7 @@ import 'smarthr_error_messages.dart';
 import 'dashboard_punch_card.dart';
 import 'smarthr_notification_bell.dart';
 import 'smarthr_notification_page.dart' deferred as notif_page;
+import 'smarthr_notification_router.dart';
 import 'attendance_management_page.dart' deferred as attendance_mgmt_page;
 import 'admin_manual_correction_page.dart' deferred as manual_corr_page;
 import 'employee_profile_page.dart' deferred as profile_page;
@@ -28,15 +29,51 @@ import 'hr_comp_off_balance_overview_page.dart' deferred as comp_off_overview_pa
 import 'leave_page.dart' deferred as leave_page;
 import 'shifts_page.dart' deferred as shifts_page;
 import 'admin_users_page.dart' deferred as admin_users_page;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'attendance_page.dart' deferred as attendance_page;
 import 'smarthr_push.dart' deferred as push;
+import 'smarthr_sound.dart';
 import 'employees_page.dart' deferred as employees_page;
 
 final GlobalKey<ScaffoldMessengerState> _smarthrMessengerKey =
     GlobalKey<ScaffoldMessengerState>();
+final GlobalKey<NavigatorState> _smarthrNavigatorKey =
+    GlobalKey<NavigatorState>();
+final ValueNotifier<bool> _passwordRecoveryMode = ValueNotifier<bool>(false);
+String? _initialAuthLinkError;
+StreamSubscription<AuthState>? _recoverySub;
+
+const String _kPendingRecoveryPref = 'smarthr_pending_recovery_at';
+
+Future<void> _setPendingRecovery(bool active) async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    if (active) {
+      await prefs.setInt(
+        _kPendingRecoveryPref,
+        DateTime.now().millisecondsSinceEpoch,
+      );
+    } else {
+      await prefs.remove(_kPendingRecoveryPref);
+    }
+  } catch (_) {}
+}
+
+Future<bool> _consumeFreshPendingRecovery() async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final ts = prefs.getInt(_kPendingRecoveryPref);
+    if (ts == null) return false;
+    final ageMs = DateTime.now().millisecondsSinceEpoch - ts;
+    return ageMs >= 0 && ageMs <= const Duration(minutes: 60).inMilliseconds;
+  } catch (_) {
+    return false;
+  }
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -76,9 +113,57 @@ class _SmartHrStartupState extends State<SmartHrStartup> {
   }
   Future<void> _initialize() async {
     if (!_configured) throw StateError('Missing public configuration');
-    await Supabase.initialize(url: widget.url, publishableKey: widget.keyValue);
+    SmartHrSound.warmUp();
+
+    var hadRecoveryFlag = false;
+    if (kIsWeb) {
+      try {
+        final qp = Uri.base.queryParameters;
+        final frag = Uri.base.fragment.contains('=')
+            ? Uri.splitQueryString(Uri.base.fragment.replaceFirst(RegExp(r'^/?\??'), ''))
+            : const <String, String>{};
+        final err = qp['error_description'] ?? frag['error_description'] ?? qp['error'] ?? frag['error'];
+        if (err != null && err.trim().isNotEmpty) {
+          _initialAuthLinkError = smartHrErrorMessage('${qp['error_code'] ?? frag['error_code'] ?? ''} $err');
+        }
+        final type = qp['type'] ?? frag['type'];
+        final hasAuthError = err != null && err.trim().isNotEmpty;
+        if (type == 'recovery' || (!hasAuthError && qp.containsKey('code'))) {
+          hadRecoveryFlag = true;
+        }
+      } catch (_) {}
+    }
+
+    final pendingRecoveryBeforeInit = await _consumeFreshPendingRecovery();
+
+    await Future.wait<void>([
+      Supabase.initialize(url: widget.url, publishableKey: widget.keyValue).then<void>((_) {
+        _recoverySub?.cancel();
+        _recoverySub = Supabase.instance.client.auth.onAuthStateChange.listen(
+          (data) {
+            if (data.event == AuthChangeEvent.passwordRecovery) {
+              _passwordRecoveryMode.value = true;
+            } else if (data.event == AuthChangeEvent.signedOut) {
+              _passwordRecoveryMode.value = false;
+              unawaited(_setPendingRecovery(false));
+            }
+          },
+          onError: (Object err) {
+            _initialAuthLinkError = smartHrErrorMessage(err);
+          },
+        );
+        if ((hadRecoveryFlag || pendingRecoveryBeforeInit) &&
+            Supabase.instance.client.auth.currentSession != null) {
+          _passwordRecoveryMode.value = true;
+        }
+      }),
+      Future<void>.delayed(const Duration(milliseconds: 1600)),
+    ]);
     unawaited(
-      push.loadLibrary().then((_) => push.SmartHrPush.start(key: _smarthrMessengerKey)).catchError((_) {}),
+      push.loadLibrary().then((_) => push.SmartHrPush.start(
+        key: _smarthrMessengerKey,
+        navigatorKey: _smarthrNavigatorKey,
+      )).catchError((_) {}),
     );
   }
   @override
@@ -92,6 +177,7 @@ class _SmartHrStartupState extends State<SmartHrStartup> {
       return MaterialApp(
         debugShowCheckedModeBanner: false,
         theme: ThemeData.light(),
+        themeMode: ThemeMode.light,
         home: Scaffold(
           backgroundColor: Colors.white,
           body: SafeArea(child: Stack(children: [
@@ -159,21 +245,31 @@ class _SmartHrAppState extends State<SmartHrApp> {
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<bool>(
-      valueListenable: _employeeTheme,
-      builder: (context, employee, _) => MaterialApp(
-        title: 'SmartHr',
-        scaffoldMessengerKey: _smarthrMessengerKey,
-        debugShowCheckedModeBanner: false,
-        theme: employee ? SmartHrTheme.employee : SmartHrTheme.light,
-        builder: (context, child) => SmartHrWorkspaceBackground(employee: employee, child: child ?? const SizedBox.shrink()),
-        home: StreamBuilder<AuthState>(
-          stream: _authStream,
-          builder: (context, _) =>
-              Supabase.instance.client.auth.currentUser == null
-                  ? const LoginPage()
-                  : const DashboardPage(),
-        ),
-      ));
+      valueListenable: _passwordRecoveryMode,
+      builder: (context, recovering, _) => ValueListenableBuilder<bool>(
+          valueListenable: _employeeTheme,
+          builder: (context, employee, _) => MaterialApp(
+            title: 'SmartHr',
+            navigatorKey: _smarthrNavigatorKey,
+            scaffoldMessengerKey: _smarthrMessengerKey,
+            debugShowCheckedModeBanner: false,
+            theme: employee ? SmartHrTheme.employee : SmartHrTheme.light,
+            themeMode: ThemeMode.light,
+            builder: (context, child) => SmartHrWorkspaceBackground(employee: employee, child: child ?? const SizedBox.shrink()),
+            home: recovering
+                ? const ResetPasswordPage()
+                : StreamBuilder<AuthState>(
+                    stream: _authStream,
+                    builder: (context, snapshot) {
+                      if (snapshot.data?.event == AuthChangeEvent.passwordRecovery || _passwordRecoveryMode.value) {
+                        return const ResetPasswordPage();
+                      }
+                      return Supabase.instance.client.auth.currentUser == null
+                          ? const LoginPage()
+                          : const DashboardPage();
+                    },
+                  ),
+          )));
 }
 
 class SmartHrCopyrightFooter extends StatelessWidget {
@@ -227,9 +323,12 @@ class SmartHrAuthShell extends StatelessWidget {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Container(
               padding: const EdgeInsets.fromLTRB(28, 30, 28, 22),
-              decoration: BoxDecoration(color: Colors.white,
-                borderRadius: BorderRadius.circular(28),
-                boxShadow: const [BoxShadow(color: Color(0x55031838), blurRadius: 48, offset: Offset(0, 18))]),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(color: const Color(0xFFD6E3F5)),
+                boxShadow: const [BoxShadow(color: Color(0x45031838), blurRadius: 42, offset: Offset(0, 16))],
+              ),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 Center(child: Image.asset('assets/images/smarthr_logo.png',
                   width: 210, height: 74, cacheWidth: 480, fit: BoxFit.contain,
@@ -267,6 +366,14 @@ class _LoginPageState extends State<LoginPage> {
   bool hidePassword = true;
   String? error;
   @override
+  void initState() {
+    super.initState();
+    if (_initialAuthLinkError != null) {
+      error = _initialAuthLinkError;
+      _initialAuthLinkError = null;
+    }
+  }
+  @override
   void dispose() {
     email.dispose();
     password.dispose();
@@ -279,6 +386,7 @@ class _LoginPageState extends State<LoginPage> {
       error = null;
     });
     try {
+      await _setPendingRecovery(false);
       await Supabase.instance.client.auth.signInWithPassword(
           email: email.text.trim(), password: password.text);
       TextInput.finishAutofillContext();
@@ -477,27 +585,104 @@ class ForgotPasswordPage extends StatefulWidget {
 
 class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
   final email = TextEditingController();
+  final recoveryCode = TextEditingController();
   bool busy = false;
+  bool sent = false;
+  bool showOtpEntry = false;
+  bool isError = false;
   String? message;
   @override
-  void dispose() { email.dispose(); super.dispose(); }
+  void dispose() {
+    email.dispose();
+    recoveryCode.dispose();
+    super.dispose();
+  }
 
   Future<void> sendReset() async {
-    if (!email.text.trim().contains('@')) {
-      setState(() => message = 'Enter a valid email address.');
+    final target = email.text.trim();
+    if (!target.contains('@')) {
+      setState(() { isError = true; message = 'Enter a valid email address.'; });
       return;
     }
-    setState(() { busy = true; message = null; });
+    setState(() { busy = true; message = null; isError = false; });
     try {
-      await Supabase.instance.client.auth.resetPasswordForEmail(email.text.trim());
+      await _setPendingRecovery(true);
+      final redirect = kIsWeb
+          ? Uri.base.resolve('.').toString()
+          : 'in.smarthr.app://reset-callback';
+      await Supabase.instance.client.auth.resetPasswordForEmail(
+        target,
+        redirectTo: redirect,
+      );
       if (mounted) {
-        setState(() => message =
-        'If this email is registered, a password reset email will be sent.');
+        recoveryCode.clear();
+        setState(() {
+          sent = true;
+          showOtpEntry = true;
+          isError = false;
+          message =
+              'Reset code sent to $target. Check your inbox or spam folder and enter the 6–8 digit code below.';
+        });
       }
     } on AuthException catch (e) {
-      if (mounted) setState(() => message = smartHrErrorMessage(e));
+      var friendly = smartHrErrorMessage(e);
+      if (friendly.startsWith('Something went wrong')) {
+        final code = (e.statusCode ?? '').trim();
+        friendly =
+            'Email reset request failed${code.isNotEmpty ? ' (HTTP $code)' : ''}. Check Supabase Custom SMTP settings and Auth Logs.';
+      }
+      if (mounted) setState(() { isError = true; message = friendly; });
     } catch (_) {
-      if (mounted) setState(() => message = 'Could not send reset email. Try again.');
+      if (mounted) setState(() { isError = true; message = 'Could not send reset email. Try again.'; });
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> verifyRecoveryCode() async {
+    final target = email.text.trim();
+    final code = recoveryCode.text.replaceAll(RegExp(r'[\s-]+'), '');
+    if (!target.contains('@') || !RegExp(r'^\d{6,10}$').hasMatch(code)) {
+      setState(() {
+        isError = true;
+        message = 'Enter your email and the 6–8 digit reset code from your email.';
+      });
+      return;
+    }
+    setState(() { busy = true; message = null; isError = false; });
+    try {
+      final res = await Supabase.instance.client.auth.verifyOTP(
+        email: target,
+        token: code,
+        type: OtpType.recovery,
+      );
+      if (res.session == null) {
+        throw const AuthException('Could not verify recovery code.');
+      }
+      await _setPendingRecovery(true);
+      _passwordRecoveryMode.value = true;
+      if (mounted && Navigator.canPop(context)) {
+        Navigator.pop(context);
+      }
+    } on AuthException catch (e) {
+      var friendly = smartHrErrorMessage(e);
+      final raw = e.toString().toLowerCase();
+      if (friendly.startsWith('Something went wrong') ||
+          friendly.startsWith('You do not have permission') ||
+          raw.contains('403') ||
+          raw.contains('otp') ||
+          raw.contains('token')) {
+        friendly =
+            'Invalid, already used, or expired reset code. Request a fresh code and enter the newest code without clicking any email link.';
+      }
+      if (mounted) setState(() { isError = true; message = friendly; });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          isError = true;
+          message = 'Invalid or expired reset code. Request a new code and try again.';
+        });
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -505,17 +690,178 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
 
   @override
   Widget build(BuildContext context) => SmartHrAuthShell(
-    title: 'Reset your password', subtitle: 'Enter your work email to receive a reset link',
+    title: 'Reset your password',
+    subtitle: 'Reset using an email verification code (works on mobile & web)',
     children: [
       TextField(controller: email, keyboardType: TextInputType.emailAddress,
-        textInputAction: TextInputAction.done, onSubmitted: (_) { if (!busy) sendReset(); },
+        textInputAction: showOtpEntry ? TextInputAction.next : TextInputAction.done,
+        onSubmitted: (_) { if (!busy && !showOtpEntry) sendReset(); },
         decoration: const InputDecoration(labelText: 'Work email', prefixIcon: Icon(Icons.mail_outline_rounded), border: OutlineInputBorder())),
-      if (message != null) Padding(padding: const EdgeInsets.symmetric(vertical: 14), child: Text(message!)),
-      const SizedBox(height: 20),
-      SizedBox(height: 48, child: FilledButton.icon(onPressed: busy ? null : sendReset,
-        icon: const Icon(Icons.send_rounded), label: Text(busy ? 'Sending...' : 'Send reset link'))),
-      const SizedBox(height: 12),
+      if (showOtpEntry) ...[
+        const SizedBox(height: 12),
+        TextField(
+          controller: recoveryCode,
+          keyboardType: TextInputType.number,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) { if (!busy) verifyRecoveryCode(); },
+          decoration: const InputDecoration(
+            labelText: 'Reset code (6–8 digits)',
+            helperText: 'Enter the 6 or 8 digit code shown in your email',
+            prefixIcon: Icon(Icons.pin_outlined),
+            border: OutlineInputBorder(),
+          ),
+        ),
+      ],
+      if (message != null)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          child: Text(
+            message!,
+            style: TextStyle(color: isError ? Theme.of(context).colorScheme.error : const Color(0xFF14803C)),
+          ),
+        ),
+      const SizedBox(height: 16),
+      SizedBox(height: 48, child: FilledButton.icon(
+        onPressed: busy ? null : (showOtpEntry ? verifyRecoveryCode : sendReset),
+        icon: Icon(showOtpEntry ? Icons.verified_outlined : Icons.send_rounded),
+        label: Text(busy ? 'Please wait...' : (showOtpEntry ? 'Verify code & reset' : 'Send reset code')),
+      )),
+      const SizedBox(height: 10),
+      SizedBox(
+        height: 44,
+        child: OutlinedButton.icon(
+          onPressed: busy
+              ? null
+              : () {
+                  if (showOtpEntry) {
+                    sendReset();
+                  } else {
+                    setState(() { showOtpEntry = true; message = null; });
+                  }
+                },
+          icon: Icon(showOtpEntry ? Icons.refresh_rounded : Icons.pin_outlined, size: 18),
+          label: Text(showOtpEntry ? 'Resend reset code' : 'Already have a code? Enter code'),
+        ),
+      ),
+      const SizedBox(height: 6),
       TextButton(onPressed: () => Navigator.pop(context), child: const Text('Back to sign in')),
+    ],
+  );
+}
+
+class ResetPasswordPage extends StatefulWidget {
+  const ResetPasswordPage({super.key});
+  @override
+  State<ResetPasswordPage> createState() => _ResetPasswordPageState();
+}
+
+class _ResetPasswordPageState extends State<ResetPasswordPage> {
+  final password = TextEditingController();
+  final confirm = TextEditingController();
+  bool hidePassword = true;
+  bool hideConfirm = true;
+  bool busy = false;
+  String? error;
+
+  @override
+  void dispose() {
+    password.dispose();
+    confirm.dispose();
+    super.dispose();
+  }
+
+  Future<void> _updatePassword() async {
+    final next = password.text;
+    if (next.length < 8) {
+      setState(() => error = 'Password must be at least 8 characters.');
+      return;
+    }
+    if (next != confirm.text) {
+      setState(() => error = 'Passwords do not match.');
+      return;
+    }
+    setState(() { busy = true; error = null; });
+    try {
+      await Supabase.instance.client.auth.updateUser(UserAttributes(password: next));
+      await _setPendingRecovery(false);
+      _passwordRecoveryMode.value = false;
+      _smarthrMessengerKey.currentState?.showSnackBar(
+        const SnackBar(content: Text('Password updated successfully.')),
+      );
+    } on AuthException catch (e) {
+      if (mounted) setState(() => error = smartHrErrorMessage(e));
+    } catch (_) {
+      if (mounted) setState(() => error = 'Unable to reset password. Request a new reset link and try again.');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _cancelRecovery() async {
+    await _setPendingRecovery(false);
+    _passwordRecoveryMode.value = false;
+    try {
+      await Supabase.instance.client.auth.signOut();
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) => SmartHrAuthShell(
+    title: 'Set new password',
+    subtitle: 'Enter a new password for your SmartHr account',
+    children: [
+      TextField(
+        controller: password,
+        obscureText: hidePassword,
+        textInputAction: TextInputAction.next,
+        onSubmitted: (_) => FocusScope.of(context).nextFocus(),
+        decoration: InputDecoration(
+          labelText: 'New password (8+ characters)',
+          prefixIcon: const Icon(Icons.lock_outline_rounded),
+          border: const OutlineInputBorder(),
+          suffixIcon: IconButton(
+            tooltip: hidePassword ? 'Show password' : 'Hide password',
+            onPressed: () => setState(() => hidePassword = !hidePassword),
+            icon: Icon(hidePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+          ),
+        ),
+      ),
+      const SizedBox(height: 14),
+      TextField(
+        controller: confirm,
+        obscureText: hideConfirm,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (_) { if (!busy) _updatePassword(); },
+        decoration: InputDecoration(
+          labelText: 'Confirm new password',
+          prefixIcon: const Icon(Icons.verified_user_outlined),
+          border: const OutlineInputBorder(),
+          suffixIcon: IconButton(
+            tooltip: hideConfirm ? 'Show password' : 'Hide password',
+            onPressed: () => setState(() => hideConfirm = !hideConfirm),
+            icon: Icon(hideConfirm ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+          ),
+        ),
+      ),
+      if (error != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+        ),
+      const SizedBox(height: 20),
+      SizedBox(
+        height: 48,
+        child: FilledButton.icon(
+          onPressed: busy ? null : _updatePassword,
+          icon: const Icon(Icons.lock_reset_rounded),
+          label: Text(busy ? 'Updating...' : 'Save new password'),
+        ),
+      ),
+      const SizedBox(height: 10),
+      TextButton(
+        onPressed: busy ? null : _cancelRecovery,
+        child: const Text('Cancel & back to sign in'),
+      ),
     ],
   );
 }
@@ -553,6 +899,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
   @override
   void initState() {
     super.initState();
+    SmartHrNotificationRouter.focusDashboard = _focusDashboardPunch;
     WidgetsBinding.instance.addObserver(this);
     load();
     _liveTimer = Timer.periodic(const Duration(seconds: 60), (_) {
@@ -568,9 +915,20 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
 
   @override
   void dispose() {
+    if (SmartHrNotificationRouter.focusDashboard == _focusDashboardPunch) {
+      SmartHrNotificationRouter.focusDashboard = null;
+    }
     WidgetsBinding.instance.removeObserver(this);
     _liveTimer?.cancel();
     super.dispose();
+  }
+
+  void _focusDashboardPunch() {
+    if (!mounted) return;
+    setState(() {
+      selected = 'Dashboard';
+      punchRefresh++;
+    });
   }
 
   @override
@@ -663,7 +1021,15 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
       final today = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
 
       final openSessionsFuture = client.from('attendance_sessions')
-          .select('id').isFilter('clock_out', null).count(CountOption.exact);
+          .select('user_id')
+          .isFilter('clock_out', null)
+          .gte('clock_in', dayStart.subtract(const Duration(hours: 18)).toUtc().toIso8601String())
+          .limit(2000)
+          .then<Set<String>?>((rows) => rows
+              .map((r) => r['user_id']?.toString())
+              .whereType<String>()
+              .toSet())
+          .catchError((_) => null);
       final pendingFuture = role == 'super_admin'
           ? client.from('profiles').select('id').eq('status', 'pending').count(CountOption.exact)
               .then<int?>((v) => v.count)
@@ -792,7 +1158,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
         loadActiveProfiles(),
         loadTodayAssignments(),
       ]);
-      final openSessions = topResults[0] as PostgrestResponse;
+      final openSessionIds = topResults[0] as Set<String>?;
       final pending = topResults[1] as int?;
       final punchedIds = topResults[2] as Set<String>?;
       final leaveIds = topResults[3] as Set<String>?;
@@ -811,6 +1177,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
       if (!mounted || seq != _statsSeq) return;
       final activePunched = punchedIds?.intersection(activeSet);
       final activeLeaves = leaveIds?.intersection(activeSet);
+      final activeOpenSessions = openSessionIds?.intersection(activeSet);
       setState(() {
         punchedInToday = activePunched?.length;
         approvedLeaveToday = activeLeaves?.length;
@@ -818,7 +1185,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
         scheduledToday = shiftSummary.scheduled;
         attendanceSummaryError = summaryParts.isEmpty ? null : summaryParts.join(' ');
         activeEmployees = activeSet.length;
-        clockedInNow = openSessions.count;
+        clockedInNow = activeOpenSessions?.length;
         pendingAccounts = pending;
       });
     } catch (_) {
@@ -994,15 +1361,15 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                             : m == 'Timesheets'
                                 ? () => _openDeferred(timesheets_page.loadLibrary, () => timesheets_page.TimesheetsPage(), reloadStats: false)
                                 : m == 'Holidays'
-                                    ? () => _openDeferred(holidays_page.loadLibrary, () => holidays_page.HolidaysPage(canManage: canManage('Holidays')))
+                                    ? () => _openDeferred(holidays_page.loadLibrary, () => holidays_page.HolidaysPage(canManage: canManage('Holidays')), reloadPunch: true)
                                     : m == 'Shifts'
-                                        ? () => _openDeferred(shifts_page.loadLibrary, () => shifts_page.ShiftsPage(canManage: canManage('Shifts')))
+                                        ? () => _openDeferred(shifts_page.loadLibrary, () => shifts_page.ShiftsPage(canManage: canManage('Shifts')), reloadPunch: true)
                                         : m == 'Payroll' && canManage('Payroll')
                                             ? () => _openDeferred(payroll_page.loadLibrary, () => payroll_page.PayrollPage(admin: true, canDistributeSalary: role == 'super_admin'), reloadStats: false)
                                             : m == 'Payslips'
                                                 ? () => _openDeferred(payroll_page.loadLibrary, () => payroll_page.PayrollPage(admin: false, canDistributeSalary: false), reloadStats: false)
                                                 : m == 'Employees' && canManage('Employees')
-                                                    ? () => _openDeferred(employees_page.loadLibrary, () => employees_page.EmployeesPage(canManageHrLetters: canManage('HR Letters'), canManageReports: canManage('Reports')))
+                                                    ? () => _openDeferred(employees_page.loadLibrary, () => employees_page.EmployeesPage(canManageHrLetters: canManage('HR Letters'), canManageReports: canManage('Reports')), reloadPunch: true)
                                                     : null;
     if (action != null) {
       action();
@@ -1014,52 +1381,80 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
   }
 
   Widget statCard(String label, String value, IconData icon, Color color) {
-    final end = Color.lerp(color, const Color(0xFF071C3A), .19)!;
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 480),
+      duration: const Duration(milliseconds: 420),
       curve: Curves.easeOutCubic,
       builder: (context, progress, child) => Opacity(
         opacity: progress,
         child: Transform.translate(offset: Offset(0, 10 * (1 - progress)), child: child),
       ),
       child: Container(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(12),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft, end: Alignment.bottomRight,
-          colors: [color, end],
-        ),
-        boxShadow: [BoxShadow(
-          color: color.withValues(alpha: .18),
-          blurRadius: 14, offset: const Offset(0, 6),
-        )],
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      child: Row(children: [
-        Container(
-          width: 32, height: 32,
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: .18),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(icon, color: Colors.white, size: 18),
-        ),
-        const SizedBox(width: 8),
-        Expanded(child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(label, maxLines: 2, overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Colors.white, fontSize: 11,
-                fontWeight: FontWeight.w600)),
-            const SizedBox(height: 3),
-            Text(value, style: const TextStyle(color: Colors.white,
-              fontSize: 21, fontWeight: FontWeight.w800)),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: const Color(0xFFDCE7F5)),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x0D0F294A),
+              blurRadius: 12,
+              offset: Offset(0, 4),
+            ),
           ],
-        )),
-      ]),
-    ));
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(16),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            decoration: BoxDecoration(
+              border: Border(left: BorderSide(color: color, width: 4)),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        value,
+                        style: const TextStyle(
+                          color: SmartHrTheme.ink,
+                          fontSize: 23,
+                          fontWeight: FontWeight.w800,
+                          height: 1.1,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        label,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Color(0xFF60758F),
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: .11),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Icon(icon, color: color, size: 20),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -1115,6 +1510,10 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
               canHelpdesk: canManageModule(role, customModules, 'Helpdesk'),
               canAnnouncements: canManageModule(role, customModules, 'Announcements & Events'),
               canAttendance: canManageModule(role, customModules, 'Attendance Management'),
+              canLeave: canManageModule(role, customModules, 'Leave'),
+              canOvertime: canManageModule(role, customModules, 'OT'),
+              canCompOff: canManageModule(role, customModules, 'Comp Off'),
+              onOpenDashboard: _focusDashboardPunch,
               refreshTick: bellRefresh,
             ),
           if (active && showApprovals)
@@ -1292,8 +1691,22 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                       const SizedBox(width: 10),
                       Expanded(child: Text('Organization overview',
                         style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800))),
-                      Text('LIVE', style: TextStyle(color: Color(0xFF0B906B),
-                        fontSize: 11, fontWeight: FontWeight.w800)),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFDCFCE7),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: const Color(0xFFBBF7D0)),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            CircleAvatar(radius: 3.5, backgroundColor: Color(0xFF16A34A)),
+                            SizedBox(width: 6),
+                            Text('LIVE', style: TextStyle(color: Color(0xFF15803D), fontSize: 11, fontWeight: FontWeight.w800)),
+                          ],
+                        ),
+                      ),
                     ]),
                     const SizedBox(height: 8),
                     if (showOrgOverview) ...[
@@ -1424,6 +1837,10 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                               canHelpdesk: canManageModule(role, customModules, 'Helpdesk'),
                               canAnnouncements: canManageModule(role, customModules, 'Announcements & Events'),
                               canAttendance: canManageModule(role, customModules, 'Attendance Management'),
+                              canLeave: canManageModule(role, customModules, 'Leave'),
+                              canOvertime: canManageModule(role, customModules, 'OT'),
+                              canCompOff: canManageModule(role, customModules, 'Comp Off'),
+                              onOpenDashboard: _focusDashboardPunch,
                             ),
                             reloadStats: false,
                           ),

@@ -4,6 +4,7 @@ import 'smarthr_excel_style.dart';
 import 'employee_code_lookup.dart';
 import 'smarthr_keyboard_field.dart';
 import 'smarthr_error_messages.dart';
+import 'smarthr_theme.dart';
 import 'smarthr_pdf_style.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -30,8 +31,9 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
   final Map<String, List<Map<String,dynamic>>> employeeSessions = {};
   final Map<String, List<Map<String,dynamic>>> employeeShifts = {};
   SmartHrScheduleContext? scheduleContext;
-  // Approved leave per employee: {start, end, paid}. Paid leave keeps its own status.
+  // Approved leave per employee: {start, end, paid}. All approved leaves show as On leave.
   final Map<String, List<Map<String,dynamic>>> employeeLeaves = {};
+  final Map<String, Set<String>> employeeOvertimeDates = {};
   bool loading = false;
   bool exporting = false;
   String? error;
@@ -120,8 +122,8 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
       if (starts.isEmpty) continue;
       assessed++;
       if (starts.first.isAfter(start.add(Duration(minutes: grace)))) late++;
-      // An open session is not counted as early-out.
-      if (matched.every((r) => r['clock_out'] != null) && ends.isNotEmpty && ends.last.isBefore(end)) early++;
+      // Count early-out only when punch-out was actually recorded.
+      if (ends.isNotEmpty && ends.last.isBefore(end)) early++;
     }
     return {'late': late, 'early': early, 'assessed': assessed};
   }
@@ -199,16 +201,26 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
             final id = session['user_id'].toString();
             sessionDetails.putIfAbsent(id, () => []).add(Map<String,dynamic>.from(session));
             final entry = counts.putIfAbsent(id, () => <String,dynamic>{
-              'days': <String>{}, 'sessions': 0, 'open': 0,
+              'days': <String>{}, 'sessions': 0, 'openDays': <String>{}, 'completedDays': <String>{},
             });
             final dt = DateTime.tryParse(session['clock_in'].toString())?.toLocal();
-            if (dt != null) {
-              (entry['days'] as Set<String>).add('${dt.year}-${dt.month}-${dt.day}');
+            final dayKey = dt == null ? null : '${dt.year}-${dt.month}-${dt.day}';
+            if (dayKey != null) {
+              (entry['days'] as Set<String>).add(dayKey);
+              if (session['clock_out'] == null) {
+                (entry['openDays'] as Set<String>).add(dayKey);
+              } else {
+                (entry['completedDays'] as Set<String>).add(dayKey);
+              }
             }
             entry['sessions'] = (entry['sessions'] as int) + 1;
-            if (session['clock_out'] == null) entry['open'] = (entry['open'] as int) + 1;
           }
           if (batch.length < 500) break;
+        }
+        for (final entry in counts.values) {
+          final openDays = entry['openDays'] as Set<String>;
+          final completedDays = entry['completedDays'] as Set<String>;
+          entry['open'] = openDays.difference(completedDays).length;
         }
         return (sessionDetails: sessionDetails, counts: counts);
       }();
@@ -241,8 +253,12 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
         final leaveDetails = <String, List<Map<String,dynamic>>>{};
         try {
           final paidTypes = <String>{};
-          final policies = await client.from('leave_type_policy').select('leave_type,is_paid');
-          for (final p in policies) { if (p['is_paid'] == true) paidTypes.add(p['leave_type'].toString()); }
+          try {
+            final policies = await client.from('leave_type_policy').select('leave_type,is_paid');
+            for (final p in policies) {
+              if (p['is_paid'] == true) paidTypes.add(p['leave_type'].toString());
+            }
+          } catch (_) {}
           for (var offset = 0; ; offset += 500) {
             final batch = await client.from('leave_requests').select('employee_id,leave_type,start_date,end_date')
                 .eq('status', 'approved').lte('start_date', dateKey(lastDay)).gte('end_date', dateKey(firstDay))
@@ -258,6 +274,31 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
         return leaveDetails;
       }();
 
+      final overtimeFuture = () async {
+        final otDates = <String, Set<String>>{};
+        try {
+          for (var offset = 0; ; offset += 500) {
+            final batch = await client
+                .from('overtime_requests')
+                .select('employee_id,work_date')
+                .eq('status', 'approved')
+                .gte('work_date', dateKey(firstDay))
+                .lte('work_date', dateKey(lastDay))
+                .order('work_date')
+                .range(offset, offset + 499);
+            for (final r in batch) {
+              final eid = r['employee_id']?.toString();
+              final wdate = r['work_date']?.toString().split('T').first;
+              if (eid != null && wdate != null && wdate.isNotEmpty) {
+                otDates.putIfAbsent(eid, () => <String>{}).add(wdate);
+              }
+            }
+            if (batch.length < 500) break;
+          }
+        } catch (_) {}
+        return otDates;
+      }();
+
       final settled = await Future.wait<dynamic>([
         profilesFuture,
         client.from('branches').select('id,name').order('name'),
@@ -266,6 +307,7 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
         sessionsFuture,
         shiftsFuture,
         leavesFuture,
+        overtimeFuture,
       ]);
       if (!mounted || seq != _loadSeq) return;
 
@@ -276,6 +318,7 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
       final sessData = settled[4] as ({Map<String, List<Map<String,dynamic>>> sessionDetails, Map<String, Map<String, dynamic>> counts});
       final shiftData = settled[5] as ({Map<String, List<Map<String,dynamic>>> shiftDetails, SmartHrScheduleContext schedule});
       final leaveDetails = settled[6] as Map<String, List<Map<String,dynamic>>>;
+      final otDetails = settled[7] as Map<String, Set<String>>;
 
       final rows = employees.map((person) {
         final pid = person['id'].toString();
@@ -299,6 +342,7 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
         employeeSessions..clear()..addAll(sessData.sessionDetails);
         employeeShifts..clear()..addAll(shiftData.shiftDetails);
         employeeLeaves..clear()..addAll(leaveDetails);
+        employeeOvertimeDates..clear()..addAll(otDetails);
         scheduleContext = shiftData.schedule;
         report = rows;
         branches = branchList;
@@ -329,11 +373,12 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
       final time = DateTime.tryParse(r['clock_in']?.toString() ?? '')?.toLocal();
       return time != null && dateKey(time) == key;
     });
-    if (punched) return 'Present';
-    final onPaidLeave = (employeeLeaves[id] ?? const <Map<String,dynamic>>[]).any((l) =>
-        l['paid'] == true && !date.isBefore(l['start'] as DateTime) && !date.isAfter(l['end'] as DateTime));
-    if (onPaidLeave) return 'On leave';
-    if (assigned) return 'Absent'; // approved unpaid leave stays an absence (LOP)
+    final hasApprovedOt = employeeOvertimeDates[id]?.contains(key) ?? false;
+    if (punched || hasApprovedOt) return 'Present';
+    final onApprovedLeave = (employeeLeaves[id] ?? const <Map<String,dynamic>>[]).any((l) =>
+        !date.isBefore(l['start'] as DateTime) && !date.isAfter(l['end'] as DateTime));
+    if (onApprovedLeave) return 'On leave';
+    if (assigned) return 'Absent';
     if (scheduleContext?.isWeeklyOff(id, date) ?? false) return 'Weekly off';
     if (scheduleContext?.isHoliday(id, date) ?? false) return 'Holiday';
     return 'Not scheduled';
@@ -392,7 +437,7 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
       margin: const pw.EdgeInsets.all(24),
       header: (_) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
         SmartHrPdfStyle.header('Date-wise Attendance Report'),
-        pw.Text('Period: ${dateKey(selectedReportDate ?? periodStart)} to ${dateKey(selectedReportDate ?? periodEnd)} | Status: $dayStatusFilter'),
+        pw.Text(SmartHrPdfStyle.safe('Period: ${dateKey(selectedReportDate ?? periodStart)} to ${dateKey(selectedReportDate ?? periodEnd)} | Status: $dayStatusFilter')),
         pw.SizedBox(height: 8),
       ]),
       footer: SmartHrPdfStyle.footer,
@@ -504,7 +549,7 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
       header: (_) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
         SmartHrPdfStyle.header('Monthly Attendance Summary'),
         pw.SizedBox(height: 4),
-        pw.Text('Period: $rangeLabel | Employees: ${selected.length}'),
+        pw.Text(SmartHrPdfStyle.safe('Period: $rangeLabel | Employees: ${selected.length}')),
         pw.SizedBox(height: 10),
       ]),
       footer: SmartHrPdfStyle.footer,
@@ -598,25 +643,59 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
     final noteController = TextEditingController();
     final note = await showDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(decision == 'approved' ? 'Approve exception' : 'Reject exception'),
-        content: SmartHrKeyboardField(
-          controller: noteController,
-          autofocus: true,
-          maxLines: 3,
-          maxLength: 500,
-          decoration: const InputDecoration(
-            labelText: 'HR review note (required)',
-            border: OutlineInputBorder(),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, updateDialog) => AlertDialog(
+          title: SmartHrDialogHeader(
+            icon: decision == 'approved'
+                ? Icons.check_circle_outline_rounded
+                : Icons.cancel_outlined,
+            accent: decision == 'approved'
+                ? const Color(0xFF087F69)
+                : Colors.red.shade700,
+            title: decision == 'approved' ? 'Approve Exception' : 'Reject Exception',
+            subtitle: 'Work date: $workDate',
           ),
+          content: SmartHrDialogWidth(
+            maxWidth: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SmartHrKeyboardField(
+                  controller: noteController,
+                  autofocus: true,
+                  maxLines: 3,
+                  maxLength: 500,
+                  onChanged: (_) => updateDialog(() {}),
+                  decoration: InputDecoration(
+                    labelText: 'HR review note *',
+                    helperText: 'Minimum 5 characters required',
+                    errorText: noteController.text.trim().isNotEmpty && noteController.text.trim().length < 5
+                        ? 'Enter at least 5 characters'
+                        : null,
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                const SmartHrDialogNotice(
+                  text: 'Review notes are audit-logged and do not alter punch timestamps.',
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            OutlinedButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+            FilledButton.icon(
+              icon: Icon(decision == 'approved' ? Icons.check_rounded : Icons.close_rounded, size: 18),
+              style: decision == 'approved'
+                  ? FilledButton.styleFrom(backgroundColor: const Color(0xFF087F69))
+                  : FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+              onPressed: noteController.text.trim().length < 5
+                  ? null
+                  : () => Navigator.pop(dialogContext, noteController.text.trim()),
+              label: const Text('Confirm'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
-          FilledButton(onPressed: () {
-            if (noteController.text.trim().length < 5) return;
-            Navigator.pop(dialogContext, noteController.text.trim());
-          }, child: const Text('Confirm')),
-        ],
       ),
     );
     smarthrDisposeLater([noteController]);
@@ -686,7 +765,11 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
                 'smarthr_exception_audit_${safeEmployeeCodeFilename(employeeCode)}.csv');
           }
           return AlertDialog(
-            title: Text('Review audit history – ${employee['name']}'),
+            title: SmartHrDialogHeader(
+              icon: Icons.history_rounded,
+              title: 'Review Audit History',
+              subtitle: '${employee['name']}',
+            ),
             content: SizedBox(width: 650, height: 490, child: Column(children: [
               Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
                 DropdownButton<String>(value: decisionFilter, items: const [
@@ -781,8 +864,7 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
       final ends = matched.map((r) => DateTime.tryParse(r['clock_out']?.toString() ?? '')?.toLocal())
           .whereType<DateTime>().toList()..sort();
       final late = starts.isNotEmpty && starts.first.isAfter(start.add(Duration(minutes: grace)));
-      final early = starts.isNotEmpty && matched.every((r) => r['clock_out'] != null)
-          && ends.isNotEmpty && ends.last.isBefore(end);
+      final early = starts.isNotEmpty && ends.isNotEmpty && ends.last.isBefore(end);
       String fmt(DateTime? d) => d == null ? '—' : d.toString().substring(0, 16);
       final workDate = shift['work_date']?.toString() ?? '';
       final review = reviews[workDate];
@@ -791,7 +873,7 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
         leading: Icon(starts.isEmpty ? Icons.help_outline : late || early ? Icons.warning_amber_outlined : Icons.check_circle_outline),
         title: Text('Shift: ${fmt(start)} – ${fmt(end)}'),
         subtitle: Text('First in: ${starts.isEmpty ? 'No punch' : fmt(starts.first)}  |  Last out: ${ends.isEmpty ? '—' : fmt(ends.last)}\n'
-            'Grace: $grace min  •  ${starts.isEmpty ? 'Not assessed' : '${late ? 'Late' : 'On-time in'} / ${early ? 'Early out' : matched.any((r) => r['clock_out'] == null) ? 'Open session' : 'No early out'}'}'
+            'Grace: $grace min  •  ${starts.isEmpty ? 'Not assessed' : '${late ? 'Late' : 'On-time in'} / ${early ? 'Early out' : ends.isEmpty ? 'Open session' : 'No early out'}'}'
             '${review == null ? '' : '\nHR review: ${review['decision']} • ${review['note']}'}'),
         trailing: (late || early) ? PopupMenuButton<String>(
           tooltip: 'HR exception decision',
@@ -808,16 +890,20 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
       ));
     }
     showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
-      title: Text('Shift review – ${employee['name']}'),
+      title: SmartHrDialogHeader(
+        icon: Icons.schedule_rounded,
+        title: 'Shift Review',
+        subtitle: '${employee['name']}',
+      ),
       content: SizedBox(width: 600, height: 440, child: details.isEmpty
           ? const Center(child: Text('No assigned shifts with valid times in this period'))
           : ListView(children: details)),
       actions: [
-        TextButton.icon(onPressed: () {
+        OutlinedButton.icon(onPressed: () {
           Navigator.pop(dialogContext);
           showExceptionHistory(employee);
-        }, icon: const Icon(Icons.history), label: const Text('Review history')),
-        TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Close')),
+        }, icon: const Icon(Icons.history, size: 18), label: const Text('Review history')),
+        FilledButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Close')),
       ],
     ));
   }
@@ -841,7 +927,11 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
   void showEmployeeDetails(Map<String,dynamic> employee) {
     final sessions = employeeSessions[employee['id'].toString()] ?? [];
     showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
-      title: Text('Attendance – ${employee['name']}'),
+      title: SmartHrDialogHeader(
+        icon: Icons.access_time_rounded,
+        title: 'Attendance Sessions',
+        subtitle: '${employee['name']}',
+      ),
       content: SizedBox(width: 480, height: 380, child: sessions.isEmpty
           ? const Center(child: Text('No punch sessions in this date range'))
           : ListView.builder(itemCount: sessions.length, itemBuilder: (_, i) {
@@ -854,7 +944,7 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
                 subtitle: Text(end == null ? 'Open session (excluded from work time)' : 'Clock out: ${end.toString().substring(0,16)} • Worked: ${start == null || end.isBefore(start) ? 'Invalid time' : formatWorkTime(end.difference(start))}'),
               );
             })),
-      actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Close'))],
+      actions: [FilledButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Close'))],
     ));
   }
 
@@ -882,39 +972,55 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
     final hasDayRows = !loading && error == null && dayWiseRows.isNotEmpty;
     return Scaffold(
     appBar: AppBar(title: const Text('HR Monthly Attendance'), actions: [IconButton(tooltip: 'Exception dashboard', icon: const Icon(Icons.fact_check_outlined), onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HrExceptionDashboardPage())))]),
-    body: ListView(padding: const EdgeInsets.all(12), children: [
-      Wrap(spacing: 4, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-        IconButton(tooltip: 'Previous month', onPressed: loading ? null : () { setState(() { customRange = null; selectedReportDate = null; dayStatusFilter = 'all'; month = DateTime(month.year,month.month-1); }); load(); }, icon: const Icon(Icons.chevron_left)),
-        Text(customRange == null ? '${month.year}-${month.month.toString().padLeft(2,'0')}' : '${customRange!.start.day}/${customRange!.start.month}/${customRange!.start.year} – ${customRange!.end.day}/${customRange!.end.month}/${customRange!.end.year}'),
-        IconButton(tooltip: 'Select date range', onPressed: loading ? null : selectDateRange, icon: const Icon(Icons.date_range)),
-        IconButton(tooltip: 'Next month', onPressed: loading ? null : () { setState(() { customRange = null; selectedReportDate = null; dayStatusFilter = 'all'; month = DateTime(month.year,month.month+1); }); load(); }, icon: const Icon(Icons.chevron_right)),
-        IconButton(tooltip: 'Refresh report', onPressed: loading ? null : load, icon: const Icon(Icons.refresh)),
-        if (exporting) const SizedBox(width: 22, height: 22,
-          child: CircularProgressIndicator(strokeWidth: 2)),
-        IconButton(tooltip: 'Export PDF',
-          onPressed: loading || exporting || error != null || visible.isEmpty
-            ? null : () => runExport('PDF', exportPdf),
-          icon: const Icon(Icons.picture_as_pdf_outlined)),
-        IconButton(tooltip: 'Export CSV',
-          onPressed: loading || exporting || error != null || visible.isEmpty
-            ? null : () => runExport('CSV', export),
-          icon: const Icon(Icons.download)),
-        IconButton(tooltip: 'Export Excel XLSX',
-          onPressed: loading || exporting || error != null || visible.isEmpty
-            ? null : () => runExport('Excel', exportXlsx),
-          icon: const Icon(Icons.grid_on_outlined)),
-      ]),
-      SmartHrKeyboardField(controller: searchController, decoration: InputDecoration(labelText: 'Search employee',prefixIcon: const Icon(Icons.search), suffixIcon: search.isEmpty ? null : IconButton(tooltip: 'Clear search', onPressed: () { searchController.clear(); setState(() => search = ''); }, icon: const Icon(Icons.close))),
-        onChanged: (value) => setState(() => search = value)),
-      const SizedBox(height: 8),
-      Row(children: [
-        Expanded(child: unitFilter('Branch', branches, branchFilter,
-          (v) => setState(() => branchFilter = v ?? 'all'))),
-        const SizedBox(width: 8),
-        Expanded(child: unitFilter('Department', departments, departmentFilter,
-          (v) => setState(() => departmentFilter = v ?? 'all'))),
-      ]),
+    body: ListView(padding: const EdgeInsets.all(16), children: [
+      const SmartHrSectionHeader(
+        title: 'Monthly Attendance Report',
+        subtitle: 'Analyze employee presence, leave, holidays, and punctuality across the period',
+        icon: Icons.calendar_view_month_rounded,
+      ),
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                IconButton(tooltip: 'Previous month', onPressed: loading ? null : () { setState(() { customRange = null; selectedReportDate = null; dayStatusFilter = 'all'; month = DateTime(month.year,month.month-1); }); load(); }, icon: const Icon(Icons.chevron_left)),
+                Text(customRange == null ? '${month.year}-${month.month.toString().padLeft(2,'0')}' : '${customRange!.start.day}/${customRange!.start.month}/${customRange!.start.year} – ${customRange!.end.day}/${customRange!.end.month}/${customRange!.end.year}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                IconButton(tooltip: 'Select date range', onPressed: loading ? null : selectDateRange, icon: const Icon(Icons.date_range)),
+                IconButton(tooltip: 'Next month', onPressed: loading ? null : () { setState(() { customRange = null; selectedReportDate = null; dayStatusFilter = 'all'; month = DateTime(month.year,month.month+1); }); load(); }, icon: const Icon(Icons.chevron_right)),
+                IconButton(tooltip: 'Refresh report', onPressed: loading ? null : load, icon: const Icon(Icons.refresh)),
+                if (exporting) const SizedBox(width: 22, height: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2)),
+                IconButton(tooltip: 'Export PDF',
+                  onPressed: loading || exporting || error != null || visible.isEmpty
+                    ? null : () => runExport('PDF', exportPdf),
+                  icon: const Icon(Icons.picture_as_pdf_outlined)),
+                IconButton(tooltip: 'Export CSV',
+                  onPressed: loading || exporting || error != null || visible.isEmpty
+                    ? null : () => runExport('CSV', export),
+                  icon: const Icon(Icons.download)),
+                IconButton(tooltip: 'Export Excel XLSX',
+                  onPressed: loading || exporting || error != null || visible.isEmpty
+                    ? null : () => runExport('Excel', exportXlsx),
+                  icon: const Icon(Icons.grid_on_outlined)),
+              ]),
+              const SizedBox(height: 8),
+              SmartHrKeyboardField(controller: searchController, decoration: InputDecoration(labelText: 'Search employee',prefixIcon: const Icon(Icons.search), suffixIcon: search.isEmpty ? null : IconButton(tooltip: 'Clear search', onPressed: () { searchController.clear(); setState(() => search = ''); }, icon: const Icon(Icons.close))),
+                onChanged: (value) => setState(() => search = value)),
+              const SizedBox(height: 10),
+              Row(children: [
+                Expanded(child: unitFilter('Branch', branches, branchFilter,
+                  (v) => setState(() => branchFilter = v ?? 'all'))),
+                const SizedBox(width: 10),
+                Expanded(child: unitFilter('Department', departments, departmentFilter,
+                  (v) => setState(() => departmentFilter = v ?? 'all'))),
+              ]),
+            ],
+          ),
+        ),
+      ),
       const SizedBox(height: 8),
       Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
         OutlinedButton.icon(

@@ -37,11 +37,11 @@ Future<void> shareExtraPaymentPdf(Map<String, dynamic> r) async {
       pw.SizedBox(height:9),
       pw.Row(children:[
         pw.Expanded(child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,
-          children:[pw.Text('Employee: $name'),pw.SizedBox(height:5),
-            pw.Text('Employee ID: $employeeCode')])),
+          children:[pw.Text(SmartHrPdfStyle.safe('Employee: $name')),pw.SizedBox(height:5),
+            pw.Text(SmartHrPdfStyle.safe('Employee ID: $employeeCode'))])),
         pw.Expanded(child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,
-          children:[pw.Text('Payroll month: $period'),pw.SizedBox(height:5),
-            pw.Text('Payment status: ${r['status']}')])),
+          children:[pw.Text(SmartHrPdfStyle.safe('Payroll month: $period')),pw.SizedBox(height:5),
+            pw.Text(SmartHrPdfStyle.safe('Payment status: ${r['status']}'))])),
       ]),
       pw.SizedBox(height:20),
       pw.Row(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
@@ -70,7 +70,7 @@ Future<void> shareExtraPaymentPdf(Map<String, dynamic> r) async {
       pw.SizedBox(height:14),
       SmartHrPdfStyle.section('Notes'),pw.SizedBox(height:8),
       if ('${r['reason']??''}'.trim().isNotEmpty) ...[
-        pw.SizedBox(height:4),pw.Text('Remarks: ${r['reason']}',
+        pw.SizedBox(height:4),pw.Text(SmartHrPdfStyle.safe('Remarks: ${r['reason']}'),
           style:const pw.TextStyle(fontSize:9))],
       pw.SizedBox(height:4),
       pw.Text('This document is not proof of bank transfer.',

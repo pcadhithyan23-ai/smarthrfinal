@@ -1,3 +1,4 @@
+import 'smarthr_dialog_utils.dart';
 import 'attendance_page.dart';
 import 'smarthr_keyboard_field.dart';
 import 'smarthr_help_note.dart';
@@ -120,16 +121,27 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Request account deletion?'),
-        content: const Text(
-          'This notifies your HR administrator to remove your SmartHr access and delete personal account details. Active payroll or statutory records may be retained as required.',
+        title: SmartHrDialogHeader(
+          icon: Icons.delete_forever_outlined,
+          accent: Colors.red.shade700,
+          title: 'Request Account Deletion?',
+          subtitle: 'This notifies your HR administrator',
+        ),
+        content: SmartHrDialogWidth(
+          maxWidth: 420,
+          child: SmartHrDialogNotice(
+            icon: Icons.warning_amber_rounded,
+            accent: Colors.red.shade700,
+            text: 'Your HR administrator will be asked to remove SmartHr access and delete personal details. Active payroll or statutory records may be retained as required.',
+          ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+          OutlinedButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton.icon(
+            icon: const Icon(Icons.send_outlined, size: 18),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Submit request'),
+            label: const Text('Submit request'),
           ),
         ],
       ),
@@ -212,6 +224,7 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
           .lte('start_date', date(now)).gte('end_date', date(first));
       final punched = <String>{};
       final openDays = <String>{};
+      final completedDays = <String>{};
       int workMinutes = 0;
       for (final row in sessions) {
         final time = DateTime.tryParse(row['clock_in']?.toString() ?? '');
@@ -219,8 +232,14 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
           final key = date(time.toLocal());
           punched.add(key);
           final out = DateTime.tryParse(row['clock_out']?.toString() ?? '');
-          if (out == null) { openDays.add(key); }
-          else if (out.isAfter(time)) { workMinutes += out.difference(time).inMinutes; }
+          if (out == null) {
+            openDays.add(key);
+          } else {
+            completedDays.add(key);
+            if (out.isAfter(time)) {
+              workMinutes += out.difference(time).inMinutes;
+            }
+          }
         }
       }
       final approvedDays = <String>{};
@@ -236,10 +255,11 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
         }
       }
       if (mounted) {
+        final unresolvedOpenDays = openDays.difference(completedDays);
         setState(() {
         monthlyPresentDays = punched.length;
-        monthlyOpenDays = openDays.length;
-        monthlyCompletedDays = punched.difference(openDays).length;
+        monthlyOpenDays = unresolvedOpenDays.length;
+        monthlyCompletedDays = completedDays.length;
         monthlyWorkMinutes = workMinutes;
         monthlyApprovedLeaveDays = approvedDays.length;
         summaryLoading = false;
@@ -586,8 +606,9 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
     return Container(
       padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: const [BoxShadow(color: Color(0x0D243E70), blurRadius: 16, offset: Offset(0, 5))]),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFDCE7F5)),
+        boxShadow: const [BoxShadow(color: Color(0x0B243E70), blurRadius: 14, offset: Offset(0, 4))]),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Container(padding: const EdgeInsets.all(9), decoration: BoxDecoration(
           color: accent.withValues(alpha: .10), borderRadius: BorderRadius.circular(12)),
@@ -770,39 +791,46 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
                 builder: (dialogContext) {
                   bool verified = false;
                   return StatefulBuilder(builder: (context, setDialogState) => AlertDialog(
-                    title: const Row(children: [
-                      Icon(Icons.lock_person_outlined),
-                      SizedBox(width: 10),
-                      Expanded(child: Text('Review & lock profile')),
-                    ]),
-                    content: SingleChildScrollView(child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('Please verify your information before final submission. '
-                          'After submission, only HR/Admin can make corrections.'),
-                        const SizedBox(height: 12),
-                        Text('Phone: ${phone.text.trim()}'),
-                        const SizedBox(height: 4),
-                        Text('Date of birth: ${dob!.toIso8601String().substring(0, 10)}'),
-                        const SizedBox(height: 4),
-                        Text('Address: ${address.text.trim()}'),
-                        const SizedBox(height: 12),
-                        CheckboxListTile(
-                          contentPadding: EdgeInsets.zero,
-                          controlAffinity: ListTileControlAffinity.leading,
-                          value: verified,
-                          onChanged: (value) => setDialogState(() => verified = value ?? false),
-                          title: const Text('I have checked my details and understand that my profile will be locked.'),
-                        ),
-                      ],
-                    )),
+                    title: const SmartHrDialogHeader(
+                      icon: Icons.lock_person_outlined,
+                      title: 'Review & Lock Profile',
+                      subtitle: 'Final verification before locking your profile',
+                    ),
+                    content: SmartHrDialogWidth(
+                      maxWidth: 440,
+                      child: SingleChildScrollView(child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SmartHrDialogInfoCard(
+                            rows: [
+                              ('Phone', phone.text.trim()),
+                              ('Date of Birth', dob!.toIso8601String().substring(0, 10)),
+                              ('Address', address.text.trim()),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          const SmartHrDialogNotice(
+                            text: 'After submission, only authorized HR / Admin can modify your profile details.',
+                          ),
+                          const SizedBox(height: 10),
+                          CheckboxListTile(
+                            contentPadding: EdgeInsets.zero,
+                            controlAffinity: ListTileControlAffinity.leading,
+                            value: verified,
+                            onChanged: (value) => setDialogState(() => verified = value ?? false),
+                            title: const Text('I have verified my details and understand that my profile will be locked.',
+                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                          ),
+                        ],
+                      )),
+                    ),
                     actions: [
-                      TextButton(onPressed: () => Navigator.pop(dialogContext, false),
+                      OutlinedButton(onPressed: () => Navigator.pop(dialogContext, false),
                         child: const Text('Review again')),
                       FilledButton.icon(
                         onPressed: verified ? () => Navigator.pop(dialogContext, true) : null,
-                        icon: const Icon(Icons.lock_outline),
+                        icon: const Icon(Icons.lock_outline, size: 18),
                         label: const Text('Submit & lock'),
                       ),
                     ],

@@ -1,5 +1,8 @@
+import 'bulk_shift_assignment_page.dart';
+import 'smarthr_dialog_utils.dart';
 import 'smarthr_keyboard_field.dart';
 import 'smarthr_error_messages.dart';
+import 'smarthr_shift_resolver.dart';
 import 'smarthr_theme.dart';
 
 import 'package:flutter/material.dart';
@@ -156,9 +159,19 @@ class _ShiftsPageState extends State<ShiftsPage> {
     );
   }
 
+  TimeOfDay _parseShiftTime(dynamic raw) {
+    final parts = (raw?.toString() ?? '').split(':');
+    final hour = parts.isNotEmpty ? int.tryParse(parts[0]) : null;
+    final minute = parts.length > 1 ? int.tryParse(parts[1]) : null;
+    return TimeOfDay(
+      hour: (hour ?? 9).clamp(0, 23),
+      minute: (minute ?? 0).clamp(0, 59),
+    );
+  }
+
   Future<void> create() async {
-    if (name.text.trim().isEmpty) {
-      message('Enter shift name');
+    if (name.text.trim().length < 2) {
+      message('Shift name must be at least 2 characters');
       return;
     }
 
@@ -175,6 +188,230 @@ class _ShiftsPageState extends State<ShiftsPage> {
       message('Shift created successfully');
     } catch (e) {
       message('Create failed: ${smartHrErrorMessage(e)}');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> editShift(Map<String, dynamic> template) async {
+    final shiftIdToEdit = template['id']?.toString();
+    if (shiftIdToEdit == null || busy) return;
+    final nameCtrl = TextEditingController(
+      text: template['name']?.toString() ?? '',
+    );
+    final graceCtrl = TextEditingController(
+      text: '${template['grace_minutes'] ?? 15}',
+    );
+    var startVal = _parseShiftTime(template['start_time']);
+    var endVal = _parseShiftTime(template['end_time']);
+    String? dialogError;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const SmartHrDialogHeader(
+            icon: Icons.edit_calendar_outlined,
+            title: 'Edit Shift Template',
+            subtitle: 'Update working hours and grace window',
+          ),
+          content: SmartHrDialogWidth(
+            maxWidth: 440,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: nameCtrl,
+                    maxLength: 80,
+                    decoration: const InputDecoration(
+                      labelText: 'Shift Name *',
+                      helperText: 'Minimum 2 characters required',
+                      prefixIcon: Icon(Icons.badge_outlined),
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.login, size: 18),
+                          onPressed: () async {
+                            final picked = await showTimePicker(
+                              context: context,
+                              initialTime: startVal,
+                            );
+                            if (picked != null) {
+                              setDialogState(() => startVal = picked);
+                            }
+                          },
+                          label: Text('Start ${startVal.format(context)}'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.logout, size: 18),
+                          onPressed: () async {
+                            final picked = await showTimePicker(
+                              context: context,
+                              initialTime: endVal,
+                            );
+                            if (picked != null) {
+                              setDialogState(() => endVal = picked);
+                            }
+                          },
+                          label: Text('End ${endVal.format(context)}'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: ActionChip(
+                      avatar: const Icon(Icons.schedule_rounded, size: 16),
+                      label: const Text('24-Hour Shift (End = Start)'),
+                      onPressed: () => setDialogState(() => endVal = startVal),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: graceCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Grace Minutes *',
+                      helperText: 'Enter 0 to 240 minutes',
+                      prefixIcon: Icon(Icons.timelapse_outlined),
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  if (dialogError != null) ...[
+                    const SizedBox(height: 10),
+                    SmartHrDialogNotice(
+                      icon: Icons.error_outline_rounded,
+                      accent: Colors.red.shade700,
+                      text: dialogError!,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            OutlinedButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton.icon(
+              icon: const Icon(Icons.save_outlined, size: 18),
+              onPressed: () {
+                final cleanName = nameCtrl.text.trim();
+                final grace = int.tryParse(graceCtrl.text.trim());
+                if (cleanName.length < 2) {
+                  setDialogState(
+                    () => dialogError = 'Shift name must be at least 2 characters.',
+                  );
+                  return;
+                }
+                if (grace == null || grace < 0 || grace > 240) {
+                  setDialogState(
+                    () => dialogError = 'Grace minutes must be between 0 and 240.',
+                  );
+                  return;
+                }
+                Navigator.pop(dialogContext, true);
+              },
+              label: const Text('Save Changes'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final nextName = nameCtrl.text.trim();
+    final nextGrace = int.tryParse(graceCtrl.text.trim()) ?? 15;
+    nameCtrl.dispose();
+    graceCtrl.dispose();
+
+    if (saved != true || !mounted) return;
+    setState(() => busy = true);
+    try {
+      await api.rpc('update_shift', params: {
+        'p_id': shiftIdToEdit,
+        'p_name': nextName,
+        'p_start': sqlTime(startVal),
+        'p_end': sqlTime(endVal),
+        'p_grace': nextGrace,
+      });
+      await refresh();
+      message('Shift updated successfully');
+    } catch (e) {
+      message('Update failed: ${smartHrErrorMessage(e)}');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> deleteShift(Map<String, dynamic> template) async {
+    final shiftIdToDelete = template['id']?.toString();
+    if (shiftIdToDelete == null || busy) return;
+    final title = template['name']?.toString() ?? 'this shift';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: SmartHrDialogHeader(
+          icon: Icons.delete_outline_rounded,
+          accent: Colors.red.shade700,
+          title: 'Delete Shift Template',
+          subtitle: 'This template will be permanently removed',
+        ),
+        content: SmartHrDialogWidth(
+          maxWidth: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SmartHrDialogInfoCard(
+                rows: [
+                  ('Shift Name', title),
+                  ('Timing', '${template['start_time']} — ${template['end_time']}'),
+                  ('Grace', '${template['grace_minutes'] ?? 0} min'),
+                ],
+              ),
+              const SizedBox(height: 12),
+              SmartHrDialogNotice(
+                icon: Icons.warning_amber_rounded,
+                accent: Colors.red.shade700,
+                text: 'Assigned shifts cannot be deleted until employees are reassigned to another shift.',
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          OutlinedButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            icon: const Icon(Icons.delete_outline, size: 18),
+            label: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => busy = true);
+    try {
+      await api.rpc('delete_shift', params: {'p_id': shiftIdToDelete});
+      await refresh();
+      message('Shift deleted successfully');
+    } catch (e) {
+      message('Delete failed: ${smartHrErrorMessage(e)}');
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -211,26 +448,32 @@ class _ShiftsPageState extends State<ShiftsPage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Row(children: [
-          Icon(Icons.repeat, color: Color(0xFF1765B3)),
-          SizedBox(width: 10),
-          Expanded(child: Text('Confirm Recurring Shift')),
-        ]),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('This shift will apply from the selected date until it is changed.'),
-            const SizedBox(height: 14),
-            Text('Employee: ${employeeName(selectedEmployee)}'),
-            const SizedBox(height: 6),
-            Text('Shift: ${shiftName(selectedShift)}'),
-            const SizedBox(height: 6),
-            Text('Effective from: $effectiveDate'),
-          ],
+        title: const SmartHrDialogHeader(
+          icon: Icons.repeat_rounded,
+          title: 'Confirm Recurring Shift',
+          subtitle: 'Applies automatically until another shift is set',
+        ),
+        content: SmartHrDialogWidth(
+          maxWidth: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SmartHrDialogInfoCard(
+                rows: [
+                  ('Employee', employeeName(selectedEmployee)),
+                  ('Shift', shiftName(selectedShift)),
+                  ('Effective from', effectiveDate),
+                ],
+              ),
+              const SizedBox(height: 12),
+              const SmartHrDialogNotice(
+                text: 'This recurring schedule skips the employee’s weekly off days and mandatory holidays.',
+              ),
+            ],
+          ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+          OutlinedButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
           FilledButton.icon(
             onPressed: () => Navigator.pop(dialogContext, true),
             icon: const Icon(Icons.check, size: 18),
@@ -253,104 +496,25 @@ class _ShiftsPageState extends State<ShiftsPage> {
   }
 
   Future<void> bulkAssignShifts() async {
-    if(employees.isEmpty||templates.isEmpty){message('Add employees and shift templates first');return;}
-    final assignmentsByEmployee=<String,String>{};
-    String query='',branch='All',department='All';
-    bool saving=false;
-    bool anySingleSaved=false;
-    bool recurring=false;
-    final selected=<String>{};
-    String? commonShift;
-    bool matches(Map<String,dynamic> p){final term='${p['full_name']??''} ${p['employee_code']??''}'.toLowerCase();return (query.isEmpty||term.contains(query))&&(branch=='All'||p['branch_id']?.toString()==branch)&&(department=='All'||p['department_id']?.toString()==department);}
-    final ok=await showDialog<bool>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,update)=>AlertDialog(
-      title:const Text('Bulk Shift Assignment'),
-      content:SizedBox(width:(MediaQuery.of(ctx).size.width-96).clamp(260.0,680.0).toDouble(),height:(MediaQuery.of(ctx).size.height*0.72).clamp(340.0,540.0).toDouble(),child:Column(mainAxisSize:MainAxisSize.min,children:[
-        TextField(decoration:const InputDecoration(labelText:'Search employee name or ID',prefixIcon:Icon(Icons.search)),onChanged:(v)=>update(()=>query=v.trim().toLowerCase())),
-        const SizedBox(height:8),
-        Wrap(spacing:8,children:[
-          SizedBox(width:190,child:DropdownButtonFormField<String>(initialValue:branch=='All'||branchLabels.containsKey(branch)?branch:'All',decoration:const InputDecoration(labelText:'Branch',isDense:true),items:[const DropdownMenuItem(value:'All',child:Text('All branches')),...branchLabels.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis)))],onChanged:(v)=>update(()=>branch=v??'All'))),
-          SizedBox(width:190,child:DropdownButtonFormField<String>(initialValue:department=='All'||departmentLabels.containsKey(department)?department:'All',decoration:const InputDecoration(labelText:'Department',isDense:true),items:[const DropdownMenuItem(value:'All',child:Text('All departments')),...departmentLabels.entries.map((e)=>DropdownMenuItem(value:e.key,child:Text(e.value,overflow:TextOverflow.ellipsis)))],onChanged:(v)=>update(()=>department=v??'All'))),
-        ]),
-        const SizedBox(height:8),
-        SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('Recurring shift (until changed)'),subtitle:const Text('Turn on to save these as default shifts from the selected date'),value:recurring,onChanged:(v)=>update(()=>recurring=v)),
-        Align(alignment:Alignment.centerLeft,child:Text('${recurring?'Effective from':'Work date'}: ${dateString(workDate)}  •  ${assignmentsByEmployee.length} assignments ready')),
-        Wrap(spacing:8,runSpacing:4,crossAxisAlignment:WrapCrossAlignment.center,children:[
-          TextButton(onPressed:saving?null:()=>update(()=>selected.addAll(employees.where(matches).map((p)=>p['id'].toString()))),child:const Text('Select all filtered')),
-          TextButton(onPressed:saving?null:()=>update(selected.clear),child:const Text('Clear selection')),
-          Text('${selected.length} selected'),
-        ]),
-        Wrap(spacing:8,runSpacing:8,crossAxisAlignment:WrapCrossAlignment.center,children:[
-          SizedBox(width:200,child:DropdownButtonFormField<String>(initialValue:commonShift,isExpanded:true,decoration:const InputDecoration(labelText:'Common shift',isDense:true),items:templates.map((t)=>DropdownMenuItem(value:t['id'].toString(),child:Text(t['name'].toString(),overflow:TextOverflow.ellipsis))).toList(),onChanged:(v)=>update(()=>commonShift=v))),
-          FilledButton.tonal(onPressed:saving||commonShift==null||selected.isEmpty?null:()=>update((){for(final id in selected){assignmentsByEmployee[id]=commonShift!;}}),child:const Text('Apply to selected')),
-        ]),
-        Expanded(child:ListView(children:[for(final person in employees.where(matches))
-          Builder(builder: (context) {
-            final id = person['id'].toString();
-            return Card(
-              key: ValueKey('bulk-shift-row-$id'),
-              margin: const EdgeInsets.symmetric(vertical: 3),
-              child: Padding(
-                padding: const EdgeInsets.all(8),
-                child: Row(children: [
-                  Checkbox(value: selected.contains(id), onChanged: saving ? null : (v) => update(() { if (v == true) { selected.add(id); } else { selected.remove(id); } })),
-                  Expanded(flex: 3, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('${person['full_name'] ?? 'Employee'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
-                    Text('ID: ${person['employee_code'] ?? 'Not assigned'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall),
-                  ])),
-                  Flexible(flex: 3, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 190), child: DropdownButtonFormField<String>(
-                    key: ValueKey('bulk-shift-pick-$id-${assignmentsByEmployee[id]}'),
-                    initialValue: assignmentsByEmployee[id], isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Shift', isDense: true, border: OutlineInputBorder()),
-                    items: templates.map((t) => DropdownMenuItem(value: t['id'].toString(), child: Text(t['name'].toString(), overflow: TextOverflow.ellipsis))).toList(),
-                    onChanged: (v) => update(() => v == null ? assignmentsByEmployee.remove(id) : assignmentsByEmployee[id] = v),
-                  ))),
-                  IconButton(
-                    tooltip: 'Save this employee',
-                    onPressed: saving || assignmentsByEmployee[id] == null ? null : () async {
-                      update(() => saving = true);
-                      try {
-                        if (recurring) {
-                          await api.rpc('set_employee_default_shift', params: {'p_employee': id, 'p_shift': assignmentsByEmployee[id], 'p_effective_from': dateString(workDate)});
-                        } else {
-                          await api.rpc('assign_shift', params: {'p_employee': id, 'p_shift': assignmentsByEmployee[id], 'p_date': dateString(workDate)});
-                        }
-                        anySingleSaved = true;
-                        assignmentsByEmployee.remove(id);
-                        if (ctx.mounted) message('${person['full_name'] ?? 'Employee'} shift saved.');
-                      } catch (e) {
-                        if (ctx.mounted) message('Shift save failed: ${smartHrErrorMessage(e)}');
-                      } finally { if (ctx.mounted) update(() => saving = false); }
-                    },
-                    icon: const Icon(Icons.save_outlined),
-                  ),
-                ]),
-              ),
-            );
-          }),
-        ])),
-        TextButton(onPressed:()async{final d=await showDatePicker(context:ctx,initialDate:workDate,firstDate:DateTime(2020),lastDate:DateTime(2100));if(d!=null&&ctx.mounted)update(()=>workDate=d);},child:Text('Change ${recurring?'effective date':'work date'}: ${dateString(workDate)}')),
-      ])),
-      actions:[TextButton(onPressed:saving?null:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:saving||(assignmentsByEmployee.isEmpty&&(commonShift==null||selected.isEmpty))?null:(){if(commonShift!=null){for(final id in selected){assignmentsByEmployee.putIfAbsent(id,()=>commonShift!);}}Navigator.pop(ctx,true);},child:Text(assignmentsByEmployee.length==1?'Save':'Save All (${assignmentsByEmployee.length})'))],
-    )));
-    if(ok!=true||assignmentsByEmployee.isEmpty){
-      if(anySingleSaved&&mounted) await refresh();
+    if (employees.isEmpty || templates.isEmpty) {
+      message('Add employees and shift templates first');
       return;
     }
-    setState(()=>busy=true);
-    var saved=0; final failures=<String>[];
-    try {
-      for(final entry in assignmentsByEmployee.entries){
-        try{
-          if(recurring){await api.rpc('set_employee_default_shift',params:{'p_employee':entry.key,'p_shift':entry.value,'p_effective_from':dateString(workDate)});}
-          else{await api.rpc('assign_shift',params:{'p_employee':entry.key,'p_shift':entry.value,'p_date':dateString(workDate)});}
-          saved++;
-        }catch(e){failures.add('${employeeName(entry.key)}: ${smartHrErrorMessage(e)}');}
-      }
+    final changed = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => BulkShiftAssignmentPage(
+          initialEmployees: employees,
+          initialTemplates: templates,
+          initialBranches: branchLabels,
+          initialDepartments: departmentLabels,
+          initialDate: workDate,
+        ),
+      ),
+    );
+    if (changed == true && mounted) {
       await refresh();
-      message(failures.isEmpty?'Saved $saved ${recurring?'recurring ':''}shift assignment(s)':'Saved $saved; ${failures.length} failed (${failures.first}). Retry the failed employees.');
     }
-    catch(e){message('Bulk assignment stopped: ${smartHrErrorMessage(e)}');}
-    finally{if(mounted)setState(()=>busy=false);}
   }
 
   Future<void> chooseTime(bool beginning) async {
@@ -511,6 +675,8 @@ class _ShiftsPageState extends State<ShiftsPage> {
                             ),
                             Wrap(
                               spacing: 8,
+                              runSpacing: 6,
+                              crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
                                 TextButton(
                                   onPressed: () => chooseTime(true),
@@ -524,7 +690,19 @@ class _ShiftsPageState extends State<ShiftsPage> {
                                     'End ${end.format(context)}',
                                   ),
                                 ),
+                                ActionChip(
+                                  avatar: const Icon(Icons.schedule_rounded, size: 16),
+                                  label: const Text('24-Hour Shift (End = Start)'),
+                                  onPressed: () => setState(() => end = start),
+                                ),
                               ],
+                            ),
+                            const Padding(
+                              padding: EdgeInsets.only(top: 4, bottom: 8),
+                              child: Text(
+                                'Tip: For a 24-hour duty shift, set Start and End to the same time (e.g. 9:00 AM — 9:00 AM).',
+                                style: TextStyle(fontSize: 12, color: Color(0xFF536684)),
+                              ),
                             ),
                             Align(alignment: Alignment.centerRight, child: FilledButton.icon(
                               onPressed: busy ? null : create,
@@ -569,8 +747,29 @@ class _ShiftsPageState extends State<ShiftsPage> {
                       child: ListTile(
                         title: Text('${t['name']}'),
                         subtitle: Text(
-                          '${t['start_time']} — ${t['end_time']}  •  Grace: ${t['grace_minutes'] ?? '—'} min',
+                          '${t['start_time']} — ${t['end_time']}${smarthrShiftBadge(t['start_time'], t['end_time'])}  •  Grace: ${t['grace_minutes'] ?? '—'} min',
                         ),
+                        trailing: widget.canManage
+                            ? Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    tooltip: 'Edit shift template',
+                                    icon: const Icon(Icons.edit_outlined, size: 20),
+                                    onPressed: busy ? null : () => editShift(t),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Delete shift template',
+                                    icon: const Icon(
+                                      Icons.delete_outline,
+                                      size: 20,
+                                      color: Colors.redAccent,
+                                    ),
+                                    onPressed: busy ? null : () => deleteShift(t),
+                                  ),
+                                ],
+                              )
+                            : null,
                       ),
                     ),
                   ),

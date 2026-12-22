@@ -113,6 +113,25 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
         return leave;
       }
 
+      Future<List<Map<String, dynamic>>> loadApprovedOvertime() async {
+        try {
+          final rows = <Map<String, dynamic>>[];
+          for (var offset = 0; ; offset += 500) {
+            final batch = await db.from('overtime_requests')
+                .select('employee_id')
+                .eq('status', 'approved')
+                .eq('work_date', dateKey)
+                .order('employee_id')
+                .range(offset, offset + 499);
+            rows.addAll(List<Map<String, dynamic>>.from(batch));
+            if (batch.length < 500) break;
+          }
+          return rows;
+        } catch (_) {
+          return <Map<String, dynamic>>[];
+        }
+      }
+
       final fetched = await Future.wait<List<Map<String, dynamic>>>([
         allRows('profiles', 'id,full_name,status', 'id'),
         allRows('employee_records', 'user_id,employee_code,branch_id,department_id', 'user_id'),
@@ -121,7 +140,7 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
         loadPunches(),
         loadShifts(),
         loadLeaves(),
-        allRows('leave_type_policy', 'leave_type,is_paid', 'leave_type'),
+        loadApprovedOvertime(),
       ]);
 
       final profiles = fetched[0];
@@ -131,7 +150,7 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
       final punches = fetched[4];
       final allShifts = fetched[5];
       final leave = fetched[6];
-      final leavePolicies = fetched[7];
+      final approvedOvertime = fetched[7];
 
       final assignments = <String,Map<String,dynamic>>{for (final r in records) r['user_id'].toString(): r};
       final activeIds = profiles.where((p) => p['status']?.toString() == 'active').map((p) => p['id'].toString()).toSet();
@@ -141,17 +160,16 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
       final schedule = await smarthrFillRecurringShifts(db, allShifts, from: previousDay, to: day, employeeIds: activeIds);
       final shifts = allShifts.where((s) => (s['work_date']?.toString() ?? '').startsWith(dateKey)).toList();
       final previousShifts = allShifts.where((s) => (s['work_date']?.toString() ?? '').startsWith(previousKey)).toList();
-      final paidLeaveTypes = leavePolicies
-          .where((r) => r['is_paid'] == true)
-          .map((r) => r['leave_type'].toString())
-          .toSet();
       final byPunch = <String,List<Map<String,dynamic>>>{};
       for (final p in punches) { byPunch.putIfAbsent(p['user_id'].toString(), () => []).add(p); }
       final byShift = <String,Map<String,dynamic>>{for (final s in shifts) s['employee_id'].toString(): s};
       final byPreviousShift = <String,Map<String,dynamic>>{for (final s in previousShifts) s['employee_id'].toString(): s};
-      final onPaidLeave = leave
-          .where((r) => paidLeaveTypes.contains(r['leave_type']?.toString()))
+      final onApprovedLeave = leave
           .map((r) => r['employee_id'].toString())
+          .toSet();
+      final approvedOtIds = approvedOvertime
+          .map((r) => r['employee_id']?.toString())
+          .whereType<String>()
           .toSet();
       final result = <Map<String,dynamic>>[];
       for (final p in profiles) {
@@ -160,20 +178,25 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
         // A punch on this date that is still part of yesterday's overnight shift
         // (e.g. 22:00-06:00) belongs to yesterday, not to today.
         final previousTemplate = byPreviousShift[id]?['shift_templates'];
-        DateTime? previousShiftEnd;
+        DateTime? previousShiftCutoff;
         if (previousTemplate is Map && smarthrIsOvernight(previousTemplate['start_time'], previousTemplate['end_time'])) {
-          previousShiftEnd = smarthrShiftEnd(DateTime(day.year, day.month, day.day - 1), previousTemplate['start_time'], previousTemplate['end_time']);
+          final prevEnd = smarthrShiftEnd(DateTime(day.year, day.month, day.day - 1), previousTemplate['start_time'], previousTemplate['end_time']);
+          if (prevEnd != null) {
+            previousShiftCutoff = smarthrIs24HourShift(previousTemplate['start_time'], previousTemplate['end_time'])
+                ? prevEnd.subtract(const Duration(hours: 2))
+                : prevEnd;
+          }
         }
         final sessions = (byPunch[id] ?? []).where((s) {
-          if (previousShiftEnd == null) return true;
+          if (previousShiftCutoff == null) return true;
           final clockIn = DateTime.tryParse(s['clock_in']?.toString() ?? '')?.toLocal();
-          return clockIn == null || !clockIn.isBefore(previousShiftEnd);
+          return clockIn == null || !clockIn.isBefore(previousShiftCutoff);
         }).toList();
         final assigned = byShift[id];
         final template = assigned?['shift_templates'];
         final shiftData = template is Map ? template : <String,dynamic>{};
         final startTime = shiftData['start_time']; final endTime = shiftData['end_time'];
-        final shiftLabel = assigned == null ? 'Unassigned' : '${shiftTime(startTime)} – ${shiftTime(endTime)}${smarthrIsOvernight(startTime, endTime) ? ' (overnight)' : ''}';
+        final shiftLabel = assigned == null ? 'Unassigned' : '${shiftTime(startTime)} - ${shiftTime(endTime)}${smarthrShiftBadge(startTime, endTime)}';
         final first = sessions.isEmpty ? null : sessions.first['clock_in'];
         final last = sessions.isEmpty ? null : sessions.last['clock_out'];
         var minutes = 0;
@@ -183,19 +206,28 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
           if (a != null && b != null && !b.isBefore(a)) minutes += b.difference(a).inMinutes;
         }
         String state;
+        final isOffOrHoliday = schedule.isWeeklyOff(id, day) || schedule.isHoliday(id, day);
         if (sessions.isNotEmpty) {
-          state = 'Present';
-          final parts = (startTime?.toString() ?? '').split(':');
-          final inTime = DateTime.tryParse(first?.toString() ?? '')?.toLocal();
-          if (parts.length >= 2 && inTime != null) {
-            final h = int.tryParse(parts[0]); final m = int.tryParse(parts[1]);
-            if (h != null && m != null) {
-              final shiftStart = DateTime(day.year,day.month,day.day,h,m);
-              final grace = (shiftData['grace_minutes'] as num?)?.toInt() ?? 15;
-              if (inTime.isAfter(shiftStart.add(Duration(minutes: grace)))) state = 'Late';
+          final hasClosedSession = sessions.any((s) => s['clock_out'] != null);
+          if (!hasClosedSession) {
+            state = 'On Duty';
+          } else {
+            state = 'Present';
+            if (!isOffOrHoliday) {
+              final parts = (startTime?.toString() ?? '').split(':');
+              final inTime = DateTime.tryParse(first?.toString() ?? '')?.toLocal();
+              if (parts.length >= 2 && inTime != null) {
+                final h = int.tryParse(parts[0]); final m = int.tryParse(parts[1]);
+                if (h != null && m != null) {
+                  final shiftStart = DateTime(day.year,day.month,day.day,h,m);
+                  final grace = (shiftData['grace_minutes'] as num?)?.toInt() ?? 15;
+                  if (inTime.isAfter(shiftStart.add(Duration(minutes: grace)))) state = 'Late';
+                }
+              }
             }
           }
-        } else if (onPaidLeave.contains(id)) { state = 'On Leave'; }
+        } else if (approvedOtIds.contains(id)) { state = 'Present'; }
+        else if (onApprovedLeave.contains(id)) { state = 'On Leave'; }
         else if (assigned != null) { state = 'Absent'; }
         else if (schedule.isWeeklyOff(id, day)) { state = 'Weekly Off'; }
         else if (schedule.isHoliday(id, day)) { state = 'Holiday'; }
@@ -266,9 +298,182 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
       decoration:InputDecoration(labelText:title,filled:true,fillColor:Colors.white,border:OutlineInputBorder(borderRadius:BorderRadius.circular(12))),
       items:[DropdownMenuItem(value:'all',child:Text('All $title')), ...options.map((r)=>DropdownMenuItem(value:r['id'].toString(),child:Text(r['name']?.toString() ?? 'Unnamed',overflow:TextOverflow.ellipsis)))],onChanged:changed);
   }
-  Widget statCard(String name,int count,IconData icon,Color color) => Container(
-    padding:const EdgeInsets.all(15),decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(16),border:Border.all(color:const Color(0xFFE1E9F5))),
-    child:Row(children:[Container(padding:const EdgeInsets.all(11),decoration:BoxDecoration(color:color.withValues(alpha:0.11),borderRadius:BorderRadius.circular(12)),child:Icon(icon,color:color)),const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(name,style:const TextStyle(fontSize:12,fontWeight:FontWeight.w600)),Text('$count',style:const TextStyle(fontSize:24,fontWeight:FontWeight.bold,color:Color(0xFF10294B)))]))]));
+  ({Color accent, Color bg, Color border, Color text}) _statusStyle(String state) {
+    return switch (state) {
+      'Present' => (
+          accent: const Color(0xFF16A34A),
+          bg: const Color(0xFFDCFCE7),
+          border: const Color(0xFFBBF7D0),
+          text: const Color(0xFF15803D),
+        ),
+      'Late' => (
+          accent: const Color(0xFFD97706),
+          bg: const Color(0xFFFEF3C7),
+          border: const Color(0xFFFDE68A),
+          text: const Color(0xFFB45309),
+        ),
+      'On Duty' => (
+          accent: const Color(0xFF0284C7),
+          bg: const Color(0xFFE0F2FE),
+          border: const Color(0xFFBAE6FD),
+          text: const Color(0xFF0369A1),
+        ),
+      'On Leave' => (
+          accent: const Color(0xFF7C3AED),
+          bg: const Color(0xFFF3E8FF),
+          border: const Color(0xFFDDD6FE),
+          text: const Color(0xFF6D28D9),
+        ),
+      'Absent' => (
+          accent: const Color(0xFFDC2626),
+          bg: const Color(0xFFFEE2E2),
+          border: const Color(0xFFFECACA),
+          text: const Color(0xFFB91C1C),
+        ),
+      'Weekly Off' => (
+          accent: const Color(0xFF0D9488),
+          bg: const Color(0xFFCCFBF1),
+          border: const Color(0xFF99F6E4),
+          text: const Color(0xFF0F766E),
+        ),
+      'Holiday' => (
+          accent: const Color(0xFF0891B2),
+          bg: const Color(0xFFCFFAFE),
+          border: const Color(0xFFA5F3FC),
+          text: const Color(0xFF0E7490),
+        ),
+      'Total Employees' => (
+          accent: const Color(0xFF0862E7),
+          bg: const Color(0xFFEFF6FF),
+          border: const Color(0xFFBFDBFE),
+          text: const Color(0xFF1D4ED8),
+        ),
+      _ => (
+          accent: const Color(0xFF64748B),
+          bg: const Color(0xFFF1F5F9),
+          border: const Color(0xFFE2E8F0),
+          text: const Color(0xFF475569),
+        ),
+    };
+  }
+
+  Widget _statusPill(String value) {
+    final s = _statusStyle(value);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: s.bg,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: s.border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(color: s.accent, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: s.text,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget statCard(
+    String name,
+    int count,
+    IconData icon,
+    String filterKey,
+  ) {
+    final s = _statusStyle(name);
+    final selectedCard = filterKey != 'All' && status == filterKey;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () => setState(() {
+          status = (filterKey == 'All' || status == filterKey) ? 'All' : filterKey;
+          pageIndex = 0;
+          selectedEmployeeIds.clear();
+        }),
+        child: Container(
+          decoration: BoxDecoration(
+            color: selectedCard ? s.bg.withValues(alpha: 0.45) : Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: selectedCard ? s.accent : const Color(0xFFE2E8F0),
+              width: selectedCard ? 1.5 : 1,
+            ),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x0A10294B),
+                blurRadius: 10,
+                offset: Offset(0, 3),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+              decoration: BoxDecoration(
+                border: Border(
+                  left: BorderSide(color: s.accent, width: 4),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Container(
+                      padding: const EdgeInsets.all(7),
+                      decoration: BoxDecoration(
+                        color: s.bg,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(icon, size: 18, color: s.accent),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '$count',
+                    style: const TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF10294B),
+                      height: 1.1,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF475569),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
   @override
   Widget build(BuildContext context) {
     const navy=Color(0xFF10294B), blue=Color(0xFF0862E7);
@@ -287,10 +492,17 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
             SizedBox(width:width,child:unitDropdown('Branches',branch,branches,(v)=>setState(()=>branch=v??'all'))),
             SizedBox(width:width,child:unitDropdown('Departments',department,departments,(v)=>setState(()=>department=v??'all'))),
             SizedBox(width:width,child:dropdown('Shift',shift,['all',...shiftNames],(v)=>setState(()=>shift=v??'all'))),
-          ]);}),const SizedBox(height:14),Align(alignment:Alignment.centerLeft,child:Text('Attendance Status',style:TextStyle(fontWeight:FontWeight.bold,color:navy))),const SizedBox(height:8),Wrap(spacing:8,runSpacing:8,children:[for(final s in ['All','Present','Absent','Late','On Leave','On Duty','Weekly Off','Holiday','Not Scheduled'])ChoiceChip(label:Text(s),selected:status==s,onSelected:(_)=>setState((){status=s;pageIndex=0;selectedEmployeeIds.clear();}),selectedColor:const Color(0xFFD7E9FF))]),const SizedBox(height:12),Row(children:[Expanded(child:SmartHrKeyboardField(controller:searchInput,onChanged:(s)=>setState((){search=s;pageIndex=0;selectedEmployeeIds.clear();}),decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Search employee name or ID',border:OutlineInputBorder()))),const SizedBox(width:8),TextButton.icon(onPressed:(){searchInput.clear();setState((){branch='all';department='all';shift='all';status='All';search='';pageIndex=0;selectedEmployeeIds.clear();});},icon:const Icon(Icons.restart_alt),label:const Text('Reset'))])])),
+          ]);}),const SizedBox(height:14),Align(alignment:Alignment.centerLeft,child:Text('Attendance Status',style:TextStyle(fontWeight:FontWeight.bold,color:navy))),const SizedBox(height:8),Wrap(spacing:8,runSpacing:8,children:[for(final s in ['All','Present','Absent','Late','On Leave','On Duty','Weekly Off','Holiday','Not Scheduled']) Builder(builder:(context){final isSel=status==s;final st=_statusStyle(s=='All'?'Total Employees':s);return ChoiceChip(avatar:s=='All'?null:Container(width:8,height:8,decoration:BoxDecoration(color:st.accent,shape:BoxShape.circle)),label:Text(s,style:TextStyle(fontWeight:isSel?FontWeight.w700:FontWeight.w500,color:isSel?st.text:navy)),selected:isSel,selectedColor:st.bg,side:BorderSide(color:isSel?st.border:const Color(0xFFE2E8F0)),showCheckmark:false,onSelected:(_)=>setState((){status=s;pageIndex=0;selectedEmployeeIds.clear();}));})]),const SizedBox(height:12),Row(children:[Expanded(child:SmartHrKeyboardField(controller:searchInput,onChanged:(s)=>setState((){search=s;pageIndex=0;selectedEmployeeIds.clear();}),decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Search employee name or ID',border:OutlineInputBorder()))),const SizedBox(width:8),TextButton.icon(onPressed:(){searchInput.clear();setState((){branch='all';department='all';shift='all';status='All';search='';pageIndex=0;selectedEmployeeIds.clear();});},icon:const Icon(Icons.restart_alt),label:const Text('Reset'))])])),
         const SizedBox(height:16),LayoutBuilder(builder:(context,c)=>Wrap(spacing:10,runSpacing:10,children:[
-          for(final entry in <(String,int,IconData,Color)>[('Present',rows.where((r)=>r['status']=='Present').length,Icons.person,Colors.green),('Absent',rows.where((r)=>r['status']=='Absent').length,Icons.person_off,Colors.red),('Late',rows.where((r)=>r['status']=='Late').length,Icons.schedule,Colors.orange),('On Leave',rows.where((r)=>r['status']=='On Leave').length,Icons.event_available,Colors.purple),('On Duty',rows.where((r)=>r['status']=='On Duty').length,Icons.flight_takeoff,Colors.lightBlue),('Total Employees',rows.length,Icons.groups,blue)])
-            SizedBox(width:c.maxWidth<700?(c.maxWidth-10)/2:(c.maxWidth-50)/6,child:statCard(entry.$1,entry.$2,entry.$3,entry.$4))])),
+          for(final entry in <(String,int,IconData,String)>[
+            ('Present',rows.where((r)=>r['status']=='Present').length,Icons.check_circle_outline_rounded,'Present'),
+            ('Absent',rows.where((r)=>r['status']=='Absent').length,Icons.cancel_outlined,'Absent'),
+            ('Late',rows.where((r)=>r['status']=='Late').length,Icons.schedule_rounded,'Late'),
+            ('On Leave',rows.where((r)=>r['status']=='On Leave').length,Icons.event_available_rounded,'On Leave'),
+            ('On Duty',rows.where((r)=>r['status']=='On Duty').length,Icons.sensors_rounded,'On Duty'),
+            ('Total Employees',rows.length,Icons.groups_rounded,'All'),
+          ])
+            SizedBox(width:c.maxWidth<700?(c.maxWidth-10)/2:(c.maxWidth<1050?(c.maxWidth-20)/3:(c.maxWidth-50)/6),child:statCard(entry.$1,entry.$2,entry.$3,entry.$4))])),
         const SizedBox(height:16),if(loading)const LinearProgressIndicator(),if(error!=null)Padding(padding:const EdgeInsets.all(12),child:Text('Report unavailable: $error',style:const TextStyle(color:Colors.red))),
         Container(decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(16),border:Border.all(color:const Color(0xFFE1E9F5))),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
           Padding(padding:const EdgeInsets.fromLTRB(14,14,14,6),child:Row(children:[
@@ -312,7 +524,7 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
                   horizontalMargin:12,
                   headingRowColor:WidgetStateProperty.all(const Color(0xFFDCEAFF)),
                   columns:[DataColumn(label:Checkbox(value:visibleRows.isNotEmpty && visibleRows.every((r)=>selectedEmployeeIds.contains(r['id'].toString())),onChanged:(checked)=>setState((){for(final r in visibleRows){if(checked==true){selectedEmployeeIds.add(r['id'].toString());}else{selectedEmployeeIds.remove(r['id'].toString());}}}))),const DataColumn(label:Text('Employee Code')),const DataColumn(label:Text('Employee Name')),const DataColumn(label:Text('Department')),const DataColumn(label:Text('Branch')),const DataColumn(label:Text('Shift')),const DataColumn(label:Text('Status')),const DataColumn(label:Text('In Time')),const DataColumn(label:Text('Out Time')),const DataColumn(label:Text('Work Duration'))],
-                  rows:[for(final r in visibleRows)DataRow(cells:[DataCell(Checkbox(value:selectedEmployeeIds.contains(r['id'].toString()),onChanged:(checked)=>setState((){if(checked==true){selectedEmployeeIds.add(r['id'].toString());}else{selectedEmployeeIds.remove(r['id'].toString());}}))),DataCell(Text(r['employee_code'].toString().isEmpty ? 'Not assigned' : r['employee_code'].toString())),DataCell(Column(mainAxisAlignment:MainAxisAlignment.center,crossAxisAlignment:CrossAxisAlignment.start,children:[Text(r['name'].toString(),style:const TextStyle(fontWeight:FontWeight.w600)),Text(r['employee_code'].toString().isEmpty ? 'Code not assigned' : r['employee_code'].toString(),style:const TextStyle(fontSize:10,color:Colors.grey))])),DataCell(Text(label(departments,r['department_id']))),DataCell(Text(label(branches,r['branch_id']))),DataCell(Text(r['shift'].toString())),DataCell(Chip(label:Text(r['status'].toString()),backgroundColor:r['status']=='Absent'?const Color(0xFFFFE6E6):r['status']=='Present'?const Color(0xFFE0F8E8):const Color(0xFFFFF1D8))),DataCell(Text(r['in'].toString())),DataCell(Text(r['out'].toString())),DataCell(Text(duration(r['minutes'] as int)))])]))))),
+                  rows:[for(final r in visibleRows)DataRow(cells:[DataCell(Checkbox(value:selectedEmployeeIds.contains(r['id'].toString()),onChanged:(checked)=>setState((){if(checked==true){selectedEmployeeIds.add(r['id'].toString());}else{selectedEmployeeIds.remove(r['id'].toString());}}))),DataCell(Text(r['employee_code'].toString().isEmpty ? 'Not assigned' : r['employee_code'].toString())),DataCell(Column(mainAxisAlignment:MainAxisAlignment.center,crossAxisAlignment:CrossAxisAlignment.start,children:[Text(r['name'].toString(),style:const TextStyle(fontWeight:FontWeight.w600)),Text(r['employee_code'].toString().isEmpty ? 'Code not assigned' : r['employee_code'].toString(),style:const TextStyle(fontSize:10,color:Colors.grey))])),DataCell(Text(label(departments,r['department_id']))),DataCell(Text(label(branches,r['branch_id']))),DataCell(Text(r['shift'].toString())),DataCell(_statusPill(r['status'].toString())),DataCell(Text(r['in'].toString())),DataCell(Text(r['out'].toString())),DataCell(Text(duration(r['minutes'] as int)))])]))))),
           Padding(padding:const EdgeInsets.symmetric(horizontal:14,vertical:10),child:Wrap(spacing:12,runSpacing:8,crossAxisAlignment:WrapCrossAlignment.center,children:[Text(selected.isEmpty ? 'Showing 0 employees' : 'Showing ${safePage*pageSize+1}–${safePage*pageSize+visibleRows.length} of ${selected.length} employees'),const SizedBox(width:12),const Text('Rows per page:'),DropdownButton<int>(value:pageSize,items:[10,25,50,100].map((n)=>DropdownMenuItem(value:n,child:Text('$n'))).toList(),onChanged:(n)=>setState((){pageSize=n??50;pageIndex=0;})),IconButton(tooltip:'Previous page',onPressed:safePage>0?()=>setState(()=>pageIndex=safePage-1):null,icon:const Icon(Icons.chevron_left)),Text('${safePage+1} / $pages'),IconButton(tooltip:'Next page',onPressed:safePage<pages-1?()=>setState(()=>pageIndex=safePage+1):null,icon:const Icon(Icons.chevron_right))])),
           if(selected.isEmpty && !loading)const Padding(padding:EdgeInsets.all(20),child:Text('No employees match the selected filters.')),
           const SizedBox(height:4)

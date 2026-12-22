@@ -1,3 +1,4 @@
+import 'phase19_theme.dart';
 import 'smarthr_dialog_utils.dart';
 import 'smarthr_permissions.dart';
 import 'smarthr_keyboard_field.dart';
@@ -162,30 +163,37 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
         ]),
         const SizedBox(height: 6),
         Container(
-          constraints: const BoxConstraints(maxHeight: 220),
           decoration: BoxDecoration(
             border: Border.all(color: const Color(0xFFD5DFEE)),
             borderRadius: BorderRadius.circular(10),
           ),
-          child: ListView(
-            shrinkWrap: true,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              for (final mod in smartHrSelectableModules)
+              for (var idx = 0; idx < smartHrSelectableModules.length; idx++) ...[
+                if (idx > 0) const Divider(height: 1, color: Color(0xFFE7EEF8)),
                 CheckboxListTile(
                   dense: true,
                   visualDensity: VisualDensity.compact,
-                  value: selectedModules.contains(mod.id),
+                  value: selectedModules.contains(smartHrSelectableModules[idx].id),
                   onChanged: (v) => update(() {
                     if (v == true) {
-                      selectedModules.add(mod.id);
+                      selectedModules.add(smartHrSelectableModules[idx].id);
                     } else {
-                      selectedModules.remove(mod.id);
+                      selectedModules.remove(smartHrSelectableModules[idx].id);
                     }
                     onCustomized?.call();
                   }),
-                  title: Text(mod.label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                  subtitle: Text(mod.description, style: const TextStyle(fontSize: 11)),
+                  title: Text(
+                    smartHrSelectableModules[idx].label,
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(
+                    smartHrSelectableModules[idx].description,
+                    style: const TextStyle(fontSize: 11),
+                  ),
                 ),
+              ],
             ],
           ),
         ),
@@ -246,23 +254,18 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, update) => AlertDialog(
-          title: const Row(children: [
-            Icon(Icons.person_add_alt_1_outlined, color: Color(0xFF0756B8)),
-            SizedBox(width: 10),
-            Expanded(child: Text('Add New User (HR / Manager)')),
-          ]),
-          content: SizedBox(
-            width: 480,
+          title: const SmartHrDialogHeader(
+            icon: Icons.person_add_alt_1_outlined,
+            title: 'Add New User (HR / Manager)',
+            subtitle: 'Create login account, assign role & select module access',
+          ),
+          content: SmartHrDialogWidth(
+            maxWidth: 490,
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text(
-                    'Create a login account, choose role, and select exact module access options.',
-                    style: TextStyle(fontSize: 12, color: Color(0xFF536684)),
-                  ),
-                  const SizedBox(height: 12),
                   SmartHrKeyboardField(
                     controller: nameCtrl,
                     decoration: const InputDecoration(
@@ -513,15 +516,17 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     final chosen = await showDialog<Map<String, dynamic>>(
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, update) => AlertDialog(
-        title: const Row(children: [Icon(Icons.manage_accounts_outlined), SizedBox(width: 10), Expanded(child: Text('Review employee access'))]),
-        content: SizedBox(
-          width: 480,
+        title: SmartHrDialogHeader(
+          icon: Icons.manage_accounts_outlined,
+          title: 'Review Employee Access',
+          subtitle: userName,
+        ),
+        content: SmartHrDialogWidth(
+          maxWidth: 490,
           child: SingleChildScrollView(child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(userName, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-              const SizedBox(height: 16),
               DropdownButtonFormField<String>(
                 initialValue: role,
                 decoration: const InputDecoration(labelText: 'Role'),
@@ -603,11 +608,11 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Row(children: [
-          Icon(Icons.verified_user_outlined),
-          SizedBox(width: 10),
-          Expanded(child: Text('Confirm access change')),
-        ]),
+        title: const SmartHrDialogHeader(
+          icon: Icons.verified_user_outlined,
+          title: 'Confirm Access Change',
+          subtitle: 'Verify role and status updates before saving',
+        ),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -722,14 +727,39 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     final approved = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Row(children: [Icon(Icons.person_add_alt_1_outlined), SizedBox(width: 10), Expanded(child: Text('Approve employee?'))]),
-        content: Text('Activate $name with their current role '
-            '(${row['role'] ?? 'employee'})? This action is audited.'),
+        title: const SmartHrDialogHeader(
+          icon: Icons.person_add_alt_1_outlined,
+          accent: Color(0xFF087F69),
+          title: 'Approve Employee?',
+          subtitle: 'Activate account for login',
+        ),
+        content: SmartHrDialogWidth(
+          maxWidth: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SmartHrDialogInfoCard(
+                rows: [
+                  ('Employee', name),
+                  ('Role', '${row['role'] ?? 'employee'}'),
+                  ('New Status', 'active'),
+                ],
+              ),
+              const SizedBox(height: 12),
+              const SmartHrDialogNotice(
+                text: 'This activation is logged in the audit trail.',
+              ),
+            ],
+          ),
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false),
+          OutlinedButton(onPressed: () => Navigator.pop(ctx, false),
               child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Approve')),
+          FilledButton.icon(
+              icon: const Icon(Icons.check, size: 18),
+              style: FilledButton.styleFrom(backgroundColor: const Color(0xFF087F69)),
+              onPressed: () => Navigator.pop(ctx, true),
+              label: const Text('Approve')),
         ],
       ),
     );
@@ -766,11 +796,41 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Row(children: [Icon(Icons.person_off_outlined), SizedBox(width: 10), Expanded(child: Text('Reject pending employee?'))]),
-        content: Text('Mark $displayName as inactive? The account will not be approved. This action is audited.'),
+        title: SmartHrDialogHeader(
+          icon: Icons.person_off_outlined,
+          accent: Colors.red.shade700,
+          title: 'Reject Pending Employee?',
+          subtitle: 'Account will be marked inactive',
+        ),
+        content: SmartHrDialogWidth(
+          maxWidth: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SmartHrDialogInfoCard(
+                rows: [
+                  ('Employee', displayName),
+                  ('Role', '${row['role'] ?? 'employee'}'),
+                  ('New Status', 'inactive'),
+                ],
+              ),
+              const SizedBox(height: 12),
+              SmartHrDialogNotice(
+                icon: Icons.warning_amber_rounded,
+                accent: Colors.red.shade700,
+                text: 'The account will not be approved and cannot sign in. This action is audited.',
+              ),
+            ],
+          ),
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), style: FilledButton.styleFrom(backgroundColor: Theme.of(ctx).colorScheme.error), child: const Text('Reject')),
+          OutlinedButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton.icon(
+            icon: const Icon(Icons.close, size: 18),
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            label: const Text('Reject'),
+          ),
         ],
       ),
     );
@@ -799,6 +859,369 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     }
   }
 
+  String _roleDisplay(String role) {
+    switch (role) {
+      case 'super_admin':
+        return 'Super Admin';
+      case 'hr':
+        return 'HR';
+      case 'manager':
+        return 'Manager';
+      default:
+        return 'Employee';
+    }
+  }
+
+  Widget _statusBadge(String status) {
+    Color bg;
+    Color fg;
+    String label;
+    switch (status) {
+      case 'active':
+        bg = const Color(0xFFECFDF5);
+        fg = const Color(0xFF047857);
+        label = 'ACTIVE';
+        break;
+      case 'inactive':
+        bg = const Color(0xFFFEF2F2);
+        fg = const Color(0xFFB91C1C);
+        label = 'INACTIVE';
+        break;
+      default:
+        bg = const Color(0xFFFFFBEB);
+        fg = const Color(0xFFB45309);
+        label = 'PENDING';
+        break;
+    }
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: fg.withValues(alpha: 0.25)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: fg),
+      ),
+    );
+  }
+
+  Widget _rolePill(String role) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEFF6FF),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: const Color(0xFFBFDBFE)),
+      ),
+      child: Text(
+        _roleDisplay(role),
+        style: const TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: Color(0xFF1D4ED8),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildUserCard(Map<String, dynamic> u) {
+    final name = u['full_name']?.toString().trim().isNotEmpty == true
+        ? u['full_name'].toString().trim()
+        : 'Unnamed employee';
+    final role = (u['role'] ?? 'employee').toString();
+    final status = (u['status'] ?? 'pending').toString();
+    final customMods = userModulesMap[u['id']?.toString()];
+    final isPending = status == 'pending';
+
+    final Color avatarBg = switch (status) {
+      'active' => const Color(0xFFD1FAE5),
+      'inactive' => const Color(0xFFF1F5F9),
+      _ => const Color(0xFFFEF3C7),
+    };
+    final Color avatarFg = switch (status) {
+      'active' => const Color(0xFF047857),
+      'inactive' => const Color(0xFF64748B),
+      _ => const Color(0xFFB45309),
+    };
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: saving ? null : () => changeAccess(u),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  CircleAvatar(
+                    radius: 22,
+                    backgroundColor: avatarBg,
+                    foregroundColor: avatarFg,
+                    child: Icon(
+                      status == 'active'
+                          ? Icons.verified_user_outlined
+                          : status == 'inactive'
+                              ? Icons.person_off_outlined
+                              : Icons.pending_actions_outlined,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          name,
+                          style: const TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF0F172A),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            _rolePill(role),
+                            _statusBadge(status),
+                          ],
+                        ),
+                        if (customMods != null) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            customMods.isEmpty
+                                ? 'Module access: None assigned'
+                                : 'Access (${customMods.length}): ${customMods.take(5).join(', ')}${customMods.length > 5 ? ' +${customMods.length - 5} more' : ''}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFF475569),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              const Divider(height: 1, color: Color(0xFFE7EEF8)),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.end,
+                children: [
+                  if (isPending) ...[
+                    FilledButton.icon(
+                      onPressed: saving ? null : () => approvePending(u),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF087F69),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      ),
+                      icon: const Icon(Icons.check_circle_outline, size: 18),
+                      label: const Text('Approve'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: saving ? null : () => rejectPending(u),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.red.shade700,
+                        side: BorderSide(color: Colors.red.shade200),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      ),
+                      icon: const Icon(Icons.cancel_outlined, size: 18),
+                      label: const Text('Reject'),
+                    ),
+                  ],
+                  OutlinedButton.icon(
+                    onPressed: saving ? null : () => changeAccess(u),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    ),
+                    icon: const Icon(Icons.manage_accounts_outlined, size: 18),
+                    label: Text(isPending ? 'Edit Role & Access' : 'Manage Access'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeaderSection(
+    BuildContext context, {
+    required int pendingCount,
+    required int activeCount,
+    required int inactiveCount,
+    required int filteredCount,
+  }) {
+    final hasFilters =
+        statusFilter != 'pending' || roleFilter != 'all' || search.trim().isNotEmpty;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SmartHrReveal(
+          delayMs: 70,
+          child: const SmartHrSectionHeader(
+            title: 'Access & Approvals',
+            subtitle: 'Add HR / Manager or review user access',
+            icon: Icons.admin_panel_settings_outlined,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            FilledButton.icon(
+              onPressed: loading || saving || error != null ? null : createUserDialog,
+              icon: const Icon(Icons.person_add_alt_1_outlined, size: 18),
+              label: const Text('Add User (HR / Manager)'),
+            ),
+            OutlinedButton.icon(
+              onPressed: loading || saving
+                  ? null
+                  : () => setState(() {
+                        statusFilter = 'all';
+                        roleFilter = 'all';
+                        searchController.clear();
+                        search = '';
+                      }),
+              icon: const Icon(Icons.groups_outlined, size: 18),
+              label: Text('View all (${users.length})'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Card(
+          margin: EdgeInsets.zero,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ChoiceChip(
+                      label: Text('ALL (${users.length})'),
+                      selected: statusFilter == 'all',
+                      onSelected: (_) => setState(() => statusFilter = 'all'),
+                    ),
+                    for (final item in [
+                      ('pending', pendingCount),
+                      ('active', activeCount),
+                      ('inactive', inactiveCount),
+                    ])
+                      ChoiceChip(
+                        label: Text('${item.$1.toUpperCase()} (${item.$2})'),
+                        selected: statusFilter == item.$1,
+                        onSelected: (_) => setState(() =>
+                            statusFilter = statusFilter == item.$1 ? 'all' : item.$1),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                LayoutBuilder(
+                  builder: (ctx, box) {
+                    final searchField = SmartHrKeyboardField(
+                      controller: searchController,
+                      decoration: const InputDecoration(
+                        prefixIcon: Icon(Icons.search),
+                        labelText: 'Search employee or ID',
+                        border: OutlineInputBorder(),
+                      ),
+                      onChanged: (v) => setState(() => search = v),
+                    );
+                    final roleDropdown = DropdownButtonFormField<String>(
+                      initialValue: roleFilter,
+                      decoration: const InputDecoration(
+                        labelText: 'Filter by role',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: const ['all', 'employee', 'manager', 'hr', 'super_admin']
+                          .map((v) => DropdownMenuItem(
+                                value: v,
+                                child: Text(v == 'all' ? 'All roles' : _roleDisplay(v)),
+                              ))
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) setState(() => roleFilter = v);
+                      },
+                    );
+                    if (box.maxWidth >= 640) {
+                      return Row(
+                        children: [
+                          Expanded(flex: 3, child: searchField),
+                          const SizedBox(width: 12),
+                          Expanded(flex: 2, child: roleDropdown),
+                        ],
+                      );
+                    }
+                    return Column(
+                      children: [
+                        searchField,
+                        const SizedBox(height: 10),
+                        roleDropdown,
+                      ],
+                    );
+                  },
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  'Review employee access below. Changes are recorded in audit history.',
+                  style: TextStyle(fontSize: 12.5, color: Color(0xFF536684)),
+                ),
+                if (saving) ...[
+                  const SizedBox(height: 10),
+                  const LinearProgressIndicator(),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Employees ($filteredCount)',
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF10294B),
+                ),
+              ),
+            ),
+            if (hasFilters)
+              TextButton.icon(
+                onPressed: () => setState(() {
+                  statusFilter = 'pending';
+                  roleFilter = 'all';
+                  searchController.clear();
+                  search = '';
+                }),
+                icon: const Icon(Icons.filter_alt_off_outlined, size: 17),
+                label: const Text('Reset filters'),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final filtered = users.where((u) {
@@ -812,123 +1235,102 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     final pendingCount = users.where((u) => u['status'] == 'pending').length;
     final activeCount = users.where((u) => u['status'] == 'active').length;
     final inactiveCount = users.where((u) => u['status'] == 'inactive').length;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Employee approvals'), actions: [
-        IconButton(
-          tooltip: 'Add HR / Manager / User',
-          onPressed: loading || saving || error != null ? null : createUserDialog,
-          icon: const Icon(Icons.person_add_alt_1_outlined),
-        ),
-        IconButton(tooltip: 'Refresh', onPressed: loading || saving ? null : refresh,
-            icon: const Icon(Icons.refresh)),
-      ]),
-      body: Column(children: [
-        Padding(padding: const EdgeInsets.all(12), child: Column(children: [
-          SmartHrReveal(delayMs: 70, child: const SmartHrSectionHeader(title: 'Access & Approvals', subtitle: 'Add HR / Manager or review user access', icon: Icons.admin_panel_settings_outlined)),
-          const SizedBox(height: 12),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              FilledButton.icon(
-                onPressed: loading || saving || error != null ? null : createUserDialog,
-                icon: const Icon(Icons.person_add_alt_1_outlined, size: 18),
-                label: const Text('Add User (HR / Manager)'),
-              ),
-              TextButton.icon(
-                onPressed: loading || saving ? null : () => setState(() { statusFilter = 'all'; roleFilter = 'all'; }),
-                icon: const Icon(Icons.groups_outlined, size: 18),
-                label: Text('View all (${users.length})'),
-              ),
-            ]),
-          ),
-          const SizedBox(height: 10),
-          Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(children: [
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            for (final item in [
-              ('pending', pendingCount), ('active', activeCount),
-              ('inactive', inactiveCount),
-            ])
-              ChoiceChip(
-                label: Text('${item.$1.toUpperCase()} (${item.$2})'),
-                selected: statusFilter == item.$1,
-                onSelected: (_) => setState(() =>
-                  statusFilter = statusFilter == item.$1 ? 'all' : item.$1),
-              ),
-          ]),
-          const SizedBox(height: 10),
-          const Align(alignment: Alignment.centerLeft, child: Text(
-            'Review employee access. Changes are recorded in audit history.')) ,
-          const SizedBox(height: 10),
-          SmartHrKeyboardField(controller: searchController,
-            decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search), labelText: 'Search employee or ID',
-              border: OutlineInputBorder()),
-            onChanged: (v) => setState(() => search = v)),
-          const SizedBox(height: 10),
-          DropdownButtonFormField<String>(
-            initialValue: roleFilter,
-            decoration: const InputDecoration(labelText: 'Filter by role',
-                border: OutlineInputBorder()),
-            items: const ['all', 'employee', 'manager', 'hr', 'super_admin']
-                .map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
-            onChanged: (v) { if (v != null) setState(() => roleFilter = v); },
-          ),
-          if (saving) const LinearProgressIndicator(),
-        ]))),
-      ])),
-      const SizedBox(height: 12),
 
-        Expanded(child: loading
-          ? const Center(child: CircularProgressIndicator())
-          : error != null
-            ? Center(child: Padding(padding: const EdgeInsets.all(20),
-                child: Text(error!, textAlign: TextAlign.center)))
-            : RefreshIndicator(onRefresh: refresh,
-                child: ListView.builder(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  itemCount: filtered.isEmpty ? 1 : filtered.length,
-                  itemBuilder: (context, i) {
-                    if (filtered.isEmpty) return const Card(child: Padding(padding: EdgeInsets.all(16), child: Column(children: [Icon(Icons.people_outline, size: 36, color: Color(0xFF0756B8)), SizedBox(height: 8), Text('No matching employees', style: TextStyle(fontWeight: FontWeight.w700)), SizedBox(height: 4), Text('Try another status or search term.')])));
-                    final u = filtered[i];
-                    final customMods = userModulesMap[u['id']?.toString()];
-                    final modSummary = customMods == null
-                        ? ''
-                        : customMods.isEmpty
-                            ? '\nAccess: None'
-                            : '\nAccess (${customMods.length}): ${customMods.take(4).join(', ')}${customMods.length > 4 ? ' +${customMods.length - 4} more' : ''}';
-                    return Card(margin: const EdgeInsets.only(bottom: 10), child: ListTile(
-                      leading: CircleAvatar(child: Icon(u['status'] == 'active' ? Icons.verified_user_outlined : Icons.person_outline)),
-                      title: Text(u['full_name']?.toString().isNotEmpty == true
-                          ? u['full_name'].toString() : 'Unnamed employee'),
-                      subtitle: Text('${u['role']} • ${u['status']}$modSummary'),
-                      isThreeLine: modSummary.isNotEmpty,
-                      trailing: u['status'] == 'pending'
-                          ? Wrap( spacing: 2,
+    return Theme(
+      data: phase19Theme(context),
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Employee approvals'),
+          actions: [
+            IconButton(
+              tooltip: 'Add HR / Manager / User',
+              onPressed: loading || saving || error != null ? null : createUserDialog,
+              icon: const Icon(Icons.person_add_alt_1_outlined),
+            ),
+            IconButton(
+              tooltip: 'Refresh',
+              onPressed: loading || saving ? null : refresh,
+              icon: const Icon(Icons.refresh),
+            ),
+          ],
+        ),
+        body: loading && users.isEmpty
+            ? const Center(child: CircularProgressIndicator())
+            : error != null
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 460),
+                        child: Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(20),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
                               children: [
-                                IconButton(
-                                  tooltip: 'Approve employee',
-                                  onPressed: saving ? null : () => approvePending(u),
-                                  icon: const Icon(Icons.check_circle_outline),
+                                Text(error!, textAlign: TextAlign.center),
+                                const SizedBox(height: 12),
+                                FilledButton.icon(
+                                  onPressed: loading ? null : refresh,
+                                  icon: const Icon(Icons.refresh),
+                                  label: const Text('Retry'),
                                 ),
-                                IconButton(
-                                  tooltip: 'Reject pending employee',
-                                  onPressed: saving ? null : () => rejectPending(u),
-                                  icon: const Icon(Icons.cancel_outlined),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
+                : RefreshIndicator(
+                    onRefresh: refresh,
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 1080),
+                        child: ListView.builder(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+                          itemCount: filtered.isEmpty ? 2 : filtered.length + 1,
+                          itemBuilder: (context, i) {
+                            if (i == 0) {
+                              return _buildHeaderSection(
+                                context,
+                                pendingCount: pendingCount,
+                                activeCount: activeCount,
+                                inactiveCount: inactiveCount,
+                                filteredCount: filtered.length,
+                              );
+                            }
+                            if (filtered.isEmpty) {
+                              return const Card(
+                                child: Padding(
+                                  padding: EdgeInsets.all(24),
+                                  child: Column(
+                                    children: [
+                                      Icon(
+                                        Icons.people_outline,
+                                        size: 40,
+                                        color: Color(0xFF0756B8),
+                                      ),
+                                      SizedBox(height: 8),
+                                      Text(
+                                        'No matching employees',
+                                        style: TextStyle(fontWeight: FontWeight.w700),
+                                      ),
+                                      SizedBox(height: 4),
+                                      Text('Try another status filter or search term.'),
+                                    ],
+                                  ),
                                 ),
-                                IconButton(
-                                  tooltip: 'Review role and status',
-                                  onPressed: saving ? null : () => changeAccess(u),
-                                  icon: const Icon(Icons.manage_accounts_outlined),
-                                ),
-                              ])
-                          : const Icon(Icons.manage_accounts_outlined),
-                      enabled: !saving,
-                      onTap: () => changeAccess(u),
-                    ));
-                  },
-                ),
-              )),
-      ]),
+                              );
+                            }
+                            return _buildUserCard(filtered[i - 1]);
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+      ),
     );
   }
 }

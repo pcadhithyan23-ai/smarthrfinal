@@ -1,3 +1,4 @@
+import 'smarthr_dialog_utils.dart';
 import 'corporate_module_ui.dart';
 import 'phase19_theme.dart';
 import 'package:flutter/material.dart';
@@ -53,68 +54,104 @@ class _HrLettersPageState extends State<HrLettersPage> {
   Future<void> issue() async {
     final uid = db.auth.currentUser?.id;
     String? employee=widget.employeeId; String type=types.first, subject='',reason=''; DateTime date=DateTime.now(); PlatformFile? file; String query=''; bool saving=false; String? failure;
-    await showDialog<void>(context:context,barrierDismissible:false,builder:(ctx)=>StatefulBuilder(builder:(ctx,change)=>AlertDialog(title:const Text('Issue HR Letter'),content:SizedBox(width:(MediaQuery.of(ctx).size.width-64).clamp(260.0,520.0).toDouble(),child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
-      TextField(decoration:const InputDecoration(labelText:'Search employee name / ID'),onChanged:(v)=>change(()=>query=v.toLowerCase())),
-      DropdownButtonFormField<String>(isExpanded:true,initialValue:people.any((p)=>p['id'].toString()==employee)?employee:null,decoration:const InputDecoration(labelText:'Employee'),items:people.where((p)=>p['id']==employee||(p['status']=='active'&&person(p['id'].toString()).toLowerCase().contains(query))).map((p)=>DropdownMenuItem(value:p['id'].toString(),child:Text(person(p['id'].toString()),overflow:TextOverflow.ellipsis))).toList(),onChanged:saving?null:(v)=>change(()=>employee=v)),
-      DropdownButtonFormField<String>(initialValue:type,items:types.map((t)=>DropdownMenuItem(value:t,child:Text(t))).toList(),onChanged:saving?null:(v){if(v!=null)change(()=>type=v);}),
-      TextField(decoration:const InputDecoration(labelText:'Subject'),onChanged:(v)=>subject=v),TextField(decoration:const InputDecoration(labelText:'Reason / remarks (required)'),maxLines:3,onChanged:(v)=>reason=v),
-      TextButton.icon(onPressed:saving?null:()async{final d=await showDatePicker(context:ctx,initialDate:date,firstDate:DateTime(2000),lastDate:DateTime(2100));if(d!=null&&ctx.mounted)change(()=>date=d);},icon:const Icon(Icons.calendar_today),label:Text(date.toIso8601String().substring(0,10))),
-      OutlinedButton.icon(onPressed:saving?null:()async{final r=await FilePicker.platform.pickFiles(type:FileType.custom,allowedExtensions:['pdf'],withData:true);if(r!=null&&r.files.isNotEmpty&&ctx.mounted)change(()=>file=r.files.first);},icon:const Icon(Icons.upload_file),label:Text(file?.name??'Upload PDF (max 10 MB)')),
-      if(failure!=null)Text(failure!,style:const TextStyle(color:Colors.red)),
-    ]))),actions:[TextButton(onPressed:saving?null:()=>Navigator.pop(ctx),child:const Text('Cancel')),FilledButton(onPressed:saving?null:()async{
-      if(uid==null){change(()=>failure='Session expired. Sign in again.');return;}
-      final bytes=file?.bytes; if(employee==null||subject.trim().isEmpty||reason.trim().isEmpty||bytes==null||bytes.length>10485760||bytes.length<5||String.fromCharCodes(bytes.take(5))!='%PDF-'){change(()=>failure=employee==null?'Select an employee.':subject.trim().isEmpty?'Enter a subject.':reason.trim().isEmpty?'Enter a reason or remarks.':'Choose a valid PDF under 10 MB.');return;}
-      change((){saving=true;failure=null;});String? uploadedPath;try{final path='$employee/$uid/${DateTime.now().microsecondsSinceEpoch}.pdf';await db.storage.from('hr-letters').uploadBinary(path,bytes,fileOptions:const FileOptions(contentType:'application/pdf'));uploadedPath=path;await db.from('hr_letters').insert({'employee_id':employee,'letter_type':type,'subject':subject.trim(),'reason':reason.trim(),'issue_date':date.toIso8601String().substring(0,10),'pdf_path':path});if(ctx.mounted)Navigator.pop(ctx);await load();}catch(e){if(uploadedPath!=null){await db.storage.from('hr-letters').remove([uploadedPath]).catchError((_)=><FileObject>[]); }if(ctx.mounted)change((){saving=false;failure='Could not issue letter. Check connection and permissions.';});}
-    },child:Text(saving?'Issuing…':'Issue Letter'))])));
+    await showDialog<void>(context:context,barrierDismissible:false,builder:(ctx)=>StatefulBuilder(builder:(ctx,change)=>AlertDialog(
+      title:const SmartHrDialogHeader(icon:Icons.description_outlined,title:'Issue HR Letter',subtitle:'Attach PDF letter and notify the employee'),
+      content:SmartHrDialogWidth(maxWidth:500,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        TextField(decoration:const InputDecoration(labelText:'Search employee name / ID',prefixIcon:Icon(Icons.search)),onChanged:(v)=>change(()=>query=v.toLowerCase())),
+        const SizedBox(height:12),
+        DropdownButtonFormField<String>(isExpanded:true,initialValue:people.any((p)=>p['id'].toString()==employee)?employee:null,decoration:const InputDecoration(labelText:'Employee'),items:people.where((p)=>p['id']==employee||(p['status']=='active'&&person(p['id'].toString()).toLowerCase().contains(query))).map((p)=>DropdownMenuItem(value:p['id'].toString(),child:Text(person(p['id'].toString()),overflow:TextOverflow.ellipsis))).toList(),onChanged:saving?null:(v)=>change(()=>employee=v)),
+        const SizedBox(height:12),
+        DropdownButtonFormField<String>(initialValue:type,decoration:const InputDecoration(labelText:'Letter type'),items:types.map((t)=>DropdownMenuItem(value:t,child:Text(t))).toList(),onChanged:saving?null:(v){if(v!=null)change(()=>type=v);}),
+        const SizedBox(height:12),
+        TextField(decoration:const InputDecoration(labelText:'Subject *', helperText:'Minimum 1 character required'),maxLength:150,onChanged:(v)=>subject=v),
+        const SizedBox(height:12),
+        TextField(decoration:const InputDecoration(labelText:'Reason / remarks *', helperText:'Minimum 1 character required'),maxLines:3,maxLength:1000,onChanged:(v)=>reason=v),
+        const SizedBox(height:12),
+        Row(children:[
+          Expanded(child:OutlinedButton.icon(onPressed:saving?null:()async{final d=await showDatePicker(context:ctx,initialDate:date,firstDate:DateTime(2000),lastDate:DateTime(2100));if(d!=null&&ctx.mounted)change(()=>date=d);},icon:const Icon(Icons.calendar_today,size:18),label:Text(date.toIso8601String().substring(0,10)))),
+          const SizedBox(width:10),
+          Expanded(child:OutlinedButton.icon(onPressed:saving?null:()async{final r=await FilePicker.platform.pickFiles(type:FileType.custom,allowedExtensions:['pdf'],withData:true);if(r!=null&&r.files.isNotEmpty&&ctx.mounted)change(()=>file=r.files.first);},icon:Icon(file==null?Icons.upload_file:Icons.picture_as_pdf_rounded,size:18),label:Text(file?.name??'PDF (max 10 MB)',overflow:TextOverflow.ellipsis))),
+        ]),
+        if(failure!=null)...[const SizedBox(height:12),SmartHrDialogNotice(icon:Icons.error_outline_rounded,accent:Colors.red.shade700,text:failure!)],
+      ]))),
+      actions:[OutlinedButton(onPressed:saving?null:()=>Navigator.pop(ctx),child:const Text('Cancel')),FilledButton.icon(icon:const Icon(Icons.send_rounded,size:18),onPressed:saving?null:()async{
+        if(uid==null){change(()=>failure='Session expired. Sign in again.');return;}
+        final bytes=file?.bytes; if(employee==null||subject.trim().isEmpty||reason.trim().isEmpty||bytes==null||bytes.length>10485760||bytes.length<5||String.fromCharCodes(bytes.take(5))!='%PDF-'){change(()=>failure=employee==null?'Select an employee.':subject.trim().isEmpty?'Enter a subject.':reason.trim().isEmpty?'Enter a reason or remarks.':'Choose a valid PDF under 10 MB.');return;}
+        change((){saving=true;failure=null;});String? uploadedPath;try{final path='$employee/$uid/${DateTime.now().microsecondsSinceEpoch}.pdf';await db.storage.from('hr-letters').uploadBinary(path,bytes,fileOptions:const FileOptions(contentType:'application/pdf'));uploadedPath=path;await db.from('hr_letters').insert({'employee_id':employee,'letter_type':type,'subject':subject.trim(),'reason':reason.trim(),'issue_date':date.toIso8601String().substring(0,10),'pdf_path':path});if(ctx.mounted)Navigator.pop(ctx);await load();}catch(e){if(uploadedPath!=null){await db.storage.from('hr-letters').remove([uploadedPath]).catchError((_)=><FileObject>[]); }if(ctx.mounted)change((){saving=false;failure='Could not issue letter. Check connection and permissions.';});}
+      },label:Text(saving?'Issuing…':'Issue Letter'))])));
   }
   Future<void> action(Map<String,dynamic> l,String action) async {
     String reply='';
+    String? dialogError;
     final isReply = action == 'reply';
     final isWithdraw = action == 'withdraw';
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Row(children: [
-          Icon(isReply ? Icons.edit_note_outlined : isWithdraw ? Icons.warning_amber_rounded : Icons.fact_check_outlined,
-              color: isWithdraw ? Colors.red.shade700 : const Color(0xFF0756B8)),
-          const SizedBox(width: 10),
-          Expanded(child: Text(isReply ? 'Submit explanation' : isWithdraw ? 'Withdraw HR letter' : 'Acknowledge HR letter')),
-        ]),
-        content: SizedBox(
-          width: (MediaQuery.of(ctx).size.width - 64).clamp(260.0, 440.0).toDouble(),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('${l['letter_type'] ?? 'HR Letter'}', style: Theme.of(ctx).textTheme.labelLarge),
-            const SizedBox(height: 4),
-            Text('${l['subject'] ?? ''}', style: Theme.of(ctx).textTheme.titleMedium),
-            const SizedBox(height: 14),
-            if (isReply)
-              TextField(
-                maxLines: 4,
-                decoration: const InputDecoration(
-                  labelText: 'Your explanation',
-                  hintText: 'Enter your response to this letter',
-                  border: OutlineInputBorder(),
-                ),
-                onChanged: (v) => reply = v,
-              )
-            else
-              Text(isWithdraw
-                  ? 'Withdraw this letter? It will remain in the employee history.'
-                  : 'Confirm receipt of this letter. This does not mean you agree with its contents.'),
-          ]),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton.icon(
-            onPressed: () => Navigator.pop(ctx, true),
-            icon: Icon(isReply ? Icons.send_outlined : isWithdraw ? Icons.undo_outlined : Icons.check_circle_outline),
-            label: Text(isReply ? 'Submit' : isWithdraw ? 'Withdraw letter' : 'Acknowledge'),
-            style: isWithdraw ? FilledButton.styleFrom(backgroundColor: Colors.red.shade700) : null,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: SmartHrDialogHeader(
+            icon: isReply ? Icons.edit_note_outlined : isWithdraw ? Icons.warning_amber_rounded : Icons.fact_check_outlined,
+            accent: isWithdraw ? Colors.red.shade700 : const Color(0xFF0756B8),
+            title: isReply ? 'Submit Explanation' : isWithdraw ? 'Withdraw HR Letter' : 'Acknowledge HR Letter',
+            subtitle: '${l['letter_type'] ?? 'HR Letter'}',
           ),
-        ],
+          content: SmartHrDialogWidth(
+            maxWidth: 440,
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SmartHrDialogInfoCard(
+                rows: [
+                  ('Letter Type', '${l['letter_type'] ?? 'HR Letter'}'),
+                  ('Subject', '${l['subject'] ?? '—'}'),
+                ],
+              ),
+              const SizedBox(height: 14),
+              if (isReply)
+                TextField(
+                  maxLines: 4,
+                  maxLength: 10000,
+                  decoration: InputDecoration(
+                    labelText: 'Your explanation *',
+                    hintText: 'Enter your response to this letter',
+                    helperText: 'Minimum 1 character required (max 10,000)',
+                    errorText: dialogError,
+                    border: const OutlineInputBorder(),
+                  ),
+                  onChanged: (v) {
+                    reply = v;
+                    if (dialogError != null && v.trim().isNotEmpty) {
+                      setDialogState(() => dialogError = null);
+                    }
+                  },
+                )
+              else
+                SmartHrDialogNotice(
+                  icon: isWithdraw ? Icons.warning_amber_rounded : Icons.verified_user_outlined,
+                  accent: isWithdraw ? Colors.red.shade700 : const Color(0xFF0756B8),
+                  text: isWithdraw
+                      ? 'Withdraw this letter? It will remain visible in the employee audit history.'
+                      : 'Confirm receipt of this letter. Acknowledging does not imply agreement with its contents.',
+                ),
+            ]),
+          ),
+          actions: [
+            OutlinedButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton.icon(
+              onPressed: () {
+                if (isReply && reply.trim().isEmpty) {
+                  setDialogState(() => dialogError = 'Please enter your explanation.');
+                  return;
+                }
+                Navigator.pop(ctx, true);
+              },
+              icon: Icon(isReply ? Icons.send_outlined : isWithdraw ? Icons.undo_outlined : Icons.check_circle_outline, size: 18),
+              label: Text(isReply ? 'Submit' : isWithdraw ? 'Withdraw letter' : 'Acknowledge'),
+              style: isWithdraw ? FilledButton.styleFrom(backgroundColor: Colors.red.shade700) : null,
+            ),
+          ],
+        ),
       ),
     );
-    if(ok!=true||!mounted)return;try{await db.rpc('hr_letter_action',params:{'p_id':l['id'],'p_action':action,'p_reply':action=='reply'?reply:null});await load();}catch(e){message('Unable to complete action.');}
+    if(ok!=true||!mounted)return;try{await db.rpc('hr_letter_action',params:{'p_id':l['id'],'p_action':action,'p_reply':action=='reply'?reply.trim():null});await load();}catch(e){message('Unable to complete action.');}
   }
   Future<void> open(Map<String,dynamic> l)async{try{final url=await db.storage.from('hr-letters').createSignedUrl(l['pdf_path'].toString(),120);final uri=Uri.tryParse(url);if(uri==null||!uri.isScheme('https')||!await launchUrl(uri,mode:LaunchMode.externalApplication))message('Unable to open PDF.');}catch(e){message('Unable to open PDF.');}}
   @override Widget build(BuildContext context) => Theme(data:phase19Theme(context),child:Builder(builder:buildContent));

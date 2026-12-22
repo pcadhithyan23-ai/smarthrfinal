@@ -1,6 +1,8 @@
+import 'smarthr_dialog_utils.dart';
 import 'smarthr_review_dialog.dart';
 import 'smarthr_keyboard_field.dart';
 import 'smarthr_error_messages.dart';
+import 'smarthr_theme.dart';
 
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -88,6 +90,7 @@ class _AdminManualCorrectionPageState
         db
             .from('profiles')
             .select('id,full_name')
+            .eq('status', 'active')
             .order('full_name')
             .limit(1000)
             .then((v) => List<Map<String, dynamic>>.from(v)),
@@ -179,19 +182,18 @@ class _AdminManualCorrectionPageState
 
   List<Map<String, dynamic>> sessionsFor(DateTime day) {
     final start = DateTime(day.year, day.month, day.day);
-    final end = DateTime(
-      day.year,
-      day.month,
-      day.day + 1,
-    );
+    final end = DateTime(day.year, day.month, day.day + 1);
 
     return monthSessions.where((s) {
       final clockIn = parsed(s['clock_in']);
       final clockOut = parsed(s['clock_out']);
-
-      return clockIn != null &&
-          clockIn.isBefore(end) &&
-          (clockOut == null || clockOut.isAfter(start));
+      if (clockIn == null) return false;
+      if (clockOut == null) {
+        return clockIn.year == day.year &&
+            clockIn.month == day.month &&
+            clockIn.day == day.day;
+      }
+      return clockIn.isBefore(end) && clockOut.isAfter(start);
     }).toList();
   }
 
@@ -295,6 +297,8 @@ class _AdminManualCorrectionPageState
       selectedDate = DateTime(next.year, next.month, 1);
       dayChosen = false;
       sessionId = null;
+      currentPage = 0;
+      bulkSelectedIds.clear();
     });
 
     await loadMonth();
@@ -317,83 +321,149 @@ class _AdminManualCorrectionPageState
     });
   }
 
+  Future<void> _pickAttendanceDate(DateTime date) async {
+    final normalized = DateTime(date.year, date.month, date.day);
+    final changed = normalized.year != visibleMonth.year ||
+        normalized.month != visibleMonth.month;
+    setState(() {
+      visibleMonth = DateTime(normalized.year, normalized.month);
+      selectedDate = normalized;
+      dayChosen = false;
+      currentPage = 0;
+    });
+    if (changed) {
+      await loadMonth();
+    }
+    if (mounted) {
+      selectDay(normalized.day);
+    }
+  }
+
   Future<void> save() async {
     if (employeeId == null || !dayChosen || loading) return;
-    if (reason.text.trim().isEmpty) { setState(() => error = 'Reason for correction is required.'); return; }
-    if (selectedDate.isAfter(DateTime.now())) {
+    final cleanReason = reason.text.trim();
+    if (cleanReason.length < 10) {
+      setState(() => error = 'Reason must contain at least 10 characters.');
+      return;
+    }
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final chosenDay = DateTime(selectedDate.year, selectedDate.month, selectedDate.day);
+    if (chosenDay.isAfter(today)) {
       setState(() => error = 'Future attendance dates cannot be corrected.');
       return;
     }
 
-
-
     if (sessionId == null && action != 'both') {
       setState(() {
-        error = 'Select an existing session to correct '
-            'only punch-in or punch-out.';
+        error = 'Select an existing session to correct only punch-in or punch-out.';
       });
       return;
     }
 
-    if (sessionId == null && sessions.isNotEmpty) {
-      setState(() {
-        error = 'This date already contains an attendance '
-            'session. Select the existing session to edit. '
-            'Resolve overnight conflicts before adding '
-            'another attendance record.';
-      });
-      return;
+    Map<String, dynamic>? selectedSessionObj;
+    if (sessionId != null) {
+      selectedSessionObj = sessions
+          .where((s) => s['id'].toString() == sessionId)
+          .firstOrNull;
+      if (selectedSessionObj == null) {
+        setState(() {
+          error = 'Selected session is no longer available. Reload records.';
+        });
+        return;
+      }
+      if (action == 'in' && selectedSessionObj['clock_out'] == null) {
+        setState(() {
+          error = 'Cannot change only punch-in on an open session. Choose Correct Out Time or Correct Both Times.';
+        });
+        return;
+      }
     }
 
-    if (sessionId != null &&
-        !sessions.any((s) => s['id'].toString() == sessionId)) {
-      setState(() {
-        error = 'Selected session is no longer available. '
-            'Reload the calendar.';
-      });
-      return;
-    }
+    final existingIn = parsed(selectedSessionObj?['clock_in']);
+    final existingOut = parsed(selectedSessionObj?['clock_out']);
 
-    final newIn = onDay(inTime);
-    var newOut = onDay(outTime);
+    var newIn = onDay(inTime);
+    var newOut = action == 'out' && existingIn != null
+        ? DateTime(existingIn.year, existingIn.month, existingIn.day, outTime.hour, outTime.minute)
+        : onDay(outTime);
 
-    // Overnight shifts may finish the next day.
     if (action == 'both' && !newOut.isAfter(newIn)) {
+      newOut = newOut.add(const Duration(days: 1));
+    } else if (action == 'out' && existingIn != null && !newOut.isAfter(existingIn)) {
       newOut = newOut.add(const Duration(days: 1));
     }
 
-    if ((action == 'both' && !newOut.isAfter(newIn)) ||
-        (action != 'in' && newOut.isAfter(DateTime.now())) ||
-        (action != 'out' && newIn.isAfter(DateTime.now()))) {
-      setState(() {
-        error = 'Invalid attendance time. '
-            'Please verify punch-in and punch-out.';
-      });
+    if (action == 'both' && (!newOut.isAfter(newIn) || newIn.isAfter(now) || newOut.isAfter(now))) {
+      setState(() => error = 'Invalid attendance time. Punch times cannot be in the future and out must follow in.');
       return;
     }
+    if (action == 'in' && (newIn.isAfter(now) || (existingOut != null && !existingOut.isAfter(newIn)))) {
+      setState(() => error = 'Invalid punch-in time. It must be before punch-out and not in the future.');
+      return;
+    }
+    if (action == 'out' && (newOut.isAfter(now) || (existingIn != null && !newOut.isAfter(existingIn)))) {
+      setState(() => error = 'Invalid punch-out time. It must follow punch-in and not be in the future.');
+      return;
+    }
+
+    if (sessionId == null) {
+      final overlapsSameDay = sessions.any((s) {
+        final sIn = parsed(s['clock_in']);
+        final sOut = parsed(s['clock_out']);
+        if (sIn == null) return false;
+        if (sOut == null) return true;
+        return sIn.isBefore(newOut) && sOut.isAfter(newIn);
+      });
+      if (overlapsSameDay) {
+        setState(() {
+          error = 'Requested times overlap an existing session on this date. Select the existing session above to edit it.';
+        });
+        return;
+      }
+    }
+
+    final summaryRows = <(String, String)>[
+      ('Employee', selectedEmployeeName ?? 'Unknown'),
+      ('Employee ID', selectedEmployeeCode?.isNotEmpty == true ? selectedEmployeeCode! : 'Not assigned'),
+      ('Date', formatDate(selectedDate)),
+      ('Correction', action.toUpperCase()),
+      if (action != 'out') ('Punch In', '${formatDate(newIn)} ${formatTime(newIn)}'),
+      if (action != 'in') ('Punch Out', '${formatDate(newOut)} ${formatTime(newOut)}'),
+      ('Reason', cleanReason),
+    ];
 
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Confirm Attendance Correction'),
-        content: Text(
-          'Employee: ${selectedEmployeeName ?? 'Unknown'}\n'
-          'Employee ID: ${selectedEmployeeCode?.isNotEmpty == true ? selectedEmployeeCode : 'Not assigned'}\n'
-          'Date: ${formatDate(selectedDate)}\n'
-          'Correction: $action\n'
-          'Punch In: ${formatTime(newIn)}\n'
-          'Punch Out: ${formatTime(newOut)}\n\n'
-          'This will update attendance and save an audit '
-          'record. Original GPS evidence is preserved.',
+        title: const SmartHrDialogHeader(
+          icon: Icons.edit_calendar_outlined,
+          title: 'Confirm Attendance Correction',
+          subtitle: 'Review the updated punch timings before saving',
+        ),
+        content: SmartHrDialogWidth(
+          maxWidth: 440,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SmartHrDialogInfoCard(rows: summaryRows),
+              const SizedBox(height: 12),
+              const SmartHrDialogNotice(
+                icon: Icons.verified_user_outlined,
+                text: 'This updates attendance and records an audit trail. Original GPS evidence is preserved.',
+              ),
+            ],
+          ),
         ),
         actions: [
-          TextButton(
+          OutlinedButton(
             onPressed: () => Navigator.pop(ctx, false),
             child: const Text('Cancel'),
           ),
-          FilledButton(
+          FilledButton.icon(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Confirm'),
+            icon: const Icon(Icons.check, size: 18),
+            label: const Text('Confirm'),
           ),
         ],
       ),
@@ -465,14 +535,25 @@ class _AdminManualCorrectionPageState
             .order('created_at', ascending: false).limit(300);
         if (mounted) setState(() => correctionRequests = List<Map<String, dynamic>>.from(result));
       } else if (uiTab == 2) {
-        final result = await db.from('audit_events')
-            .select('id,actor_id,target_user_id,action,details,created_at')
-            .order('created_at', ascending: false).limit(500);
-        if (mounted) {
-          setState(() => correctionAudit = List<Map<String, dynamic>>.from(result).where((e) {
-          final action = '${e['action'] ?? ''}'.toLowerCase();
-          return action.contains('attendance') || action.contains('correction') || action.contains('adjust');
-        }).toList());
+        try {
+          final history = await db.rpc(
+            'admin_manual_correction_history',
+            params: {'p_employee_id': employeeId, 'p_limit': 150},
+          );
+          if (mounted) {
+            setState(() => correctionAudit = List<Map<String, dynamic>>.from(history));
+          }
+        } on PostgrestException catch (rpcErr) {
+          if (rpcErr.code != 'PGRST202' && rpcErr.code != '42883') rethrow;
+          final result = await db.from('audit_events')
+              .select('id,actor_id,target_user_id,action,details,created_at')
+              .order('created_at', ascending: false).limit(500);
+          if (mounted) {
+            setState(() => correctionAudit = List<Map<String, dynamic>>.from(result).where((e) {
+              final action = '${e['action'] ?? ''}'.toLowerCase();
+              return action.contains('attendance') || action.contains('correction') || action.contains('adjust');
+            }).toList());
+          }
         }
       }
     } catch (e) {
@@ -552,21 +633,51 @@ class _AdminManualCorrectionPageState
         ]));
     }
     final q = historySearch.trim().toLowerCase();
-    final rows = correctionAudit.where((r) => q.isEmpty || '${r['action']} ${r['details']}'.toLowerCase().contains(q)).toList();
+    final rows = correctionAudit.where((r) {
+      if (q.isEmpty) return true;
+      final hay = '${r['action'] ?? ''} ${r['employee_name'] ?? ''} ${r['actor_name'] ?? ''} ${r['reason'] ?? ''} ${r['details'] ?? ''}'.toLowerCase();
+      return hay.contains(q);
+    }).toList();
     return panel('Correction History (${rows.length})', Icons.history_outlined,
       Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        SmartHrKeyboardField(decoration: const InputDecoration(labelText: 'Search action or details', prefixIcon: Icon(Icons.search), border: OutlineInputBorder()),
+        SmartHrKeyboardField(decoration: const InputDecoration(labelText: 'Search employee, reason, or action', prefixIcon: Icon(Icons.search), border: OutlineInputBorder()),
           onChanged: (v) => setState(() => historySearch = v)),
         const SizedBox(height: 10),
         Align(alignment: Alignment.centerRight, child: OutlinedButton.icon(onPressed: loadingActivity ? null : loadActivity,
           icon: const Icon(Icons.refresh), label: const Text('Refresh'))),
         if (rows.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('No correction audit records found.')),
-        ...rows.map((r) => Card(elevation: 0, child: ExpansionTile(
-          leading: const Icon(Icons.history, color: Color(0xFF0864F8)),
-          title: Text('${r['action'] ?? 'Attendance update'}'.replaceAll('_', ' ')),
-          subtitle: Text(readableDate(r['created_at'])),
-          children: [Padding(padding: const EdgeInsets.all(14), child: SelectableText('Recorded details: ${r['details'] ?? {}}'))],
-        ))),
+        ...rows.map((r) {
+          final hasStructured = r.containsKey('new_clock_in') || r.containsKey('new_clock_out');
+          final empName = r['employee_name']?.toString();
+          final actorName = r['actor_name']?.toString();
+          return Card(elevation: 0, child: ExpansionTile(
+            leading: const Icon(Icons.history, color: Color(0xFF0864F8)),
+            title: Text(hasStructured
+                ? '${empName ?? 'Employee'}  •  ${'${r['action'] ?? 'both'}'.toUpperCase()}'
+                : '${r['action'] ?? 'Attendance update'}'.replaceAll('_', ' ')),
+            subtitle: Text(
+              '${readableDate(r['created_at'])}'
+              '${actorName != null && actorName.isNotEmpty ? '  •  By $actorName' : ''}',
+            ),
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(14),
+                child: hasStructured
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Old In: ${readableDate(r['old_clock_in'])}  →  New In: ${readableDate(r['new_clock_in'])}'),
+                          const SizedBox(height: 4),
+                          Text('Old Out: ${readableDate(r['old_clock_out'])}  →  New Out: ${readableDate(r['new_clock_out'])}'),
+                          const SizedBox(height: 4),
+                          Text('Reason: ${r['reason'] ?? '—'}'),
+                        ],
+                      )
+                    : SelectableText('Recorded details: ${r['details'] ?? {}}'),
+              ),
+            ],
+          ));
+        }),
       ]));
   }
 
@@ -603,17 +714,49 @@ class _AdminManualCorrectionPageState
             Text(selectedEmployeeCode?.isNotEmpty == true ? selectedEmployeeCode! : 'Employee code not assigned'),
           ]))])),
         const SizedBox(height: 16),
-        OutlinedButton.icon(icon: const Icon(Icons.calendar_month), label: Text(dayChosen ? formatDate(selectedDate) : 'Select attendance date'),
-          onPressed: loading ? null : () async {
+        Builder(
+          builder: (context) {
             final now = DateTime.now();
-            final date = await showDatePicker(context: context, initialDate: selectedDate.isAfter(now) ? now : selectedDate,
-              firstDate: DateTime(2020), lastDate: now);
-            if (date == null || !mounted) return;
-            final changed = date.year != visibleMonth.year || date.month != visibleMonth.month;
-            setState(() { visibleMonth = DateTime(date.year, date.month); selectedDate = date; dayChosen = false; });
-            if (changed) await loadMonth();
-            if (mounted) selectDay(date.day);
-          }),
+            final today = DateTime(now.year, now.month, now.day);
+            final yesterday = today.subtract(const Duration(days: 1));
+            final chosen = dayChosen
+                ? DateTime(selectedDate.year, selectedDate.month, selectedDate.day)
+                : null;
+            return Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                ChoiceChip(
+                  label: const Text('Today'),
+                  selected: chosen == today,
+                  onSelected: loading ? null : (_) => _pickAttendanceDate(today),
+                ),
+                ChoiceChip(
+                  label: const Text('Yesterday'),
+                  selected: chosen == yesterday,
+                  onSelected: loading ? null : (_) => _pickAttendanceDate(yesterday),
+                ),
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.calendar_month),
+                  label: Text(dayChosen ? formatDate(selectedDate) : 'Pick Date'),
+                  onPressed: loading
+                      ? null
+                      : () async {
+                          final date = await showDatePicker(
+                            context: context,
+                            initialDate: selectedDate.isAfter(now) ? today : selectedDate,
+                            firstDate: DateTime(2020),
+                            lastDate: today,
+                          );
+                          if (date != null && mounted) {
+                            await _pickAttendanceDate(date);
+                          }
+                        },
+                ),
+              ],
+            );
+          },
+        ),
         if (dayChosen) ...[
           const SizedBox(height: 10), Text('Attendance status: ${dayStatus(selectedDate)}', style: const TextStyle(fontWeight: FontWeight.w600)),
           if (sessions.isNotEmpty) ...[
@@ -642,25 +785,53 @@ class _AdminManualCorrectionPageState
               }).toList()),
             ),
           ],
-          if (sessions.isEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('No recorded session. Add only after verifying attendance.')),
+          if (sessions.isEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('No recorded session on this date. Mark punch-in and punch-out for absent day below.')),
           OutlinedButton.icon(onPressed: loading ? null : () => setState(() {sessionId = null; action = 'both'; error = null;}),
             icon: const Icon(Icons.add), label: const Text('Add attendance for absent day')),
           const SizedBox(height: 12),
-          DropdownButtonFormField<String>(key: ValueKey('correction-$sessionId-$action'), initialValue: action,
-            decoration: const InputDecoration(labelText: 'Correction Type', border: OutlineInputBorder()),
-            items: [if (sessionId == null) const DropdownMenuItem(value: 'both', child: Text('Add In & Out')),
-              if (sessionId != null) ...const [DropdownMenuItem(value: 'both', child: Text('Correct Both Times')),
-                DropdownMenuItem(value: 'in', child: Text('Correct In Time')),
-                DropdownMenuItem(value: 'out', child: Text('Correct Out Time'))]],
-            onChanged: loading ? null : (value) { if (value != null) setState(() => action = value); }),
+          Builder(builder: (context) {
+            final selectedSessionObj = sessionId == null
+                ? null
+                : sessions.where((s) => s['id'].toString() == sessionId).firstOrNull;
+            final hasClockOut = selectedSessionObj?['clock_out'] != null;
+            final allowedActions = sessionId == null
+                ? const ['both']
+                : (hasClockOut ? const ['both', 'in', 'out'] : const ['out', 'both']);
+            final safeAction = allowedActions.contains(action) ? action : allowedActions.first;
+            return DropdownButtonFormField<String>(
+              key: ValueKey('correction-$sessionId-$safeAction-$hasClockOut'),
+              initialValue: safeAction,
+              decoration: const InputDecoration(labelText: 'Correction Type', border: OutlineInputBorder()),
+              items: [
+                if (sessionId == null) const DropdownMenuItem(value: 'both', child: Text('Add In & Out (Absent Day)')),
+                if (sessionId != null) ...[
+                  const DropdownMenuItem(value: 'both', child: Text('Correct Both Times')),
+                  if (hasClockOut) const DropdownMenuItem(value: 'in', child: Text('Correct In Time')),
+                  const DropdownMenuItem(value: 'out', child: Text('Correct Out Time')),
+                ],
+              ],
+              onChanged: loading ? null : (value) { if (value != null) setState(() => action = value); },
+            );
+          }),
           const SizedBox(height: 12),
           if (action != 'out') OutlinedButton.icon(onPressed: loading ? null : () => pickTime(true), icon: const Icon(Icons.login), label: Text('In Time  ${inTime.format(context)}')),
           if (action != 'in') ...[const SizedBox(height: 8), OutlinedButton.icon(onPressed: loading ? null : () => pickTime(false), icon: const Icon(Icons.logout), label: Text('Out Time  ${outTime.format(context)}'))],
           const SizedBox(height: 12),
-          SmartHrKeyboardField(controller: reason, onChanged: (_) => setState(() {}), maxLines: 3, maxLength: 1000, decoration: const InputDecoration(labelText: 'Reason for Correction *', hintText: 'Explain the verified reason', border: OutlineInputBorder())),
+          SmartHrKeyboardField(
+            controller: reason,
+            onChanged: (_) => setState(() {}),
+            maxLines: 3,
+            maxLength: 1000,
+            decoration: const InputDecoration(
+              labelText: 'Reason for Correction *',
+              hintText: 'Explain the verified reason',
+              helperText: 'Minimum 10 characters required',
+              border: OutlineInputBorder(),
+            ),
+          ),
           const SizedBox(height: 8),
           Row(children: [Expanded(child: OutlinedButton.icon(onPressed: loading ? null : () { selectDay(selectedDate.day); }, icon: const Icon(Icons.restart_alt), label: const Text('Reset'))),
-            const SizedBox(width: 8), Expanded(child: FilledButton.icon(onPressed: loading || reason.text.trim().isEmpty ? null : save, icon: const Icon(Icons.check), label: const Text('Save Correction')))]),
+            const SizedBox(width: 8), Expanded(child: FilledButton.icon(onPressed: loading || reason.text.trim().length < 10 ? null : save, icon: const Icon(Icons.check), label: const Text('Save Correction')))]),
         ],
       ],
     ]));
@@ -668,13 +839,17 @@ class _AdminManualCorrectionPageState
   Future<void> submitBulkCorrections() async {
     if (bulkSaving || loading || employeeId == null || bulkSelectedIds.isEmpty) return;
     final explanation = bulkReason.text.trim();
-    if (explanation.isEmpty) {
-      setState(() => error = 'Bulk correction requires a reason.');
+    if (explanation.length < 10) {
+      setState(() => error = 'Bulk correction requires a reason of at least 10 characters.');
       return;
     }
     final selected = monthSessions.where((r) => bulkSelectedIds.contains('${r['id']}')).toList();
     if (selected.length != bulkSelectedIds.length) {
       setState(() => error = 'Attendance records changed. Refresh and select again.');
+      return;
+    }
+    if (bulkAction == 'in' && selected.any((r) => r['clock_out'] == null)) {
+      setState(() => error = 'Correct In Time cannot be used on Missing Out sessions. Choose Correct Out Time or Correct Both Times.');
       return;
     }
     // Bulk correction is restricted to existing sessions. Every change is
@@ -692,7 +867,8 @@ class _AdminManualCorrectionPageState
       final outDate = originalOut ?? originalIn;
       var proposedOut = DateTime(outDate.year, outDate.month, outDate.day,
           bulkOutTime.hour, bulkOutTime.minute);
-      if (bulkAction == 'both' && !proposedOut.isAfter(proposedIn)) {
+      if ((bulkAction == 'both' && !proposedOut.isAfter(proposedIn)) ||
+          (bulkAction == 'out' && !proposedOut.isAfter(originalIn))) {
         proposedOut = proposedOut.add(const Duration(days: 1));
       }
       if ((bulkAction != 'out' && proposedIn.isAfter(DateTime.now())) ||
@@ -706,15 +882,40 @@ class _AdminManualCorrectionPageState
       changes.add({'id': '${row['id']}', 'in': proposedIn, 'out': proposedOut});
     }
     final accepted = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
-      title: const Text('Confirm bulk attendance correction'),
-      content: Text('Employee: ${selectedEmployeeName ?? 'Employee'}\n'
-        'Existing sessions: ${changes.length}\n'
-        'Correction: $bulkAction\n'
-        'Reason: $explanation\n\n'
-        'Each session will be updated separately through the audited correction workflow. '
-        'If an update fails, earlier successful updates cannot be automatically rolled back.'),
-      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Confirm changes'))],
+      title: const SmartHrDialogHeader(
+        icon: Icons.library_add_check_outlined,
+        title: 'Confirm Bulk Correction',
+        subtitle: 'Each selected session will be updated individually',
+      ),
+      content: SmartHrDialogWidth(
+        maxWidth: 440,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SmartHrDialogInfoCard(
+              rows: [
+                ('Employee', selectedEmployeeName ?? 'Employee'),
+                ('Sessions', '${changes.length} selected'),
+                ('Correction', bulkAction.toUpperCase()),
+                ('Reason', explanation),
+              ],
+            ),
+            const SizedBox(height: 12),
+            const SmartHrDialogNotice(
+              icon: Icons.info_outline_rounded,
+              text: 'Each update goes through the audited correction workflow. Earlier completed updates stay saved if one record fails.',
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        OutlinedButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        FilledButton.icon(
+          onPressed: () => Navigator.pop(ctx, true),
+          icon: const Icon(Icons.check, size: 18),
+          label: const Text('Confirm changes'),
+        ),
+      ],
     ));
     if (accepted != true || !mounted) return;
     setState(() { bulkSaving = true; error = null; });
@@ -773,12 +974,17 @@ class _AdminManualCorrectionPageState
         }),
       const SizedBox(height: 12),
       SmartHrKeyboardField(controller: bulkReason, maxLines: 2, maxLength: 1000,
-        decoration: const InputDecoration(labelText: 'Reason for all corrections *', border: OutlineInputBorder())),
+        onChanged: (_) => setState(() {}),
+        decoration: const InputDecoration(
+          labelText: 'Reason for all corrections *',
+          helperText: 'Minimum 10 characters required',
+          border: OutlineInputBorder(),
+        )),
       const SizedBox(height: 8),
       Wrap(spacing: 10, children: [
         OutlinedButton(onPressed: bulkSaving ? null : () => setState(() => bulkSelectedIds.clear()),
           child: const Text('Clear selection')),
-        FilledButton.icon(onPressed: bulkSaving ? null : submitBulkCorrections,
+        FilledButton.icon(onPressed: bulkSaving || bulkReason.text.trim().length < 10 ? null : submitBulkCorrections,
           icon: const Icon(Icons.check_circle_outline),
           label: Text(bulkSaving ? 'Updating...' : 'Apply to ${bulkSelectedIds.length} records')),
       ]),
@@ -796,7 +1002,7 @@ class _AdminManualCorrectionPageState
       Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [const Text('Status: '), const SizedBox(width: 8),
           DropdownButton<String>(value: recordFilter, items: ['All', 'Present', 'Missing Out'].map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
-            onChanged: (v) => setState(() { recordFilter = v ?? 'All'; currentPage = 0; })),
+            onChanged: (v) => setState(() { recordFilter = v ?? 'All'; currentPage = 0; bulkSelectedIds.clear(); })),
           const Spacer(), IconButton(tooltip: 'Refresh', onPressed: employeeId == null ? null : loadMonth, icon: const Icon(Icons.refresh))]),
         if (bulkSelectedIds.isNotEmpty) ...[bulkCorrectionPanel(), const SizedBox(height: 12)],
         if (employeeId == null) const Padding(padding: EdgeInsets.all(20), child: Text('Select an employee to view attendance records.')),
@@ -813,7 +1019,7 @@ class _AdminManualCorrectionPageState
               DataCell(Text(startAt == null ? '—' : formatDate(startAt))),
               DataCell(Text(startAt == null ? '—' : formatTime(startAt))),
               DataCell(Text(endAt == null ? '—' : formatTime(endAt))),
-              DataCell(Text(endAt == null ? 'Missing Out' : 'Present')),
+              DataCell(SmartHrStatusPill(endAt == null ? 'Missing Out' : 'Present')),
               DataCell(IconButton(icon: const Icon(Icons.edit_outlined, color: Color(0xFF0864F8)), tooltip: 'Edit record', onPressed: loading || startAt == null ? null : () async {
                 final targetMonth = DateTime(startAt.year, startAt.month);
                 final monthChanged = targetMonth.year != visibleMonth.year || targetMonth.month != visibleMonth.month;
@@ -845,12 +1051,12 @@ class _AdminManualCorrectionPageState
       body: LayoutBuilder(builder: (context, constraints) {
         final wide = constraints.maxWidth >= 980;
         return SingleChildScrollView(padding: const EdgeInsets.all(18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Row(children: [Icon(Icons.edit_calendar_outlined, size: 32, color: Color(0xFF0864F8)), SizedBox(width: 12),
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Manual Attendance Correction', style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800, color: navy)),
-              Text('View attendance records and make necessary corrections.'),
-            ]))]),
-          const SizedBox(height: 18),
+          const SmartHrSectionHeader(
+            title: 'Manual Attendance Correction',
+            subtitle: 'Inspect monthly sessions, close missing punches, and mark verified absent days',
+            icon: Icons.edit_calendar_outlined,
+          ),
+          const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 8, children: [
             for (final tab in [(Icons.edit_outlined, 'Attendance Correction'), (Icons.history_outlined, 'Correction Requests'), (Icons.receipt_long_outlined, 'Correction History')])
               ChoiceChip(label: Text(tab.$2), avatar: Icon(tab.$1, size: 18, color: uiTab == [(Icons.edit_outlined, 'Attendance Correction'), (Icons.history_outlined, 'Correction Requests'), (Icons.receipt_long_outlined, 'Correction History')].indexOf(tab) ? Colors.white : navy),
@@ -875,18 +1081,60 @@ class _AdminManualCorrectionPageState
                   showEmployeeMatches = true; employeeId = null; selectedEmployeeName = null; selectedEmployeeCode = null;
                   sessions = []; monthSessions = []; sessionId = null; dayChosen = false;
                 })),
-              if (showEmployeeMatches && employeeSearch.text.trim().isNotEmpty) ...[
+              if (showEmployeeMatches) ...[
                 const SizedBox(height: 6),
-                ...employees.where((employee) {
-                  final q = employeeSearch.text.trim().toLowerCase();
-                  return (employee['full_name'] ?? '').toString().toLowerCase().contains(q) ||
-                    (employee['employee_code'] ?? '').toString().toLowerCase().contains(q);
-                }).take(7).map((employee) => ListTile(dense: true, leading: const Icon(Icons.person_outline),
-                  title: Text((employee['full_name'] ?? 'Employee').toString()),
-                  subtitle: Text((employee['employee_code'] ?? 'Not assigned').toString()),
-                  onTap: () {setState(() {employeeId = employee['id'].toString(); selectedEmployeeName = (employee['full_name'] ?? 'Employee').toString();
-                    selectedEmployeeCode = (employee['employee_code'] ?? '').toString(); employeeSearch.text = selectedEmployeeName!;
-                    showEmployeeMatches = false; dayChosen = false; currentPage = 0;}); loadMonth();})),
+                Builder(
+                  builder: (context) {
+                    final q = employeeSearch.text.trim().toLowerCase();
+                    final matches = employees.where((employee) {
+                      if (q.isEmpty) return true;
+                      return (employee['full_name'] ?? '').toString().toLowerCase().contains(q) ||
+                          (employee['employee_code'] ?? '').toString().toLowerCase().contains(q);
+                    }).toList();
+                    if (matches.isEmpty) {
+                      return const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                        child: Text('No active employees match your search.'),
+                      );
+                    }
+                    return ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 360),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          border: Border.all(color: const Color(0xFFE1E8F5)),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Scrollbar(
+                          child: ListView.builder(
+                            shrinkWrap: true,
+                            itemCount: matches.length,
+                            itemBuilder: (context, index) {
+                              final employee = matches[index];
+                              return ListTile(
+                                dense: true,
+                                leading: const Icon(Icons.person_outline),
+                                title: Text((employee['full_name'] ?? 'Employee').toString()),
+                                subtitle: Text((employee['employee_code'] ?? 'Not assigned').toString()),
+                                onTap: () {
+                                  setState(() {
+                                    employeeId = employee['id'].toString();
+                                    selectedEmployeeName = (employee['full_name'] ?? 'Employee').toString();
+                                    selectedEmployeeCode = (employee['employee_code'] ?? '').toString();
+                                    employeeSearch.text = selectedEmployeeName!;
+                                    showEmployeeMatches = false;
+                                    dayChosen = false;
+                                    currentPage = 0;
+                                  });
+                                  loadMonth();
+                                },
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
               ],
               const SizedBox(height: 12),
               Row(children: [OutlinedButton.icon(onPressed: employeeId == null || loading ? null : () => changeMonth(-1), icon: const Icon(Icons.chevron_left), label: const Text('Previous')),

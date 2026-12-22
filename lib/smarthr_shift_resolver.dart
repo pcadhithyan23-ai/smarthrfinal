@@ -25,11 +25,25 @@ int? smarthrClockMinutes(Object? value) {
   return h * 60 + m;
 }
 
-/// True for shifts that finish on the next calendar day (e.g. 22:00-06:00).
+/// True for 24-hour shifts where start and end clock times match (e.g. 09:00-09:00 next day).
+bool smarthrIs24HourShift(Object? start, Object? end) {
+  final a = smarthrClockMinutes(start);
+  final b = smarthrClockMinutes(end);
+  return a != null && b != null && a == b;
+}
+
+/// True for shifts that finish on the next calendar day (e.g. 22:00-06:00 or 24-hour 09:00-09:00).
 bool smarthrIsOvernight(Object? start, Object? end) {
   final a = smarthrClockMinutes(start);
   final b = smarthrClockMinutes(end);
   return a != null && b != null && b <= a;
+}
+
+/// Display suffix for shift duration type (`' (24 hrs)'`, `' (overnight)'`, or `''`).
+String smarthrShiftBadge(Object? start, Object? end) {
+  if (smarthrIs24HourShift(start, end)) return ' (24 hrs)';
+  if (smarthrIsOvernight(start, end)) return ' (overnight)';
+  return '';
 }
 
 /// Local start of the shift that belongs to [day].

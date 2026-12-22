@@ -15,7 +15,9 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart';
 import 'hr_attendance_report_page.dart';
 import 'admin_users_page.dart';
-import 'shifts_page.dart';
+import 'bulk_employee_assignment_page.dart';
+import 'bulk_shift_assignment_page.dart';
+import 'bulk_weekly_off_page.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -687,22 +689,34 @@ class _EmployeesPageState extends State<EmployeesPage> {
     if (!mounted) return;
     await showDialog<void>(context: context, builder: (dialogContext) =>
       StatefulBuilder(builder: (context, update) => AlertDialog(
-        title: const Text('Add document record'),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          DropdownButtonFormField<String>(
-            initialValue: type,
-            decoration: const InputDecoration(labelText: 'Document type'),
-            items: const ['identity','address','education','experience','other']
-              .map((t) => DropdownMenuItem(value: t, child: Text(t))).toList(),
-            onChanged: saving ? null : (v) => update(() => type = v ?? 'other'),
-          ),
-          SmartHrKeyboardField(controller: note, maxLength: 200,
-            decoration: const InputDecoration(labelText: 'Reference / notes (no sensitive ID numbers)')),
-          CheckboxListTile(value: verified, title: const Text('Verified by HR'),
-            onChanged: saving ? null : (v) => update(() => verified = v ?? false)),
-        ]),
+        title: const SmartHrDialogHeader(
+          icon: Icons.folder_shared_outlined,
+          title: 'Add Document Record',
+          subtitle: 'Store HR reference note and verification status',
+        ),
+        content: SmartHrDialogWidth(
+          maxWidth: 440,
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            DropdownButtonFormField<String>(
+              initialValue: type,
+              decoration: const InputDecoration(labelText: 'Document type'),
+              items: const ['identity','address','education','experience','other']
+                .map((t) => DropdownMenuItem(value: t, child: Text(t))).toList(),
+              onChanged: saving ? null : (v) => update(() => type = v ?? 'other'),
+            ),
+            const SizedBox(height: 12),
+            SmartHrKeyboardField(controller: note, maxLength: 200,
+              decoration: const InputDecoration(
+                labelText: 'Reference / notes (no sensitive ID numbers)',
+                helperText: 'Optional (max 200 characters)',
+              )),
+            const SizedBox(height: 6),
+            CheckboxListTile(contentPadding: EdgeInsets.zero, value: verified, title: const Text('Verified by HR'),
+              onChanged: saving ? null : (v) => update(() => verified = v ?? false)),
+          ]),
+        ),
         actions: [
-          TextButton(onPressed: saving ? null : () => Navigator.pop(dialogContext),
+          OutlinedButton(onPressed: saving ? null : () => Navigator.pop(dialogContext),
             child: const Text('Cancel')),
           FilledButton(onPressed: saving ? null : () async {
             update(() => saving = true);
@@ -733,15 +747,16 @@ class _EmployeesPageState extends State<EmployeesPage> {
     smarthrDisposeLater([note]);
   }
 
-  void _openBulkShiftAssignment() {
-    Navigator.push(
+  Future<void> _openBulkShiftAssignment() async {
+    final changed = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
-        builder: (_) => const ShiftsPage(canManage: true, openBulkOnStart: true),
+        builder: (_) => const BulkShiftAssignmentPage(),
       ),
-    ).then((_) {
-      if (mounted) load();
-    });
+    );
+    if (changed == true && mounted) {
+      await load();
+    }
   }
 
   Future<void> bulkEmployeeAssignment() async {
@@ -752,469 +767,34 @@ class _EmployeesPageState extends State<EmployeesPage> {
       );
       return;
     }
-    const keepValue = '__keep__';
-    const unassignedFilter = '__unassigned__';
-    String query = '';
-    String fBranch = 'all';
-    String fDept = 'all';
-    String fDesig = 'all';
-
-    String branchChoice = keepValue;
-    String deptChoice = keepValue;
-    String desigChoice = keepValue;
-    String statusChoice = keepValue;
-    DateTime? bulkJoiningDate;
-    final selected = <String>{};
-    final codeControllers = <String, TextEditingController>{};
-
-    String? existingCode(Map<String, dynamic> person) {
-      final rec = person['employee_records'];
-      if (rec is! Map) return null;
-      final c = (rec['employee_code'] ?? '').toString().trim();
-      return c.length >= 2 ? c : null;
-    }
-
-    TextEditingController codeCtrlFor(String id) =>
-        codeControllers.putIfAbsent(id, TextEditingController.new);
-
-    bool matches(Map<String, dynamic> p) {
-      final rec = p['employee_records'] is Map
-          ? p['employee_records'] as Map
-          : const <String, dynamic>{};
-      final label = '${p['full_name'] ?? ''} ${rec['employee_code'] ?? ''}'.toLowerCase();
-      final b = rec['branch_id']?.toString();
-      final d = rec['department_id']?.toString();
-      final g = rec['designation_id']?.toString();
-      final bOk = fBranch == 'all' || (fBranch == unassignedFilter ? (b == null || b.isEmpty) : b == fBranch);
-      final dOk = fDept == 'all' || (fDept == unassignedFilter ? (d == null || d.isEmpty) : d == fDept);
-      final gOk = fDesig == 'all' || (fDesig == unassignedFilter ? (g == null || g.isEmpty) : g == fDesig);
-      return (query.isEmpty || label.contains(query)) && bOk && dOk && gOk;
-    }
-
-    List<DropdownMenuItem<String>> unitItems(
-      String keepLabel,
-      List<Map<String, dynamic>> units,
-    ) => [
-      DropdownMenuItem(value: keepValue, child: Text(keepLabel)),
-      const DropdownMenuItem(value: '', child: Text('Clear (Not assigned)')),
-      ...units.map((u) => DropdownMenuItem<String>(
-        value: u['id'].toString(),
-        child: Text(u['name']?.toString() ?? '-', overflow: TextOverflow.ellipsis),
-      )),
-    ];
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, update) {
-          final filtered = eligiblePeople.where(matches).toList();
-          final hasAnyChange = branchChoice != keepValue ||
-              deptChoice != keepValue ||
-              desigChoice != keepValue ||
-              statusChoice != keepValue ||
-              bulkJoiningDate != null;
-          return AlertDialog(
-            title: const Row(children: [
-              Icon(Icons.group_add_outlined, color: Color(0xFF0756B8)),
-              SizedBox(width: 10),
-              Expanded(child: Text('Bulk Employee Assignment')),
-            ]),
-            content: SizedBox(
-              width: (MediaQuery.of(ctx).size.width - 72).clamp(280.0, 720.0).toDouble(),
-              height: (MediaQuery.of(ctx).size.height * 0.80).clamp(360.0, 620.0).toDouble(),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text(
-                    'Select employees and choose which fields to update. Any field left as "Keep existing" will stay unchanged.',
-                    style: TextStyle(fontSize: 12, color: Color(0xFF536684)),
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(spacing: 8, runSpacing: 8, children: [
-                    SizedBox(
-                      width: 220,
-                      child: DropdownButtonFormField<String>(
-                        initialValue: branchChoice,
-                        isExpanded: true,
-                        decoration: const InputDecoration(labelText: 'Branch', isDense: true, border: OutlineInputBorder()),
-                        items: unitItems('Keep existing branch', branches),
-                        onChanged: (v) => update(() => branchChoice = v ?? keepValue),
-                      ),
-                    ),
-                    SizedBox(
-                      width: 220,
-                      child: DropdownButtonFormField<String>(
-                        initialValue: deptChoice,
-                        isExpanded: true,
-                        decoration: const InputDecoration(labelText: 'Department', isDense: true, border: OutlineInputBorder()),
-                        items: unitItems('Keep existing department', departments),
-                        onChanged: (v) => update(() => deptChoice = v ?? keepValue),
-                      ),
-                    ),
-                    SizedBox(
-                      width: 220,
-                      child: DropdownButtonFormField<String>(
-                        initialValue: desigChoice,
-                        isExpanded: true,
-                        decoration: const InputDecoration(labelText: 'Designation', isDense: true, border: OutlineInputBorder()),
-                        items: unitItems('Keep existing designation', designations),
-                        onChanged: (v) => update(() => desigChoice = v ?? keepValue),
-                      ),
-                    ),
-                    SizedBox(
-                      width: 220,
-                      child: DropdownButtonFormField<String>(
-                        initialValue: statusChoice,
-                        isExpanded: true,
-                        decoration: const InputDecoration(labelText: 'Employment status', isDense: true, border: OutlineInputBorder()),
-                        items: const [
-                          DropdownMenuItem(value: keepValue, child: Text('Keep existing status')),
-                          DropdownMenuItem(value: 'onboarding', child: Text('onboarding')),
-                          DropdownMenuItem(value: 'active', child: Text('active')),
-                          DropdownMenuItem(value: 'on_leave', child: Text('on_leave')),
-                          DropdownMenuItem(value: 'resigned', child: Text('resigned')),
-                          DropdownMenuItem(value: 'terminated', child: Text('terminated')),
-                        ],
-                        onChanged: (v) => update(() => statusChoice = v ?? keepValue),
-                      ),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        final picked = await showDatePicker(
-                          context: ctx,
-                          initialDate: bulkJoiningDate ?? DateTime.now(),
-                          firstDate: DateTime(1980),
-                          lastDate: DateTime(2100),
-                        );
-                        if (picked != null && ctx.mounted) {
-                          update(() => bulkJoiningDate = picked);
-                        }
-                      },
-                      icon: const Icon(Icons.event, size: 18),
-                      label: Text(bulkJoiningDate == null
-                          ? 'Joining date: Keep existing'
-                          : 'Joining: ${bulkJoiningDate!.toIso8601String().substring(0, 10)}'),
-                    ),
-                    if (bulkJoiningDate != null)
-                      IconButton(
-                        tooltip: 'Keep existing joining dates',
-                        onPressed: () => update(() => bulkJoiningDate = null),
-                        icon: const Icon(Icons.close, size: 18),
-                      ),
-                  ]),
-                  const Divider(height: 18),
-                  TextField(
-                    decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.search),
-                      labelText: 'Search employee name or ID',
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                    ),
-                    onChanged: (v) => update(() => query = v.trim().toLowerCase()),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(spacing: 8, runSpacing: 8, children: [
-                    SizedBox(
-                      width: 170,
-                      child: DropdownButtonFormField<String>(
-                        initialValue: fBranch,
-                        isExpanded: true,
-                        decoration: const InputDecoration(labelText: 'Filter branch', isDense: true),
-                        items: [
-                          const DropdownMenuItem(value: 'all', child: Text('All branches')),
-                          const DropdownMenuItem(value: unassignedFilter, child: Text('Not assigned')),
-                          ...branches.map((u) => DropdownMenuItem(value: u['id'].toString(), child: Text(u['name']?.toString() ?? '-', overflow: TextOverflow.ellipsis))),
-                        ],
-                        onChanged: (v) => update(() => fBranch = v ?? 'all'),
-                      ),
-                    ),
-                    SizedBox(
-                      width: 170,
-                      child: DropdownButtonFormField<String>(
-                        initialValue: fDept,
-                        isExpanded: true,
-                        decoration: const InputDecoration(labelText: 'Filter dept', isDense: true),
-                        items: [
-                          const DropdownMenuItem(value: 'all', child: Text('All departments')),
-                          const DropdownMenuItem(value: unassignedFilter, child: Text('Not assigned')),
-                          ...departments.map((u) => DropdownMenuItem(value: u['id'].toString(), child: Text(u['name']?.toString() ?? '-', overflow: TextOverflow.ellipsis))),
-                        ],
-                        onChanged: (v) => update(() => fDept = v ?? 'all'),
-                      ),
-                    ),
-                    SizedBox(
-                      width: 170,
-                      child: DropdownButtonFormField<String>(
-                        initialValue: fDesig,
-                        isExpanded: true,
-                        decoration: const InputDecoration(labelText: 'Filter designation', isDense: true),
-                        items: [
-                          const DropdownMenuItem(value: 'all', child: Text('All designations')),
-                          const DropdownMenuItem(value: unassignedFilter, child: Text('Not assigned')),
-                          ...designations.map((u) => DropdownMenuItem(value: u['id'].toString(), child: Text(u['name']?.toString() ?? '-', overflow: TextOverflow.ellipsis))),
-                        ],
-                        onChanged: (v) => update(() => fDesig = v ?? 'all'),
-                      ),
-                    ),
-                  ]),
-                  Row(children: [
-                    TextButton(
-                      onPressed: filtered.isEmpty
-                          ? null
-                          : () => update(() => selected.addAll(filtered.map((p) => p['id'].toString()))),
-                      child: Text('Select all filtered (${filtered.length})'),
-                    ),
-                    TextButton(
-                      onPressed: selected.isEmpty ? null : () => update(selected.clear),
-                      child: const Text('Clear'),
-                    ),
-                    const Spacer(),
-                    Text('${selected.length} selected', style: const TextStyle(fontWeight: FontWeight.w700)),
-                  ]),
-                  Expanded(
-                    child: filtered.isEmpty
-                        ? const Center(child: Text('No matching employees'))
-                        : ListView.builder(
-                            itemCount: filtered.length,
-                            itemBuilder: (_, idx) {
-                              final p = filtered[idx];
-                              final id = p['id'].toString();
-                              final rec = p['employee_records'] is Map
-                                  ? p['employee_records'] as Map
-                                  : const <String, dynamic>{};
-                              final code = existingCode(p);
-                              final checked = selected.contains(id);
-                              return Card(
-                                margin: const EdgeInsets.only(bottom: 6),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                  child: Column(children: [
-                                    CheckboxListTile(
-                                      dense: true,
-                                      contentPadding: EdgeInsets.zero,
-                                      value: checked,
-                                      onChanged: (v) => update(() => v == true ? selected.add(id) : selected.remove(id)),
-                                      title: Text('${p['full_name'] ?? 'Employee'}', style: const TextStyle(fontWeight: FontWeight.w600)),
-                                      subtitle: Text(
-                                        'ID: ${code ?? 'Not assigned'} • ${unitName(branches, rec['branch_id'])} • ${unitName(departments, rec['department_id'])} • ${unitName(designations, rec['designation_id'])}',
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                    if (checked && code == null)
-                                      Padding(
-                                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                                        child: TextField(
-                                          controller: codeCtrlFor(id),
-                                          decoration: const InputDecoration(
-                                            labelText: 'Employee ID required to save (e.g. EM020)',
-                                            isDense: true,
-                                            border: OutlineInputBorder(),
-                                          ),
-                                        ),
-                                      ),
-                                  ]),
-                                ),
-                              );
-                            },
-                          ),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-              FilledButton.icon(
-                onPressed: selected.isEmpty || !hasAnyChange
-                    ? null
-                    : () => Navigator.pop(ctx, true),
-                icon: const Icon(Icons.done_all, size: 18),
-                label: Text('Apply to ${selected.length} selected'),
-              ),
-            ],
-          );
-        },
+    final changed = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => BulkEmployeeAssignmentPage(
+          people: people,
+          branches: branches,
+          departments: departments,
+          designations: designations,
+        ),
       ),
     );
-
-    if (confirmed != true || !mounted) {
-      smarthrDisposeLater(codeControllers.values.toList());
-      return;
-    }
-
-    String? resolveUnit(String choice, dynamic existing) {
-      if (choice == keepValue) {
-        final s = existing?.toString();
-        return (s == null || s.isEmpty) ? null : s;
-      }
-      return choice.isEmpty ? null : choice;
-    }
-
-    setState(() => loading = true);
-    var saved = 0;
-    var skippedNoId = 0;
-    final errors = <String>[];
-    try {
-      for (final p in eligiblePeople) {
-        final id = p['id'].toString();
-        if (!selected.contains(id)) continue;
-        final rec = p['employee_records'] is Map
-            ? p['employee_records'] as Map
-            : const <String, dynamic>{};
-        final code = existingCode(p) ?? codeControllers[id]?.text.trim() ?? '';
-        if (code.length < 2) {
-          skippedNoId++;
-          continue;
-        }
-        final effectiveStatus = statusChoice == keepValue
-            ? (rec['employment_status']?.toString() ?? 'onboarding')
-            : statusChoice;
-        final effectiveJoining = bulkJoiningDate != null
-            ? bulkJoiningDate!.toIso8601String().substring(0, 10)
-            : rec['joining_date']?.toString();
-        try {
-          await client.rpc('hr_save_employee_assignment', params: {
-            'p_user_id': id,
-            'p_employee_code': code,
-            'p_joining_date': (effectiveJoining == null || effectiveJoining.isEmpty) ? null : effectiveJoining,
-            'p_employment_status': effectiveStatus,
-            'p_branch_id': resolveUnit(branchChoice, rec['branch_id']),
-            'p_department_id': resolveUnit(deptChoice, rec['department_id']),
-            'p_designation_id': resolveUnit(desigChoice, rec['designation_id']),
-          });
-          saved++;
-        } catch (e) {
-          errors.add('${p['full_name'] ?? 'Employee'}: ${smartHrErrorMessage(e)}');
-        }
-      }
+    if (changed == true && mounted) {
       await load();
-      if (mounted) {
-        final parts = <String>['Updated $saved employee(s)'];
-        if (skippedNoId > 0) parts.add('$skippedNoId skipped (Employee ID required)');
-        if (errors.isNotEmpty) parts.add('${errors.length} failed (${errors.first})');
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${parts.join(' • ')}.')),
-        );
-      }
-    } finally {
-      smarthrDisposeLater(codeControllers.values.toList());
-      if (mounted && loading) setState(() => loading = false);
     }
   }
 
   Future<void> bulkWeeklyOffAssignment() async {
     final activePeople = people.where((p) => p['status'] == 'active').toList();
     if (activePeople.isEmpty) return;
-    final selected = <String>{};
-    final values = <String, Set<int>>{};
-    for (final p in activePeople) {
-      final id = p['id'].toString();
-      values[id] = <int>{};
-      final row = p['employee_records'];
-      if (row is Map) {
-        final code = row['employee_code'];
-        if (code != null) p['employee_code'] = code;
-      }
+    final changed = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => BulkWeeklyOffPage(activePeople: activePeople),
+      ),
+    );
+    if (changed == true && mounted) {
+      await load();
     }
-    try {
-      final rows = await client.from('employee_weekly_off').select('employee_id,weekdays')
-          .inFilter('employee_id', activePeople.map((p) => p['id'].toString()).toList());
-      for (final row in rows) {
-        final id = row['employee_id'].toString();
-        final days = row['weekdays'];
-        if (values.containsKey(id) && days is List) {
-          values[id]!.addAll(days.whereType<num>().where((d) => d >= 1 && d <= 7).map((d) => d.toInt()));
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not load weekly-off settings: ${smartHrErrorMessage(e)}')));
-      }
-      return;
-    }
-    String query = '';
-    String branch = 'All';
-    String department = 'All';
-    final branchOptions = <String,String>{};
-    final departmentOptions = <String,String>{};
-    for (final person in activePeople) {
-      final record = person['employee_records'];
-      if (record is Map) {
-        final b = record['branch_id']?.toString(); final d = record['department_id']?.toString();
-        if (b != null) branchOptions[b] = b; if (d != null) departmentOptions[d] = d;
-      }
-    }
-    try {
-      final units = await Future.wait([client.from('branches').select('id,name'), client.from('departments').select('id,name')]);
-      for (final row in units[0]) { branchOptions[row['id'].toString()] = row['name'].toString(); }
-      for (final row in units[1]) { departmentOptions[row['id'].toString()] = row['name'].toString(); }
-    } catch (_) { /* Filters still work with available unit IDs. */ }
-    if (!mounted) return;
-    const labels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    final common = <int>{};
-    var saving = false;
-    final ok = await showDialog<bool>(context: context, builder: (ctx) => StatefulBuilder(
-      builder: (ctx, update) => AlertDialog(
-        title: const Text('Bulk Weekly Off Assignment'),
-        content: SizedBox(
-          width: (MediaQuery.of(ctx).size.width - 64).clamp(260.0, 680.0).toDouble(),
-          height: (MediaQuery.of(ctx).size.height * 0.72).clamp(300.0, 560.0).toDouble(),
-          child: Column(children: [
-          TextField(decoration: const InputDecoration(prefixIcon: Icon(Icons.search), labelText: 'Search employee name or ID'),
-            onChanged: (v) => update(() => query = v.trim().toLowerCase())),
-          const SizedBox(height: 8),
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            SizedBox(width: 190, child: DropdownButtonFormField<String>(initialValue: branch, isExpanded: true, decoration: const InputDecoration(labelText: 'Branch', isDense: true), items: [const DropdownMenuItem(value: 'All', child: Text('All branches')), ...branchOptions.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis)))], onChanged: (v) => update(() => branch = v ?? 'All'))),
-            SizedBox(width: 190, child: DropdownButtonFormField<String>(initialValue: department, isExpanded: true, decoration: const InputDecoration(labelText: 'Department', isDense: true), items: [const DropdownMenuItem(value: 'All', child: Text('All departments')), ...departmentOptions.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis)))], onChanged: (v) => update(() => department = v ?? 'All'))),
-          ]),
-          Align(alignment: Alignment.centerLeft, child: Text('${selected.length} employees selected')),
-          Wrap(spacing: 4, children: [for (var i=0;i<7;i++) FilterChip(label: Text(labels[i]), selected: common.contains(i+1),
-            onSelected: saving ? null : (v) => update(() => v ? common.add(i+1) : common.remove(i+1)))]),
-          Align(alignment: Alignment.centerRight, child: TextButton.icon(
-            onPressed: saving || selected.isEmpty ? null : () => update(() {
-              for (final id in selected) { values[id]!..clear()..addAll(common); }
-            }), icon: const Icon(Icons.done_all), label: const Text('Apply days to selected'))),
-          Row(children: [TextButton(onPressed: () => update(() => selected.addAll(activePeople.where((p) { final rec=p['employee_records']; final b=rec is Map?rec['branch_id']?.toString():null; final d=rec is Map?rec['department_id']?.toString():null; final code=rec is Map?'${rec['employee_code']??''}':'${p['employee_code']??''}'; return (query.isEmpty||'${p['full_name']??''} $code'.toLowerCase().contains(query))&&(branch=='All'||b==branch)&&(department=='All'||d==department); }).map((p) => p['id'].toString()))), child: const Text('Select All Filtered')), 
-            TextButton(onPressed: () => update(selected.clear), child: const Text('Clear'))]),
-          Expanded(child: ListView(children: [for (final p in activePeople.where((p) {
-            final rec=p['employee_records'];
-            final code=rec is Map ? '${rec['employee_code']??''}' : '${p['employee_code']??''}';
-            final b=rec is Map?rec['branch_id']?.toString():null; final d=rec is Map?rec['department_id']?.toString():null;
-            return (query.isEmpty || '${p['full_name']??''} $code'.toLowerCase().contains(query)) && (branch=='All'||b==branch) && (department=='All'||d==department);
-          })) Builder(builder: (_) {
-            final id=p['id'].toString(); final rec=p['employee_records'];
-            final code=rec is Map ? '${rec['employee_code']??'Not assigned'}' : '${p['employee_code']??'Not assigned'}';
-            return Card(child: Padding(padding: const EdgeInsets.all(8), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              CheckboxListTile(dense:true, contentPadding:EdgeInsets.zero, value:selected.contains(id),
-                onChanged:(v)=>update(()=>v==true?selected.add(id):selected.remove(id)),
-                title:Text('${p['full_name']??'Employee'}'), subtitle:Text('ID: $code')),
-              Wrap(spacing:2, children:[for(var i=0;i<7;i++) FilterChip(label:Text(labels[i]), selected:values[id]!.contains(i+1),
-                onSelected:saving?null:(v)=>update(()=>v?values[id]!.add(i+1):values[id]!.remove(i+1)))]),
-              Align(alignment:Alignment.centerRight,child:TextButton.icon(onPressed:saving?null:() async { update(()=>saving=true); try { final days=values[id]!.toList()..sort(); await client.rpc('hr_set_employee_weekly_off',params:{'p_employee_id':id,'p_weekdays':days}); if(ctx.mounted)ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content:Text('${p['full_name']??'Employee'} weekly off saved.'))); } catch(e) { if(ctx.mounted)ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content:Text(smartHrErrorMessage(e)))); } finally { if(ctx.mounted)update(()=>saving=false); } },icon:const Icon(Icons.save_outlined),label:const Text('Save This Employee')))
-            ])));
-          })]))
-        ])),
-        actions: [TextButton(onPressed:saving?null:()=>Navigator.pop(ctx,false), child:const Text('Cancel')),
-          FilledButton(onPressed:saving||selected.isEmpty?null:()=>Navigator.pop(ctx,true), child:Text('Save All (${selected.length})'))],
-      )));
-    if (ok != true || !mounted) return;
-    try {
-      setState(() => loading = true);
-      for (final id in selected) {
-        final days = values[id]!.toList()..sort();
-        await client.rpc('hr_set_employee_weekly_off', params: {'p_employee_id': id, 'p_weekdays': days});
-      }
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Weekly off updated for ${selected.length} employees')));
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Weekly-off update incomplete: ${smartHrErrorMessage(e)}')));
-      }
-    } finally { if (mounted) setState(() => loading = false); }
   }
 
   Future<void> configureWeeklyOff(Map<String, dynamic> person) async {
@@ -1406,12 +986,12 @@ class _EmployeesPageState extends State<EmployeesPage> {
             child: pw.Row(children: [
               pw.Expanded(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
                 pw.Text('EMPLOYEE', style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey700)),
-                pw.Text(display(person['full_name']), style: pw.TextStyle(
+                pw.Text(SmartHrPdfStyle.safe(display(person['full_name'])), style: pw.TextStyle(
                   fontSize: 15, fontWeight: pw.FontWeight.bold, color: SmartHrPdfStyle.navy)),
               ])),
               pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.end, children: [
                 pw.Text('EMPLOYEE ID', style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey700)),
-                pw.Text(display(record['employee_code']), style: pw.TextStyle(
+                pw.Text(SmartHrPdfStyle.safe(display(record['employee_code'])), style: pw.TextStyle(
                   fontSize: 12, fontWeight: pw.FontWeight.bold, color: SmartHrPdfStyle.navy)),
               ]),
             ]),

@@ -1,4 +1,5 @@
 import 'smarthr_error_messages.dart';
+import 'smarthr_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -82,35 +83,68 @@ class _HrCompOffAdjustmentPageState extends State<HrCompOffAdjustmentPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('Comp Off Adjustments')),
       body: RefreshIndicator(onRefresh: _loadEmployees, child: ListView(padding: const EdgeInsets.all(16), children: [
+        const SmartHrSectionHeader(
+          title: 'Comp Off Adjustments',
+          subtitle: 'Manually credit or deduct employee Comp Off balance with audit logs',
+          icon: Icons.tune_rounded,
+        ),
+        const SizedBox(height: 8),
         Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const Text('HR Manual Balance Update', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 12),
+          const SmartHrSectionTitle(title: 'HR Manual Balance Update', icon: Icons.account_balance_wallet_outlined),
+          const SizedBox(height: 8),
           DropdownButtonFormField<String>(key: ValueKey(_employeeId), initialValue: _employeeId, isExpanded: true, decoration: const InputDecoration(labelText: 'Employee', border: OutlineInputBorder()),
             items: _employees.map((e) => DropdownMenuItem(value: e['id'].toString(), child: Text((e['full_name']?.toString().trim().isNotEmpty == true) ? e['full_name'].toString() : 'Unnamed employee'))).toList(),
             onChanged: _saving ? null : (v) async { setState(() { _employeeId = v; _balance = null; }); await _loadSelected(); }),
           const SizedBox(height: 12),
-          Container(padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: Theme.of(context).colorScheme.primaryContainer, borderRadius: BorderRadius.circular(12)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(name, style: const TextStyle(fontWeight: FontWeight.w700)),
-            const SizedBox(height: 4), Text('Current balance: ${_balance?.toStringAsFixed(2) ?? '—'} day(s)', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-          ])),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(colors: [Color(0xFF0A3168), Color(0xFF0756B8)]),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(name, style: const TextStyle(fontWeight: FontWeight.w700, color: Colors.white70)),
+              const SizedBox(height: 4),
+              Text('Current balance: ${_balance?.toStringAsFixed(2) ?? '—'} day(s)', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Colors.white)),
+            ]),
+          ),
           const SizedBox(height: 12),
           TextField(controller: _amount, keyboardType: const TextInputType.numberWithOptions(signed: true, decimal: true), decoration: const InputDecoration(labelText: 'Adjustment days', helperText: 'Use +0.5 / +1.0 to add, -0.5 / -1.0 to deduct', border: OutlineInputBorder())),
           const SizedBox(height: 12),
-          TextField(controller: _reason, minLines: 2, maxLines: 3, decoration: const InputDecoration(labelText: 'Reason (required)', border: OutlineInputBorder())),
+          TextField(
+            controller: _reason,
+            minLines: 2,
+            maxLines: 3,
+            maxLength: 500,
+            decoration: const InputDecoration(
+              labelText: 'Reason *',
+              helperText: 'Minimum 3 characters required',
+              border: OutlineInputBorder(),
+            ),
+          ),
           const SizedBox(height: 14),
           FilledButton.icon(onPressed: _saving || _loading ? null : _save, icon: const Icon(Icons.save_outlined), label: Text(_saving ? 'Saving...' : 'Update balance')),
         ]))),
         if (_error != null) Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(_error!, style: const TextStyle(color: Colors.red))),
         const SizedBox(height: 16),
-        const Text('Adjustment history', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-        const SizedBox(height: 8),
-        if (_history.isEmpty) const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('No manual adjustments for this employee.'))),
+        const SmartHrSectionTitle(title: 'Adjustment History', icon: Icons.history_rounded),
+        if (_history.isEmpty) const SmartHrEmptyCard(icon: Icons.history_toggle_off, title: 'No manual adjustments yet', subtitle: 'Balance updates for this employee will appear here.'),
         ..._history.map((r) {
           final days = (num.tryParse('${r['adjustment_days'] ?? 0}') ?? 0).toDouble();
           return Card(child: ListTile(
-            leading: Icon(days >= 0 ? Icons.add_circle_outline : Icons.remove_circle_outline),
-            title: Text('${days > 0 ? '+' : ''}${days.toStringAsFixed(2)} day(s)'),
-            subtitle: Text('${r['reason']}\nBy ${r['adjusted_by_name']} · ${r['created_at']}'), isThreeLine: true,
+            leading: CircleAvatar(
+              backgroundColor: (days >= 0 ? const Color(0xFF16A34A) : const Color(0xFFDC2626)).withValues(alpha: 0.12),
+              child: Icon(days >= 0 ? Icons.add_rounded : Icons.remove_rounded, color: days >= 0 ? const Color(0xFF16A34A) : const Color(0xFFDC2626)),
+            ),
+            title: SmartHrStatusPill(
+              '${days > 0 ? '+' : ''}${days.toStringAsFixed(2)} day(s)',
+              color: days >= 0 ? const Color(0xFF16A34A) : const Color(0xFFDC2626),
+            ),
+            subtitle: Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text('${r['reason']}\nBy ${r['adjusted_by_name']} • ${r['created_at']}'),
+            ),
+            isThreeLine: true,
           ));
         }),
       ])),

@@ -181,7 +181,7 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
         if (starts.isEmpty) continue; // No punch is not automatically a late/early exception.
         final grace = (template['grace_minutes'] as num?)?.toInt() ?? 0;
         final late = starts.first.isAfter(begin.add(Duration(minutes: grace)));
-        final early = matched.every((s) => s['clock_out'] != null) && ends.isNotEmpty && ends.last.isBefore(finish);
+        final early = ends.isNotEmpty && ends.last.isBefore(finish);
         if (!late && !early) continue;
         final review = byKey['$id|$date'];
         final code = assignments[id]?['employee_code']?.toString().trim() ?? '';
@@ -231,28 +231,27 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, updateDialog) => AlertDialog(
-          title: Row(children: [
-            Icon(decision == 'approved' ? Icons.fact_check_outlined : Icons.gpp_bad_outlined,
-              color: decision == 'approved' ? Colors.green.shade700 : Colors.red.shade700),
-            const SizedBox(width: 10),
-            Expanded(child: Text('${decision == 'approved' ? 'Approve' : 'Reject'} ${eligible.length} exceptions?')),
-          ]),
-          content: SizedBox(width: 420, child: SingleChildScrollView(child: Column(
+          title: SmartHrDialogHeader(
+            icon: decision == 'approved' ? Icons.fact_check_outlined : Icons.gpp_bad_outlined,
+            accent: decision == 'approved' ? Colors.green.shade700 : Colors.red.shade700,
+            title: '${decision == 'approved' ? 'Approve' : 'Reject'} ${eligible.length} Exceptions?',
+            subtitle: '${eligible.length} selected pending case(s) will be reviewed',
+          ),
+          content: SmartHrDialogWidth(maxWidth: 440, child: SingleChildScrollView(child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('${eligible.length} selected pending case(s) will be reviewed.',
-                style: const TextStyle(fontWeight: FontWeight.w600)),
-              const SizedBox(height: 6),
-              const Text('Attendance punches and payroll will not be changed.'),
-              const SizedBox(height: 16),
+              const SmartHrDialogNotice(
+                text: 'Attendance punches and payroll totals will not be modified automatically.',
+              ),
+              const SizedBox(height: 14),
               SmartHrKeyboardField(
                 controller: controller,
                 onChanged: (_) => updateDialog(() {}),
                 maxLength: 500,
                 maxLines: 3,
                 decoration: InputDecoration(
-                  labelText: 'HR reason',
+                  labelText: 'HR reason *',
                   helperText: 'At least 5 characters required',
                   border: const OutlineInputBorder(),
                   errorText: controller.text.trim().isNotEmpty && controller.text.trim().length < 5
@@ -262,10 +261,13 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
             ],
           ))),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+            OutlinedButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
             FilledButton.icon(
+              style: decision == 'approved'
+                  ? FilledButton.styleFrom(backgroundColor: const Color(0xFF087F69))
+                  : FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
               onPressed: controller.text.trim().length < 5 ? null : () => Navigator.pop(dialogContext, controller.text.trim()),
-              icon: Icon(decision == 'approved' ? Icons.check_circle_outline : Icons.cancel_outlined),
+              icon: Icon(decision == 'approved' ? Icons.check_circle_outline : Icons.cancel_outlined, size: 18),
               label: Text(decision == 'approved' ? 'Approve selected' : 'Reject selected'),
             ),
           ],
@@ -322,8 +324,12 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
       ]),
     );
     showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
-      title: const Text('Attendance exception details'),
-      content: SizedBox(width: 520, child: SingleChildScrollView(child: Column(
+      title: const SmartHrDialogHeader(
+        icon: Icons.fact_check_outlined,
+        title: 'Attendance Exception Details',
+        subtitle: 'Provisional timing comparison for HR review',
+      ),
+      content: SmartHrDialogWidth(maxWidth: 520, child: SingleChildScrollView(child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -383,8 +389,7 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
   /// Generate a printable, read-only report from the same filtered rows as CSV.
   Future<void> printAnalyticsPdf(List<Map<String, dynamic>> rows) async {
     final document = pw.Document();
-    String safe(Object? value) => (value?.toString() ?? '')
-        .replaceAll(RegExp(r'[^\x20-\x7E]'), ' ');
+    String safe(Object? value) => SmartHrPdfStyle.safe(value);
     String statusCount(String value) =>
         rows.where((r) => r['status'] == value).length.toString();
     final late = rows.where((r) => r['issue'].toString().contains('Late in')).length;
@@ -415,9 +420,9 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
       build: (context) => [
         SmartHrPdfStyle.header('HR Attendance Exception Analytics'),
         pw.SizedBox(height: 8),
-        pw.Text('Month: $period  |  Work dates: $range'),
-        pw.Text('Review: $filter  |  Issue: $issueFilter  |  Search: ${search.isEmpty ? 'All' : safe(search)}'),
-        pw.Text('Branch: ${branchFilter == 'all' ? 'All' : branchFilter == 'unassigned' ? 'Unassigned' : safe(unitName(branches, branchFilter))}  |  Department: ${departmentFilter == 'all' ? 'All' : departmentFilter == 'unassigned' ? 'Unassigned' : safe(unitName(departments, departmentFilter))}'),
+        pw.Text(safe('Month: $period  |  Work dates: $range')),
+        pw.Text(safe('Review: $filter  |  Issue: $issueFilter  |  Search: ${search.isEmpty ? 'All' : search}')),
+        pw.Text(safe('Branch: ${branchFilter == 'all' ? 'All' : branchFilter == 'unassigned' ? 'Unassigned' : unitName(branches, branchFilter)}  |  Department: ${departmentFilter == 'all' ? 'All' : departmentFilter == 'unassigned' ? 'Unassigned' : unitName(departments, departmentFilter)}')),
         pw.SizedBox(height: 12),
         pw.Text('Total: ${rows.length}   Pending: ${statusCount('pending')}   Approved: ${statusCount('approved')}   Rejected: ${statusCount('rejected')}'),
         pw.Text('Late in: $late   Early out: $early (one record may count in both)'),
@@ -556,12 +561,18 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
       if (pending.isEmpty) 'No pending attendance exceptions for this month.',
     ];
     showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
-      title: const Row(children: [Icon(Icons.notifications_active_outlined), SizedBox(width: 10), Expanded(child: Text('HR Exception Alerts'))]),
-      content: SizedBox(width: 420, child: SingleChildScrollView(child: Column(
+      title: const SmartHrDialogHeader(
+        icon: Icons.notifications_active_outlined,
+        accent: Color(0xFFD97706),
+        title: 'HR Exception Alerts',
+        subtitle: 'Pending exception summary for this month',
+      ),
+      content: SmartHrDialogWidth(maxWidth: 420, child: SingleChildScrollView(child: Column(
         mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
         children: [for (final alert in alerts) Padding(
-          padding: const EdgeInsets.only(bottom: 12), child: Text('• $alert'))]))),
-      actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Close'))],
+          padding: const EdgeInsets.only(bottom: 10),
+          child: SmartHrDialogNotice(accent: const Color(0xFFD97706), icon: Icons.notifications_none_rounded, text: alert))]))),
+      actions: [FilledButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Close'))],
     ));
   }
 

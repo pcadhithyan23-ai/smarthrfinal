@@ -9,6 +9,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'csv_export.dart';
 import 'xlsx_export.dart';
+import 'smarthr_pdf_style.dart';
 
 class HrCompOffHistoryPage extends StatefulWidget {
   final String? initialEmployeeId;
@@ -107,8 +108,10 @@ class _HrCompOffHistoryPageState extends State<HrCompOffHistoryPage> {
         pw.Text('Credits: ${totalCredits.toStringAsFixed(2)} days   Used: ${totalUsed.toStringAsFixed(2)} days   Net movement: ${netMovement.toStringAsFixed(2)} days'),
         pw.SizedBox(height: 12),
         pw.TableHelper.fromTextArray(
-          headers: _headers,
-          data: _exportRows,
+          headers: _headers.map(SmartHrPdfStyle.safe).toList(),
+          data: _exportRows
+              .map((row) => row.map(SmartHrPdfStyle.safe).toList())
+              .toList(),
           headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 8),
           cellStyle: const pw.TextStyle(fontSize: 7),
           cellPadding: const pw.EdgeInsets.all(5),
@@ -199,7 +202,9 @@ class _HrCompOffHistoryPageState extends State<HrCompOffHistoryPage> {
           if (exporting) const LinearProgressIndicator(),
           if (loading) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
           if (error != null) Padding(padding: const EdgeInsets.all(12), child: Text(error!, style: const TextStyle(color: Colors.red))),
-          if (!loading && rows.isEmpty) const Card(child: Padding(padding: EdgeInsets.all(18), child: Text('No Comp Off ledger entries found for the selected filters.'))),
+        const SizedBox(height: 14),
+        if (!loading && rows.isEmpty)
+          const Card(child: Padding(padding: EdgeInsets.all(24), child: Center(child: Text('No Comp Off ledger entries found for the selected filters.')))),
           ...rows.map((r) {
             final days = _days(r);
             final positive = days >= 0;
@@ -212,8 +217,16 @@ class _HrCompOffHistoryPageState extends State<HrCompOffHistoryPage> {
               subtitle: Text('${r['event_date']}  •  ${r['reason']}\nBy ${r['actor_name']}',
                 maxLines: 3, overflow: TextOverflow.ellipsis),
               isThreeLine: true,
-              trailing: Text('${days > 0 ? '+' : ''}${days.toStringAsFixed(2)} d',
-                style: TextStyle(color: color, fontWeight: FontWeight.w800)),
+              trailing: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.11),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: color.withValues(alpha: 0.3)),
+                ),
+                child: Text('${days > 0 ? '+' : ''}${days.toStringAsFixed(2)} d',
+                  style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 12)),
+              ),
             ));
           }),
           const SizedBox(height: 20),

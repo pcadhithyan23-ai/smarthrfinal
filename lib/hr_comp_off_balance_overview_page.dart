@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'hr_comp_off_adjustment_page.dart';
 import 'hr_comp_off_history_page.dart';
 import 'smarthr_error_messages.dart';
+import 'smarthr_theme.dart';
 
 class HrCompOffBalanceOverviewPage extends StatefulWidget {
   const HrCompOffBalanceOverviewPage({super.key});
@@ -52,14 +53,21 @@ class _HrCompOffBalanceOverviewPageState extends State<HrCompOffBalanceOverviewP
       ]),
       body: RefreshIndicator(onRefresh: load, child: ListView(
         padding: const EdgeInsets.all(16), children: [
+          const SmartHrSectionHeader(
+            title: 'Comp Off Management',
+            subtitle: 'Monitor balances, credits, usage, and manual HR adjustments',
+            icon: Icons.event_available_rounded,
+          ),
+          const SizedBox(height: 10),
           Container(
-            padding: const EdgeInsets.all(18),
+            padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
-              gradient: const LinearGradient(colors: [Color(0xFF203B78), Color(0xFF426AC0)]),
-              borderRadius: BorderRadius.circular(18),
+              gradient: const LinearGradient(colors: [Color(0xFF0A3168), Color(0xFF0756B8), Color(0xFF1482DB)]),
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: const [BoxShadow(color: Color(0x2007479E), blurRadius: 18, offset: Offset(0, 6))],
             ),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('Organization Comp Off Balance', style: TextStyle(color: Colors.white70)),
+              const Text('Organization Comp Off Balance', style: TextStyle(color: Colors.white70, fontSize: 13)),
               const SizedBox(height: 6),
               Text('${totalBalance.toStringAsFixed(2)} days', style: const TextStyle(color: Colors.white, fontSize: 29, fontWeight: FontWeight.w800)),
               const SizedBox(height: 12),
@@ -70,7 +78,7 @@ class _HrCompOffBalanceOverviewPageState extends State<HrCompOffBalanceOverviewP
               ]),
             ]),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
           Wrap(spacing: 10, runSpacing: 10, children: [
             FilledButton.icon(
               onPressed: () => Navigator.push(context, MaterialPageRoute(
@@ -100,36 +108,53 @@ class _HrCompOffBalanceOverviewPageState extends State<HrCompOffBalanceOverviewP
             ),
           ),
           const SizedBox(height: 12),
-          const Text('Employee balances', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+          const SmartHrSectionTitle(title: 'Employee Balances', icon: Icons.groups_outlined),
           if (loading) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
-          if (error != null) Card(child: Padding(padding: const EdgeInsets.all(14), child: Text('Unable to load balances: $error'))),
+          if (error != null) Card(child: Padding(padding: const EdgeInsets.all(14), child: Text('Unable to load balances: $error', style: const TextStyle(color: Colors.red)))),
           if (!loading && error == null && list.isEmpty)
-            const Card(child: Padding(padding: EdgeInsets.all(18), child: Text('No employee balances found.'))),
+            const SmartHrEmptyCard(
+              icon: Icons.event_busy_outlined,
+              title: 'No employee balances found',
+              subtitle: 'Balances appear once employees receive Comp Off credits or adjustments.',
+            ),
           ...list.map((r) {
             final balance = amount(r, 'available_balance');
-            return Card(margin: const EdgeInsets.only(bottom: 9), child: InkWell(
-              borderRadius: BorderRadius.circular(12),
+            return Card(margin: const EdgeInsets.only(bottom: 10), child: InkWell(
+              borderRadius: BorderRadius.circular(18),
               onTap: () => Navigator.push(context, MaterialPageRoute(
                 builder: (_) => HrCompOffHistoryPage(initialEmployeeId: r['employee_id'].toString()),
               )),
               child: Padding(
-                padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                padding: const EdgeInsets.all(15), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Row(children: [
-                    const CircleAvatar(child: Icon(Icons.person_outline)),
+                    CircleAvatar(
+                      backgroundColor: const Color(0xFFEAF2FF),
+                      child: const Icon(Icons.person_outline, color: SmartHrTheme.primary),
+                    ),
                     const SizedBox(width: 10),
-                    Expanded(child: Text((r['employee_name'] ?? 'Employee').toString(), style: const TextStyle(fontWeight: FontWeight.w800))),
-                    Text('${balance.toStringAsFixed(2)} d', style: TextStyle(fontWeight: FontWeight.w900, color: balance > 0 ? const Color(0xFF0F9D83) : Colors.grey[700])),
+                    Expanded(child: Text((r['employee_name'] ?? 'Employee').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15))),
+                    SmartHrStatusPill(
+                      '${balance.toStringAsFixed(2)} d',
+                      color: balance > 0 ? const Color(0xFF0F9D83) : const Color(0xFF64748B),
+                    ),
                     const SizedBox(width: 4),
-                    const Icon(Icons.chevron_right_rounded, color: Colors.grey),
+                    const Icon(Icons.chevron_right_rounded, color: Color(0xFF94A3B8)),
                   ]),
                   const SizedBox(height: 12),
-                  Wrap(spacing: 16, runSpacing: 8, children: [
-                    _detail('Credits', amount(r, 'total_credits')),
-                    _detail('Used', amount(r, 'total_used')),
-                    _detail('Adjustments', amount(r, 'manual_adjustments'), signed: true),
-                  ]),
-                  const SizedBox(height: 6),
-                  const Text('Tap to view employee ledger', style: TextStyle(fontSize: 11, color: Colors.grey)),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF6F9FF),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Wrap(spacing: 22, runSpacing: 8, children: [
+                      _detail('Credits', amount(r, 'total_credits')),
+                      _detail('Used', amount(r, 'total_used')),
+                      _detail('Adjustments', amount(r, 'manual_adjustments'), signed: true),
+                    ]),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text('Tap to view employee ledger', style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
                 ]),
               ),
             ));

@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 
 /// Disposes text controllers (or any ChangeNotifier) that were handed to a
 /// dialog, but only after the dialog's exit transition has completely
@@ -20,4 +20,265 @@ void smarthrDisposeLater(Iterable<ChangeNotifier> notifiers) {
       }
     }
   });
+}
+
+/// Consistent icon-badge header for SmartHr dialogs.
+class SmartHrDialogHeader extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final Color accent;
+  final Widget? trailing;
+
+  const SmartHrDialogHeader({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    this.accent = const Color(0xFF0756B8),
+    this.trailing,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.11),
+                borderRadius: BorderRadius.circular(13),
+                border: Border.all(color: accent.withValues(alpha: 0.22)),
+              ),
+              child: Icon(icon, size: 22, color: accent),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.3,
+                      color: Color(0xFF10294B),
+                    ),
+                  ),
+                  if (subtitle != null && subtitle!.trim().isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle!,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFF64748B),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (trailing != null) ...[const SizedBox(width: 8), trailing!],
+          ],
+        ),
+        const SizedBox(height: 12),
+        const Divider(height: 1, color: Color(0xFFE7EFFA)),
+      ],
+    );
+  }
+}
+
+/// Structured key-value summary panel inside confirmation dialogs.
+class SmartHrDialogInfoCard extends StatelessWidget {
+  final List<(String, String)> rows;
+  final Color backgroundColor;
+  final Color borderColor;
+
+  const SmartHrDialogInfoCard({
+    super.key,
+    required this.rows,
+    this.backgroundColor = const Color(0xFFF6F9FF),
+    this.borderColor = const Color(0xFFDCE7F5),
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: backgroundColor,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: borderColor),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < rows.length; i++) ...[
+            if (i > 0) const SizedBox(height: 8),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 112,
+                  child: Text(
+                    rows[i].$1,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF64748B),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    rows[i].$2,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF10294B),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Responsive width wrapper so dialogs remain crisp on mobile and desktop.
+class SmartHrDialogWidth extends StatelessWidget {
+  final Widget child;
+  final double maxWidth;
+
+  const SmartHrDialogWidth({
+    super.key,
+    required this.child,
+    this.maxWidth = 480,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final width = (MediaQuery.of(context).size.width - 56)
+        .clamp(280.0, maxWidth)
+        .toDouble();
+    return SizedBox(width: width, child: child);
+  }
+}
+
+/// Soft notice strip for cautions or audit notes inside dialogs.
+class SmartHrDialogNotice extends StatelessWidget {
+  final String text;
+  final Color accent;
+  final IconData icon;
+
+  const SmartHrDialogNotice({
+    super.key,
+    required this.text,
+    this.accent = const Color(0xFF0756B8),
+    this.icon = Icons.info_outline_rounded,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.07),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: accent.withValues(alpha: 0.2)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 17, color: accent),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(
+                fontSize: 12.5,
+                height: 1.4,
+                color: accent == const Color(0xFF0756B8)
+                    ? const Color(0xFF1E3A5F)
+                    : accent,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Outer dialog padding tuned so employee-list and bulk dialogs use more
+/// screen width and height while staying comfortably clear of screen edges.
+const EdgeInsets smartHrDialogInsetPadding = EdgeInsets.symmetric(
+  horizontal: 16,
+  vertical: 16,
+);
+
+/// Computes a generous responsive dialog size for employee lists and bulk tools.
+Size smartHrBulkDialogSize(
+  BuildContext context, {
+  double maxWidth = 840,
+  double maxHeight = 760,
+}) {
+  final screen = MediaQuery.of(context).size;
+  return Size(
+    (screen.width - 32).clamp(290.0, maxWidth).toDouble(),
+    (screen.height * 0.88).clamp(380.0, maxHeight).toDouble(),
+  );
+}
+
+/// Single scrollable container for dialogs containing filter controls above an
+/// employee list so users scroll vertically through all employees smoothly
+/// instead of being squeezed into a short inner list box.
+class SmartHrDialogScrollView extends StatefulWidget {
+  final List<Widget> slivers;
+
+  const SmartHrDialogScrollView({
+    super.key,
+    required this.slivers,
+  });
+
+  @override
+  State<SmartHrDialogScrollView> createState() =>
+      _SmartHrDialogScrollViewState();
+}
+
+class _SmartHrDialogScrollViewState extends State<SmartHrDialogScrollView> {
+  final ScrollController _controller = ScrollController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scrollbar(
+      controller: _controller,
+      thumbVisibility: true,
+      child: CustomScrollView(
+        controller: _controller,
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        slivers: widget.slivers,
+      ),
+    );
+  }
 }
