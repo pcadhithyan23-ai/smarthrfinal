@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'smarthr_new_tag.dart';
 import 'smarthr_theme.dart';
 
 /// Corporate module cards shared across SmartHr navigation hubs.
@@ -9,6 +10,7 @@ class CorporateModuleTile extends StatelessWidget {
   final String description;
   final Color accent;
   final VoidCallback onTap;
+  final bool? isNew;
   const CorporateModuleTile({
     super.key,
     required this.icon,
@@ -16,84 +18,98 @@ class CorporateModuleTile extends StatelessWidget {
     required this.description,
     required this.accent,
     required this.onTap,
+    this.isNew,
   });
 
   @override
-  Widget build(BuildContext context) => SmartHrHoverCard(
-    onTap: onTap,
-    accent: accent,
-    borderRadius: 18,
-    child: Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        border: Border(left: BorderSide(color: accent, width: 4)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  accent.withValues(alpha: .16),
-                  accent.withValues(alpha: .06),
+  Widget build(BuildContext context) {
+    final showNew = isNew ?? smartHrHasNewUpdate(title);
+    return SmartHrHoverCard(
+      onTap: onTap,
+      accent: accent,
+      borderRadius: 18,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          border: Border(left: BorderSide(color: accent, width: 4)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    accent.withValues(alpha: .16),
+                    accent.withValues(alpha: .06),
+                  ],
+                ),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: accent.withValues(alpha: .24)),
+              ),
+              child: Icon(icon, color: accent, size: 24),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF10294B),
+                          ),
+                        ),
+                      ),
+                      if (showNew) ...[
+                        const SizedBox(width: 6),
+                        const SmartHrNewTag(compact: true),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    description,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      height: 1.38,
+                      color: Color(0xFF60758F),
+                    ),
+                  ),
                 ],
               ),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: accent.withValues(alpha: .24)),
             ),
-            child: Icon(icon, color: accent, size: 24),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                    color: Color(0xFF10294B),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  description,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    height: 1.38,
-                    color: Color(0xFF60758F),
-                  ),
-                ),
-              ],
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.all(7),
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: .10),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Icon(
+                Icons.arrow_forward_ios_rounded,
+                size: 13,
+                color: accent,
+              ),
             ),
-          ),
-          const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.all(7),
-            decoration: BoxDecoration(
-              color: accent.withValues(alpha: .10),
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Icon(
-              Icons.arrow_forward_ios_rounded,
-              size: 13,
-              color: accent,
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class CorporateModuleGrid extends StatelessWidget {

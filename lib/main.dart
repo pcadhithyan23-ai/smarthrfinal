@@ -16,6 +16,7 @@ import 'admin_manual_correction_page.dart' deferred as manual_corr_page;
 import 'employee_profile_page.dart' deferred as profile_page;
 import 'audit_logs_page.dart' deferred as audit_logs_page;
 import 'smarthr_theme.dart';
+import 'smarthr_new_tag.dart';
 import 'smarthr_celebration.dart';
 import 'smarthr_announcement_popup.dart';
 import 'hr_daily_attendance_details_page.dart' deferred as daily_att_details_page;
@@ -1344,6 +1345,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
             .select('full_name,role,status').eq('id', user.id).maybeSingle()
             .timeout(const Duration(seconds: 15)),
         fetchMyCustomModules(client),
+        SmartHrUpdateTagTracker.ensureLoaded(user.id),
       ]);
       if (!mounted) return;
       final row = boot[0] as Map<String, dynamic>?;
@@ -2121,6 +2123,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
       ];
       final idx = modules.indexOf(m);
       final color = palette[idx % palette.length];
+      final hasNew = smartHrHasNewUpdate(m);
       return SmartHrReveal(
         delayMs: (idx % 8) * 35,
         travel: 10,
@@ -2128,39 +2131,54 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
           onTap: () => openModule(m, role),
           accent: color,
           borderRadius: 18,
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
+          padding: EdgeInsets.zero,
+          child: Stack(
             children: [
-              Container(
-                width: 52,
-                height: 52,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      color.withValues(alpha: .17),
-                      color.withValues(alpha: .06),
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        width: 52,
+                        height: 52,
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [
+                              color.withValues(alpha: .17),
+                              color.withValues(alpha: .06),
+                            ],
+                          ),
+                          borderRadius: BorderRadius.circular(17),
+                          border: Border.all(color: color.withValues(alpha: .22)),
+                        ),
+                        child: Icon(moduleIcon(m), color: color, size: 25),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        m,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12.5,
+                          color: SmartHrTheme.ink,
+                        ),
+                      ),
                     ],
                   ),
-                  borderRadius: BorderRadius.circular(17),
-                  border: Border.all(color: color.withValues(alpha: .22)),
-                ),
-                child: Icon(moduleIcon(m), color: color, size: 25),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                m,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 12.5,
-                  color: SmartHrTheme.ink,
                 ),
               ),
+              if (hasNew)
+                const Positioned(
+                  top: 7,
+                  right: 7,
+                  child: IgnorePointer(child: SmartHrNewTag(compact: true)),
+                ),
             ],
           ),
         ),
@@ -2247,7 +2265,9 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
               ...modules.map((m) => ListTile(leading: Icon(moduleIcon(m), size: 21),
                 dense: true,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                title: Text(m), onTap: () {
+                title: Text(m, maxLines: 1, overflow: TextOverflow.ellipsis),
+                trailing: smartHrHasNewUpdate(m) ? const SmartHrNewTag(compact: true) : null,
+                onTap: () {
                   Navigator.pop(context);
                   openModule(m, role);
                 })),
@@ -2312,7 +2332,9 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                           fontSize: 11, letterSpacing: 1.1, fontWeight: FontWeight.w800))),
                       ...modules.map((m) => ListTile(
                         dense: true, leading: Icon(moduleIcon(m), size: 20),
-                        title: Text(m), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        title: Text(m, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        trailing: smartHrHasNewUpdate(m) ? const SmartHrNewTag(compact: true) : null,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                         hoverColor: const Color(0x1E60A5FA),
                         iconColor: const Color(0xFF8CCBFF), textColor: Colors.white, onTap: () => openModule(m, role))),
                       const SizedBox(height: 20),
@@ -2806,29 +2828,44 @@ class _CorporateQuickActions extends StatelessWidget {
             mainAxisExtent: 106),
           itemBuilder: (context, index) {
             final entry = entries[index];
+            final hasNew = smartHrHasNewUpdate(entry.$1);
             return SmartHrHoverCard(
               accent: entry.$3,
               borderRadius: 15,
               color: entry.$3.withValues(alpha: .08),
               onTap: () => onOpen(entry.$1),
-              padding: const EdgeInsets.all(10),
+              padding: EdgeInsets.zero,
               lift: 2.5,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
+              child: Stack(
+                fit: StackFit.expand,
                 children: [
-                  Icon(entry.$2, color: entry.$3, size: 28),
-                  const SizedBox(height: 8),
-                  Text(
-                    entry.$1,
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: entry.$3,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 14, 10, 10),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(entry.$2, color: entry.$3, size: 26),
+                        const SizedBox(height: 8),
+                        Text(
+                          entry.$1,
+                          textAlign: TextAlign.center,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: entry.$3,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
+                  if (hasNew)
+                    const Positioned(
+                      top: 6,
+                      right: 6,
+                      child: IgnorePointer(child: SmartHrNewTag(compact: true)),
+                    ),
                 ],
               ),
             );
