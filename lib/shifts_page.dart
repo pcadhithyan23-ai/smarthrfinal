@@ -674,27 +674,28 @@ class _ShiftsPageState extends State<ShiftsPage> {
                                 border: OutlineInputBorder(),
                               ),
                             ),
-                            Wrap(
+                            const SizedBox(height: 10),
+                            SmartHrResponsiveGrid(
+                              mobileColumns: 2,
+                              tabletColumns: 3,
+                              desktopColumns: 3,
                               spacing: 8,
-                              runSpacing: 6,
-                              crossAxisAlignment: WrapCrossAlignment.center,
+                              runSpacing: 8,
                               children: [
-                                TextButton(
+                                OutlinedButton.icon(
                                   onPressed: () => chooseTime(true),
-                                  child: Text(
-                                    'Start ${start.format(context)}',
-                                  ),
+                                  icon: const Icon(Icons.login_rounded, size: 17),
+                                  label: Text('Start ${start.format(context)}'),
                                 ),
-                                TextButton(
+                                OutlinedButton.icon(
                                   onPressed: () => chooseTime(false),
-                                  child: Text(
-                                    'End ${end.format(context)}',
-                                  ),
+                                  icon: const Icon(Icons.logout_rounded, size: 17),
+                                  label: Text('End ${end.format(context)}'),
                                 ),
-                                ActionChip(
-                                  avatar: const Icon(Icons.schedule_rounded, size: 16),
-                                  label: const Text('24-Hour Shift (End = Start)'),
+                                OutlinedButton.icon(
                                   onPressed: () => setState(() => end = start),
+                                  icon: const Icon(Icons.schedule_rounded, size: 17),
+                                  label: const Text('24-Hour Shift (End = Start)'),
                                 ),
                               ],
                             ),

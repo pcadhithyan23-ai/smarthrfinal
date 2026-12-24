@@ -340,23 +340,30 @@ class _LeavePageState extends State<LeavePage> {
                     Text('Comp Off Management', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
                   ]),
                   const SizedBox(height: 10),
-                  Wrap(spacing: 8, runSpacing: 8, children: [
-                    FilledButton.icon(
-                      onPressed: () => _openCompOffTool('adjust'),
-                      icon: const Icon(Icons.tune_rounded, size: 18),
-                      label: const Text('Adjust balance'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: () => _openCompOffTool('overview'),
-                      icon: const Icon(Icons.groups_outlined, size: 18),
-                      label: const Text('Balance overview'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: () => _openCompOffTool('history'),
-                      icon: const Icon(Icons.history_rounded, size: 18),
-                      label: const Text('History & reports'),
-                    ),
-                  ]),
+                  SmartHrResponsiveGrid(
+                    mobileColumns: 2,
+                    tabletColumns: 3,
+                    desktopColumns: 3,
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: () => _openCompOffTool('adjust'),
+                        icon: const Icon(Icons.tune_rounded, size: 18),
+                        label: const Text('Adjust balance', maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () => _openCompOffTool('overview'),
+                        icon: const Icon(Icons.groups_outlined, size: 18),
+                        label: const Text('Balance overview', maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () => _openCompOffTool('history'),
+                        icon: const Icon(Icons.history_rounded, size: 18),
+                        label: const Text('History & reports', maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
+                    ],
+                  ),
                 ]),
               ),
             ),
@@ -449,40 +456,30 @@ class _LeavePageState extends State<LeavePage> {
               const SmartHrSectionTitle(title: 'New leave request', icon: Icons.edit_calendar_rounded),
               const SizedBox(height: 16),
               DropdownButtonFormField<String>(
+                isExpanded: true,
                 initialValue: type,
                 decoration: const InputDecoration(labelText: 'Leave type', prefixIcon: Icon(Icons.category_outlined)),
-                items: ['casual','sick','earned','unpaid','comp_off'].map((v) => DropdownMenuItem(value: v, child: Text(v.toUpperCase()))).toList(),
+                items: ['casual','sick','earned','unpaid','comp_off'].map((v) => DropdownMenuItem(value: v, child: Text(v.toUpperCase(), maxLines: 1, overflow: TextOverflow.ellipsis))).toList(),
                 onChanged: busy ? null : (v) { if (v != null) setState(() => type = v); },
               ),
               const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  ChoiceChip(
-                    label: const Text('Full day (1.0)'),
-                    selected: !isHalfDay,
-                    onSelected: busy ? null : (_) => setState(() => isHalfDay = false),
-                  ),
-                  ChoiceChip(
-                    label: const Text('Half day • First half (0.5)'),
-                    selected: isHalfDay && halfDayPeriod == 'first_half',
-                    onSelected: busy ? null : (_) => setState(() {
-                      isHalfDay = true;
-                      halfDayPeriod = 'first_half';
-                      end = start;
-                    }),
-                  ),
-                  ChoiceChip(
-                    label: const Text('Half day • Second half (0.5)'),
-                    selected: isHalfDay && halfDayPeriod == 'second_half',
-                    onSelected: busy ? null : (_) => setState(() {
-                      isHalfDay = true;
-                      halfDayPeriod = 'second_half';
-                      end = start;
-                    }),
-                  ),
+              SmartHrSingleRowSegmentBar<String>(
+                selected: !isHalfDay ? 'full' : halfDayPeriod,
+                enabled: !busy,
+                options: const [
+                  SmartHrSegmentOption(value: 'full', label: 'Full day (1.0)'),
+                  SmartHrSegmentOption(value: 'first_half', label: '1st Half (0.5)'),
+                  SmartHrSegmentOption(value: 'second_half', label: '2nd Half (0.5)'),
                 ],
+                onSelected: (v) => setState(() {
+                  if (v == 'full') {
+                    isHalfDay = false;
+                  } else {
+                    isHalfDay = true;
+                    halfDayPeriod = v;
+                    end = start;
+                  }
+                }),
               ),
               const SizedBox(height: 12),
               OutlinedButton.icon(onPressed: busy ? null : pickDates,
@@ -514,19 +511,16 @@ class _LeavePageState extends State<LeavePage> {
           const SizedBox(height: 22),
           SmartHrSectionTitle(title: widget.canReview ? 'Leave history' : 'My leave requests', icon: Icons.history_rounded),
           const SizedBox(height: 10),
-          Wrap(spacing: 8, runSpacing: 4, children: [
-            for (final option in const [
-              ('all', 'All'),
-              ('pending', 'Pending'),
-              ('approved', 'Approved'),
-              ('rejected', 'Rejected'),
-            ])
-              ChoiceChip(
-                label: Text(option.$2),
-                selected: historyFilter == option.$1,
-                onSelected: (_) => setState(() => historyFilter = option.$1),
-              ),
-          ]),
+          SmartHrSingleRowSegmentBar<String>(
+            selected: historyFilter,
+            options: const [
+              SmartHrSegmentOption(value: 'all', label: 'All'),
+              SmartHrSegmentOption(value: 'pending', label: 'Pending'),
+              SmartHrSegmentOption(value: 'approved', label: 'Approved'),
+              SmartHrSegmentOption(value: 'rejected', label: 'Rejected'),
+            ],
+            onSelected: (v) => setState(() => historyFilter = v),
+          ),
           const SizedBox(height: 12),
           if (history.isEmpty && !busy) const Card(child: Padding(padding: EdgeInsets.all(18), child: Text('No leave requests match this filter.'))),
           ...history.map(requestCard),

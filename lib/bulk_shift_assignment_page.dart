@@ -479,10 +479,12 @@ class _BulkShiftAssignmentPageState extends State<BulkShiftAssignmentPage> {
                                       : (v) => setState(() => _recurring = v),
                                 ),
                                 const SizedBox(height: 8),
-                                Wrap(
+                                SmartHrResponsiveGrid(
+                                  mobileColumns: 1,
+                                  tabletColumns: 2,
+                                  desktopColumns: 2,
                                   spacing: 10,
                                   runSpacing: 10,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
                                     OutlinedButton.icon(
                                       onPressed: _savingBulk
@@ -503,39 +505,36 @@ class _BulkShiftAssignmentPageState extends State<BulkShiftAssignmentPage> {
                                         '${_recurring ? 'Effective from' : 'Work date'}: ${_dateString(_workDate)}',
                                       ),
                                     ),
-                                    SizedBox(
-                                      width: 240,
-                                      child: DropdownButtonFormField<String>(
-                                        key: ValueKey(
-                                          'common-shift-$_commonShift-${_templates.length}',
-                                        ),
-                                        initialValue: _templates.any(
-                                          (t) =>
-                                              t['id'].toString() ==
-                                              _commonShift,
-                                        )
-                                            ? _commonShift
-                                            : null,
-                                        isExpanded: true,
-                                        decoration: const InputDecoration(
-                                          labelText: 'Common shift',
-                                          isDense: true,
-                                        ),
-                                        items: _templates
-                                            .map(
-                                              (t) => DropdownMenuItem(
-                                                value: t['id'].toString(),
-                                                child: Text(
-                                                  t['name'].toString(),
-                                                  overflow: TextOverflow.ellipsis,
-                                                ),
-                                              ),
-                                            )
-                                            .toList(),
-                                        onChanged: _savingBulk
-                                            ? null
-                                            : (v) => setState(() => _commonShift = v),
+                                    DropdownButtonFormField<String>(
+                                      key: ValueKey(
+                                        'common-shift-$_commonShift-${_templates.length}',
                                       ),
+                                      initialValue: _templates.any(
+                                        (t) =>
+                                            t['id'].toString() == _commonShift,
+                                      )
+                                          ? _commonShift
+                                          : null,
+                                      isExpanded: true,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Common shift',
+                                        isDense: true,
+                                      ),
+                                      items: _templates
+                                          .map(
+                                            (t) => DropdownMenuItem(
+                                              value: t['id'].toString(),
+                                              child: Text(
+                                                t['name'].toString(),
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                          )
+                                          .toList(),
+                                      onChanged: _savingBulk
+                                          ? null
+                                          : (v) =>
+                                              setState(() => _commonShift = v),
                                     ),
                                     OutlinedButton.icon(
                                       onPressed: _savingBulk ||
@@ -543,7 +542,10 @@ class _BulkShiftAssignmentPageState extends State<BulkShiftAssignmentPage> {
                                               _selectedIds.isEmpty
                                           ? null
                                           : _applyCommonToSelected,
-                                      icon: const Icon(Icons.fact_check_outlined, size: 18),
+                                      icon: const Icon(
+                                        Icons.fact_check_outlined,
+                                        size: 18,
+                                      ),
                                       label: Text(
                                         'Apply to Selected (${_selectedIds.length})',
                                       ),
@@ -553,7 +555,8 @@ class _BulkShiftAssignmentPageState extends State<BulkShiftAssignmentPage> {
                                               _commonShift == null ||
                                               filtered.isEmpty
                                           ? null
-                                          : () => _updateCommonForAllFiltered(filtered),
+                                          : () =>
+                                              _updateCommonForAllFiltered(filtered),
                                       icon: const Icon(Icons.done_all, size: 18),
                                       label: Text(
                                         'Update Common Shift for All (${filtered.length})',
@@ -572,95 +575,86 @@ class _BulkShiftAssignmentPageState extends State<BulkShiftAssignmentPage> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Wrap(
-                                  spacing: 10,
-                                  runSpacing: 10,
-                                  children: [
-                                    SizedBox(
-                                      width: 240,
-                                      child: SmartHrKeyboardField(
-                                        controller: _searchController,
-                                        decoration: InputDecoration(
-                                          labelText: 'Search employee name or ID',
-                                          prefixIcon: const Icon(Icons.search),
-                                          suffixIcon: _query.isEmpty
-                                              ? null
-                                              : IconButton(
-                                                  icon: const Icon(Icons.clear),
-                                                  onPressed: () {
-                                                    _searchController.clear();
-                                                    setState(() => _query = '');
-                                                  },
-                                                ),
-                                        ),
-                                        onChanged: (v) => setState(
-                                          () => _query = v.trim().toLowerCase(),
-                                        ),
-                                      ),
+                                SmartHrSearchFilterPanel(
+                                  search: SmartHrKeyboardField(
+                                    controller: _searchController,
+                                    decoration: InputDecoration(
+                                      labelText: 'Search employee name or ID',
+                                      prefixIcon: const Icon(Icons.search),
+                                      suffixIcon: _query.isEmpty
+                                          ? null
+                                          : IconButton(
+                                              icon: const Icon(Icons.clear),
+                                              onPressed: () {
+                                                _searchController.clear();
+                                                setState(() => _query = '');
+                                              },
+                                            ),
                                     ),
-                                    SizedBox(
-                                      width: 200,
-                                      child: DropdownButtonFormField<String>(
-                                        initialValue: _branch == 'All' ||
-                                                _branchLabels.containsKey(_branch)
-                                            ? _branch
-                                            : 'All',
-                                        isExpanded: true,
-                                        decoration: const InputDecoration(
-                                          labelText: 'Branch',
-                                          isDense: true,
+                                    onChanged: (v) => setState(
+                                      () => _query = v.trim().toLowerCase(),
+                                    ),
+                                  ),
+                                  filters: [
+                                    DropdownButtonFormField<String>(
+                                      initialValue: _branch == 'All' ||
+                                              _branchLabels.containsKey(_branch)
+                                          ? _branch
+                                          : 'All',
+                                      isExpanded: true,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Branch',
+                                        isDense: true,
+                                      ),
+                                      items: [
+                                        const DropdownMenuItem(
+                                          value: 'All',
+                                          child: Text('All branches', maxLines: 1, overflow: TextOverflow.ellipsis),
                                         ),
-                                        items: [
-                                          const DropdownMenuItem(
-                                            value: 'All',
-                                            child: Text('All branches'),
-                                          ),
-                                          ..._branchLabels.entries.map(
-                                            (e) => DropdownMenuItem(
-                                              value: e.key,
-                                              child: Text(
-                                                e.value,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
+                                        ..._branchLabels.entries.map(
+                                          (e) => DropdownMenuItem(
+                                            value: e.key,
+                                            child: Text(
+                                              e.value,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
                                             ),
                                           ),
-                                        ],
-                                        onChanged: (v) => setState(
-                                          () => _branch = v ?? 'All',
                                         ),
+                                      ],
+                                      onChanged: (v) => setState(
+                                        () => _branch = v ?? 'All',
                                       ),
                                     ),
-                                    SizedBox(
-                                      width: 200,
-                                      child: DropdownButtonFormField<String>(
-                                        initialValue: _department == 'All' ||
-                                                _departmentLabels
-                                                    .containsKey(_department)
-                                            ? _department
-                                            : 'All',
-                                        isExpanded: true,
-                                        decoration: const InputDecoration(
-                                          labelText: 'Department',
-                                          isDense: true,
+                                    DropdownButtonFormField<String>(
+                                      initialValue: _department == 'All' ||
+                                              _departmentLabels
+                                                  .containsKey(_department)
+                                          ? _department
+                                          : 'All',
+                                      isExpanded: true,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Department',
+                                        isDense: true,
+                                      ),
+                                      items: [
+                                        const DropdownMenuItem(
+                                          value: 'All',
+                                          child: Text('All departments', maxLines: 1, overflow: TextOverflow.ellipsis),
                                         ),
-                                        items: [
-                                          const DropdownMenuItem(
-                                            value: 'All',
-                                            child: Text('All departments'),
-                                          ),
-                                          ..._departmentLabels.entries.map(
-                                            (e) => DropdownMenuItem(
-                                              value: e.key,
-                                              child: Text(
-                                                e.value,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
+                                        ..._departmentLabels.entries.map(
+                                          (e) => DropdownMenuItem(
+                                            value: e.key,
+                                            child: Text(
+                                              e.value,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
                                             ),
                                           ),
-                                        ],
-                                        onChanged: (v) => setState(
-                                          () => _department = v ?? 'All',
                                         ),
+                                      ],
+                                      onChanged: (v) => setState(
+                                        () => _department = v ?? 'All',
                                       ),
                                     ),
                                   ],

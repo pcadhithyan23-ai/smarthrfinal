@@ -323,16 +323,10 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
                     const Expanded(
                       child: Text(
                         "Today's Attendance",
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF0A2B5A)),
                       ),
-                    ),
-                    IconButton(
-                      tooltip: 'Refresh attendance',
-                      onPressed: busy ? null : () async {
-                        await refresh();
-                        if (mounted) widget.onAttendanceChanged?.call();
-                      },
-                      icon: const Icon(Icons.refresh_rounded, size: 20),
                     ),
                   ]),
                   const SizedBox(height: 8),

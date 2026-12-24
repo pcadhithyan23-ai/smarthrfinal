@@ -604,10 +604,12 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
                                   ),
                                 ),
                                 const SizedBox(height: 12),
-                                Wrap(
+                                SmartHrResponsiveGrid(
+                                  mobileColumns: 1,
+                                  tabletColumns: 2,
+                                  desktopColumns: 2,
                                   spacing: 10,
                                   runSpacing: 10,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
                                     OutlinedButton.icon(
                                       onPressed: _savingBulk
@@ -628,19 +630,16 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
                                       icon: const Icon(Icons.event, size: 18),
                                       label: Text('Effective: ${_effectiveKey()}'),
                                     ),
-                                    SizedBox(
-                                      width: 240,
-                                      child: SmartHrKeyboardField(
-                                        controller: _commonBasicController,
-                                        keyboardType:
-                                            const TextInputType.numberWithOptions(
-                                          decimal: true,
-                                        ),
-                                        decoration: const InputDecoration(
-                                          labelText: 'Common basic salary (INR)',
-                                          prefixIcon: Icon(Icons.currency_rupee),
-                                          isDense: true,
-                                        ),
+                                    SmartHrKeyboardField(
+                                      controller: _commonBasicController,
+                                      keyboardType:
+                                          const TextInputType.numberWithOptions(
+                                        decimal: true,
+                                      ),
+                                      decoration: const InputDecoration(
+                                        labelText: 'Common basic salary (INR)',
+                                        prefixIcon: Icon(Icons.currency_rupee),
+                                        isDense: true,
                                       ),
                                     ),
                                     OutlinedButton.icon(
@@ -680,94 +679,85 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Wrap(
-                                  spacing: 10,
-                                  runSpacing: 10,
-                                  children: [
-                                    SizedBox(
-                                      width: 240,
-                                      child: SmartHrKeyboardField(
-                                        controller: _searchController,
-                                        decoration: InputDecoration(
-                                          labelText: 'Search employee name or ID',
-                                          prefixIcon: const Icon(Icons.search),
-                                          suffixIcon: _query.isEmpty
-                                              ? null
-                                              : IconButton(
-                                                  icon: const Icon(Icons.clear),
-                                                  onPressed: () {
-                                                    _searchController.clear();
-                                                    setState(() => _query = '');
-                                                  },
-                                                ),
-                                        ),
-                                        onChanged: (v) => setState(
-                                          () => _query = v.trim().toLowerCase(),
-                                        ),
-                                      ),
+                                SmartHrSearchFilterPanel(
+                                  search: SmartHrKeyboardField(
+                                    controller: _searchController,
+                                    decoration: InputDecoration(
+                                      labelText: 'Search employee name or ID',
+                                      prefixIcon: const Icon(Icons.search),
+                                      suffixIcon: _query.isEmpty
+                                          ? null
+                                          : IconButton(
+                                              icon: const Icon(Icons.clear),
+                                              onPressed: () {
+                                                _searchController.clear();
+                                                setState(() => _query = '');
+                                              },
+                                            ),
                                     ),
-                                    SizedBox(
-                                      width: 200,
-                                      child: DropdownButtonFormField<String>(
-                                        key: ValueKey('branch-$_branch-${_branches.length}'),
-                                        initialValue: (_branch == 'All' || _branches.containsKey(_branch))
-                                            ? _branch
-                                            : 'All',
-                                        isExpanded: true,
-                                        decoration: const InputDecoration(
-                                          labelText: 'Branch',
-                                          isDense: true,
+                                    onChanged: (v) => setState(
+                                      () => _query = v.trim().toLowerCase(),
+                                    ),
+                                  ),
+                                  filters: [
+                                    DropdownButtonFormField<String>(
+                                      key: ValueKey('branch-$_branch-${_branches.length}'),
+                                      initialValue: (_branch == 'All' || _branches.containsKey(_branch))
+                                          ? _branch
+                                          : 'All',
+                                      isExpanded: true,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Branch',
+                                        isDense: true,
+                                      ),
+                                      items: [
+                                        const DropdownMenuItem(
+                                          value: 'All',
+                                          child: Text('All branches', maxLines: 1, overflow: TextOverflow.ellipsis),
                                         ),
-                                        items: [
-                                          const DropdownMenuItem(
-                                            value: 'All',
-                                            child: Text('All branches'),
-                                          ),
-                                          ..._branches.entries.map(
-                                            (e) => DropdownMenuItem(
-                                              value: e.key,
-                                              child: Text(
-                                                e.value,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
+                                        ..._branches.entries.map(
+                                          (e) => DropdownMenuItem(
+                                            value: e.key,
+                                            child: Text(
+                                              e.value,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
                                             ),
                                           ),
-                                        ],
-                                        onChanged: (v) => setState(
-                                          () => _branch = v ?? 'All',
                                         ),
+                                      ],
+                                      onChanged: (v) => setState(
+                                        () => _branch = v ?? 'All',
                                       ),
                                     ),
-                                    SizedBox(
-                                      width: 200,
-                                      child: DropdownButtonFormField<String>(
-                                        key: ValueKey('dept-$_department-${_departments.length}'),
-                                        initialValue: (_department == 'All' || _departments.containsKey(_department))
-                                            ? _department
-                                            : 'All',
-                                        isExpanded: true,
-                                        decoration: const InputDecoration(
-                                          labelText: 'Department',
-                                          isDense: true,
+                                    DropdownButtonFormField<String>(
+                                      key: ValueKey('dept-$_department-${_departments.length}'),
+                                      initialValue: (_department == 'All' || _departments.containsKey(_department))
+                                          ? _department
+                                          : 'All',
+                                      isExpanded: true,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Department',
+                                        isDense: true,
+                                      ),
+                                      items: [
+                                        const DropdownMenuItem(
+                                          value: 'All',
+                                          child: Text('All departments', maxLines: 1, overflow: TextOverflow.ellipsis),
                                         ),
-                                        items: [
-                                          const DropdownMenuItem(
-                                            value: 'All',
-                                            child: Text('All departments'),
-                                          ),
-                                          ..._departments.entries.map(
-                                            (e) => DropdownMenuItem(
-                                              value: e.key,
-                                              child: Text(
-                                                e.value,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
+                                        ..._departments.entries.map(
+                                          (e) => DropdownMenuItem(
+                                            value: e.key,
+                                            child: Text(
+                                              e.value,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
                                             ),
                                           ),
-                                        ],
-                                        onChanged: (v) => setState(
-                                          () => _department = v ?? 'All',
                                         ),
+                                      ],
+                                      onChanged: (v) => setState(
+                                        () => _department = v ?? 'All',
                                       ),
                                     ),
                                   ],
@@ -872,7 +862,10 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
                                       14,
                                     ),
                                     children: [
-                                      Wrap(
+                                      SmartHrResponsiveGrid(
+                                        mobileColumns: 2,
+                                        tabletColumns: 3,
+                                        desktopColumns: 5,
                                         spacing: 10,
                                         runSpacing: 10,
                                         children: [
@@ -883,20 +876,17 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
                                             (3, 'Standard Deductions'),
                                             (4, 'OT Rate / Hour'),
                                           ])
-                                            SizedBox(
-                                              width: 170,
-                                              child: TextField(
-                                                controller: c[item.$1],
-                                                keyboardType:
-                                                    const TextInputType.numberWithOptions(
-                                                  decimal: true,
-                                                ),
-                                                onChanged: (_) =>
-                                                    setState(() {}),
-                                                decoration: InputDecoration(
-                                                  labelText: item.$2,
-                                                  isDense: true,
-                                                ),
+                                            TextField(
+                                              controller: c[item.$1],
+                                              keyboardType:
+                                                  const TextInputType.numberWithOptions(
+                                                decimal: true,
+                                              ),
+                                              onChanged: (_) =>
+                                                  setState(() {}),
+                                              decoration: InputDecoration(
+                                                labelText: item.$2,
+                                                isDense: true,
                                               ),
                                             ),
                                         ],
@@ -911,66 +901,96 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
                                         Padding(
                                           padding:
                                               const EdgeInsets.only(bottom: 8),
-                                          child: Row(
-                                            children: [
-                                              SizedBox(
-                                                width: 100,
-                                                child: Text(
-                                                  item.$2,
-                                                  style: const TextStyle(
-                                                    fontWeight: FontWeight.w600,
-                                                  ),
+                                          child: LayoutBuilder(
+                                            builder: (context, rowBounds) {
+                                              final label = Text(
+                                                item.$2,
+                                                style: const TextStyle(
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.w600,
                                                 ),
-                                              ),
-                                              SizedBox(
-                                                width: 135,
-                                                child: DropdownButtonFormField<
-                                                    String>(
-                                                  initialValue: const {'none', 'amount', 'percentage'}.contains(m[item.$1])
-                                                      ? m[item.$1]
-                                                      : 'none',
-                                                  decoration:
-                                                      const InputDecoration(
-                                                    isDense: true,
+                                              );
+                                              final modeDropdown =
+                                                  DropdownButtonFormField<String>(
+                                                isExpanded: true,
+                                                initialValue: const {'none', 'amount', 'percentage'}.contains(m[item.$1])
+                                                    ? m[item.$1]
+                                                    : 'none',
+                                                decoration:
+                                                    const InputDecoration(
+                                                  isDense: true,
+                                                ),
+                                                items: const [
+                                                  DropdownMenuItem(
+                                                    value: 'none',
+                                                    child: Text('Off', maxLines: 1, overflow: TextOverflow.ellipsis),
                                                   ),
-                                                  items: const [
-                                                    DropdownMenuItem(
-                                                      value: 'none',
-                                                      child: Text('Off'),
-                                                    ),
-                                                    DropdownMenuItem(
-                                                      value: 'amount',
-                                                      child: Text('Amount ₹'),
-                                                    ),
-                                                    DropdownMenuItem(
-                                                      value: 'percentage',
-                                                      child: Text('%'),
+                                                  DropdownMenuItem(
+                                                    value: 'amount',
+                                                    child: Text('Amount ₹', maxLines: 1, overflow: TextOverflow.ellipsis),
+                                                  ),
+                                                  DropdownMenuItem(
+                                                    value: 'percentage',
+                                                    child: Text('%', maxLines: 1, overflow: TextOverflow.ellipsis),
+                                                  ),
+                                                ],
+                                                onChanged: rowBusy
+                                                    ? null
+                                                    : (v) => setState(
+                                                          () => m[item.$1] =
+                                                              v ?? 'none',
+                                                        ),
+                                              );
+                                              final valueField = TextField(
+                                                controller: c[item.$3],
+                                                keyboardType:
+                                                    const TextInputType.numberWithOptions(
+                                                  decimal: true,
+                                                ),
+                                                decoration:
+                                                    const InputDecoration(
+                                                  labelText: 'Value',
+                                                  isDense: true,
+                                                ),
+                                              );
+                                              if (rowBounds.maxWidth < 380) {
+                                                return Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    label,
+                                                    const SizedBox(height: 6),
+                                                    Row(
+                                                      children: [
+                                                        Expanded(
+                                                          flex: 5,
+                                                          child: modeDropdown,
+                                                        ),
+                                                        const SizedBox(width: 8),
+                                                        Expanded(
+                                                          flex: 6,
+                                                          child: valueField,
+                                                        ),
+                                                      ],
                                                     ),
                                                   ],
-                                                  onChanged: rowBusy
-                                                      ? null
-                                                      : (v) => setState(
-                                                            () => m[item.$1] =
-                                                                v ?? 'none',
-                                                          ),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 8),
-                                              Expanded(
-                                                child: TextField(
-                                                  controller: c[item.$3],
-                                                  keyboardType:
-                                                      const TextInputType.numberWithOptions(
-                                                    decimal: true,
+                                                );
+                                              }
+                                              return Row(
+                                                children: [
+                                                  SizedBox(
+                                                    width: 86,
+                                                    child: label,
                                                   ),
-                                                  decoration:
-                                                      const InputDecoration(
-                                                    labelText: 'Value',
-                                                    isDense: true,
+                                                  SizedBox(
+                                                    width: 132,
+                                                    child: modeDropdown,
                                                   ),
-                                                ),
-                                              ),
-                                            ],
+                                                  const SizedBox(width: 8),
+                                                  Expanded(child: valueField),
+                                                ],
+                                              );
+                                            },
                                           ),
                                         ),
                                       Text(
@@ -979,9 +999,12 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
                                             Theme.of(context).textTheme.bodySmall,
                                       ),
                                       const SizedBox(height: 10),
-                                      Wrap(
-                                        alignment: WrapAlignment.end,
+                                      SmartHrResponsiveGrid(
+                                        mobileColumns: 2,
+                                        tabletColumns: 2,
+                                        desktopColumns: 2,
                                         spacing: 10,
+                                        runSpacing: 10,
                                         children: [
                                           OutlinedButton.icon(
                                             onPressed: () =>
@@ -990,7 +1013,7 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
                                               Icons.history,
                                               size: 18,
                                             ),
-                                            label: const Text('Salary history'),
+                                            label: const Text('Salary history', maxLines: 1, overflow: TextOverflow.ellipsis),
                                           ),
                                           FilledButton.tonalIcon(
                                             onPressed: rowBusy
@@ -1010,7 +1033,9 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
                                                     size: 18,
                                                   ),
                                             label: const Text(
-                                              'Save This Employee',
+                                              'Save Employee',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
                                             ),
                                           ),
                                         ],

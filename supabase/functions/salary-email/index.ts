@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
 import nodemailer from 'npm:nodemailer@6.10.1';
-import { createClient } from 'npm:@supabase/supabase-js@2';
+import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { PDFDocument, StandardFonts, rgb } from 'npm:pdf-lib@1.17.1';
 
 const cors = {'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization, x-client-info, apikey, content-type'};
@@ -19,6 +19,8 @@ interface PayslipBreakup {
  fixedAllowances: number;
  lopAmount: number;
  lopDays: number | null;
+ dailyRate: number | null;
+ payableDays: number | null;
 }
 
 const numVal = (v: unknown): number => {
@@ -72,25 +74,33 @@ function buildDeductionRows(item: Record<string,unknown>): [string, number][] {
  return rows;
 }
 
-async function loadPayslipBreakup(db: ReturnType<typeof createClient>, payMonth: string, item: Record<string,unknown>): Promise<PayslipBreakup> {
+// deno-lint-ignore no-explicit-any
+async function loadPayslipBreakup(db: SupabaseClient<any>, payMonth: string, item: Record<string,unknown>): Promise<PayslipBreakup> {
  const empId = String(item.employee_id ?? '');
  const [structRes, verRes, dailyRes, lopRes] = await Promise.all([
-  db.from('salary_structures').select('basic,hra,allowances').eq('employee_id', empId).maybeSingle().then(r => r.data).catch(() => null),
-  db.from('salary_structure_versions').select('effective_from,basic,hra,allowances').eq('employee_id', empId).order('effective_from', {ascending:true}).then(r => r.data).catch(() => null),
-  db.from('employee_daily_wage').select('daily_rate').eq('employee_id', empId).maybeSingle().then(r => r.data).catch(() => null),
-  db.rpc('payroll_paid_day_preview', {p_month: payMonth}).then(r => r.data).catch(() => null),
+  db.from('salary_structures').select('basic,hra,allowances').eq('employee_id', empId).maybeSingle().then(r => r.data, () => null),
+  db.from('salary_structure_versions').select('effective_from,basic,hra,allowances').eq('employee_id', empId).order('effective_from', {ascending:true}).then(r => r.data, () => null),
+  db.from('employee_daily_wage').select('daily_rate').eq('employee_id', empId).maybeSingle().then(r => r.data, () => null),
+  db.rpc('payroll_paid_day_preview', {p_month: payMonth}).then(r => r.data, () => null),
  ]);
  const mMatch = /^(\d{4})-(\d{2})/.exec(String(payMonth ?? ''));
+ const dailyRate = dailyRes && numVal((dailyRes as Record<string, unknown>).daily_rate) > 0
+  ? numVal((dailyRes as Record<string, unknown>).daily_rate)
+  : null;
+ let payableDays: number | null = null;
  let lopDays: number | null = null;
  if (mMatch && Array.isArray(lopRes)) {
   const calDays = new Date(Date.UTC(Number(mMatch[1]), Number(mMatch[2]), 0)).getUTCDate();
   const row = (lopRes as Record<string, unknown>[]).find(r => String(r.employee_id ?? '') === empId);
   if (row && row.payable_days != null && Number.isFinite(Number(row.payable_days))) {
-   lopDays = Math.max(0, Math.min(31, calDays - Number(row.payable_days)));
+   payableDays = Number(row.payable_days);
+   if (dailyRate === null && item.attendance_prorated === true) {
+    lopDays = Math.max(0, Math.min(31, calDays - payableDays));
+   }
   }
  }
- if (dailyRes && numVal((dailyRes as Record<string, unknown>).daily_rate) > 0) {
-  return { fixedBasic: numVal(item.basic), fixedHra: 0, fixedAllowances: 0, lopAmount: 0, lopDays };
+ if (dailyRate !== null) {
+  return { fixedBasic: null, fixedHra: 0, fixedAllowances: 0, lopAmount: 0, lopDays: null, dailyRate, payableDays };
  }
  let fixedBasic: number | null = null, fixedHra = 0, fixedAllowances = 0;
  if (mMatch && Array.isArray(verRes) && verRes.length > 0) {
@@ -140,7 +150,7 @@ async function loadPayslipBreakup(db: ReturnType<typeof createClient>, payMonth:
   const diff = fixedTotal - earnedTotal;
   if (diff > 0.009) lopAmount = Math.round(diff * 100) / 100;
  }
- return { fixedBasic: resolvedBasic, fixedHra: resolvedHra, fixedAllowances: resolvedAllowances, lopAmount, lopDays };
+ return { fixedBasic: resolvedBasic, fixedHra: resolvedHra, fixedAllowances: resolvedAllowances, lopAmount, lopDays, dailyRate: null, payableDays };
 }
 
 function emailHtml(name: string, month: string, item: Record<string,unknown>, breakup: PayslipBreakup) {
@@ -148,7 +158,11 @@ function emailHtml(name: string, month: string, item: Record<string,unknown>, br
  const earningsRows = buildEarningsRows(item).map(([label, val]) => `<tr><td style="padding:4px 0;color:#627792">${esc(label)}</td><td style="padding:4px 0" align="right">${esc(rupees(val))}</td></tr>`).join('');
  const deductionRows = buildDeductionRows(item).map(([label, val]) => `<tr><td style="padding:4px 0;color:#627792">${esc(label)}</td><td style="padding:4px 0" align="right">${esc(rupees(val))}</td></tr>`).join('');
  const attendedInfo = `${esc(item.attended_days ?? '—')} / ${esc(item.expected_work_days ?? '—')}` + (breakup.lopDays !== null ? ` &bull; LOP days: ${esc(breakup.lopDays)}` : '');
- const fixedStrip = breakup.fixedBasic !== null ? `<div style="margin-top:10px;padding:10px 12px;background:#ffffff;border:1px solid #dce5f0;border-radius:6px;font-size:12px;color:#334e68">Monthly Basic (Fixed): <strong>${esc(rupees(breakup.fixedBasic))}</strong>${breakup.lopAmount > 0 ? ` &bull; Attendance LOP Cut: <strong style="color:#b42318">- ${esc(rupees(breakup.lopAmount))}</strong>` : ''}</div>` : '';
+ const fixedStrip = breakup.dailyRate !== null
+  ? `<div style="margin-top:10px;padding:10px 12px;background:#ffffff;border:1px solid #dce5f0;border-radius:6px;font-size:12px;color:#334e68">Daily Wage Rate: <strong>${esc(rupees(breakup.dailyRate))}/day</strong>${breakup.payableDays !== null ? ` &bull; Payable Present Days: <strong>${esc(breakup.payableDays)}</strong>` : ''}</div>`
+  : (breakup.fixedBasic !== null
+   ? `<div style="margin-top:10px;padding:10px 12px;background:#ffffff;border:1px solid #dce5f0;border-radius:6px;font-size:12px;color:#334e68">Monthly Basic (Fixed): <strong>${esc(rupees(breakup.fixedBasic))}</strong>${breakup.lopAmount > 0 ? ` &bull; Attendance LOP Cut: <strong style="color:#b42318">- ${esc(rupees(breakup.lopAmount))}</strong>` : ''}</div>`
+   : '');
  return `<!doctype html><html><body style="margin:0;background:#e8edf4;font-family:Arial,sans-serif;color:#142d4e"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#e8edf4"><tr><td align="center" style="padding:20px 10px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background:#ffffff;border-radius:12px;overflow:hidden"><tr><td style="background:#0a1f3d;padding:28px;color:#ffffff"><table role="presentation" width="100%"><tr><td><div style="font-size:30px;font-weight:bold">Smart<span style="color:#53acff">Hr</span></div><div style="font-size:10px;letter-spacing:1px;color:#b3c5dc">ATTENDANCE &amp; PAYROLL</div></td><td align="right" style="font-size:11px;color:#d9e6f6">PAYROLL</td></tr></table><div style="border-top:2px solid #c9a86a;margin:22px 0"></div><div style="font-size:11px;letter-spacing:1px;color:#b3c5dc">${m.toUpperCase()} &bull; PAYROLL NOTIFICATION</div><h1 style="font-size:28px;line-height:1.2;margin:12px 0;color:#ffffff">Your salary has been credited.</h1><p style="font-size:14px;color:#c4d3e7;margin:0">A little appreciation for your hard work.</p></td></tr><tr><td style="padding:26px"><table role="presentation" width="100%"><tr><td><div style="font-size:11px;color:#627792">EMPLOYEE</div><div style="font-size:20px;font-weight:bold;margin:5px 0">${n}</div><div style="font-size:13px;color:#627792">Payroll period: ${m} &bull; Attended: ${attendedInfo}</div></td><td align="right"><span style="background:#e9f6ee;color:#16844a;padding:8px 12px;border-radius:6px;font-size:12px;font-weight:bold">PAID</span></td></tr></table><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:22px;background:#f4f7fb;border:1px solid #dce5f0;border-radius:10px"><tr><td style="padding:20px"><div style="font-size:11px;color:#627792;letter-spacing:1px">NET SALARY CREDITED</div><div style="font-size:34px;font-weight:bold;color:#0a1f3d;margin:8px 0">${net}</div><div style="font-size:12px;color:#16844a">Payment confirmed by payroll administrator</div>${fixedStrip}<table role="presentation" width="100%" style="border-top:1px solid #dce5f0;margin-top:14px;padding-top:10px;font-size:13px"><tr><td colspan="2" style="padding:6px 0 4px;font-size:11px;font-weight:bold;letter-spacing:0.8px;color:#0a1f3d">EARNINGS BREAKDOWN</td></tr>${earningsRows}<tr style="border-top:1px solid #dce5f0"><td style="padding:7px 0;font-weight:bold;color:#0a1f3d">Gross earnings</td><td style="padding:7px 0;font-weight:bold;color:#0a1f3d" align="right">${gross}</td></tr><tr><td colspan="2" style="padding:12px 0 4px;font-size:11px;font-weight:bold;letter-spacing:0.8px;color:#0a1f3d">DEDUCTIONS BREAKDOWN</td></tr>${deductionRows}<tr style="border-top:1px solid #dce5f0"><td style="padding:7px 0;font-weight:bold;color:#b42318">Total deductions</td><td style="padding:7px 0;font-weight:bold;color:#b42318" align="right">${deductions}</td></tr></table></td></tr></table><p style="font-size:16px;font-weight:bold;margin-top:24px">Dear ${n},</p><p style="font-size:14px;line-height:1.7;color:#52647b">Your salary payment for ${m} has been processed and confirmed by our payroll department. Please find your detailed salary statement attached to this email for your records.</p><table role="presentation" width="100%" style="border:1px solid #dce5f0;border-radius:8px;margin:22px 0"><tr><td style="padding:15px"><strong>Monthly Payslip</strong><br><span style="font-size:12px;color:#627792">${m} &bull; Detailed PDF document attached</span></td><td align="right" style="padding:15px;color:#c93838;font-weight:bold">PDF</td></tr></table><div style="background:#0a1f3d;color:#ffffff;padding:16px;border-radius:8px"><strong style="font-size:14px;color:#e2c48b">Private &amp; Confidential</strong><p style="font-size:12px;line-height:1.6;color:#b3c5dc;margin:8px 0 0">This salary statement is intended exclusively for the addressed employee. Please keep it confidential.</p></div><p style="font-size:14px;line-height:1.7;margin-top:24px">Warm regards,<br><strong>Human Resources &amp; Payroll</strong><br>SmartHr</p></td></tr><tr><td align="center" style="background:#f4f7fb;padding:20px;font-size:12px;color:#627792"><strong style="color:#142d4e">SmartHr</strong><br>Powered by Vizmart Apps<br><br>This is an automated payroll notification.<br>&copy; ${new Date().getFullYear()} SmartHr. All Rights Reserved.</td></tr></table></td></tr></table></body></html>`;
 }
 async function payslip(name:string, code:string, month:string, item:Record<string,unknown>, breakup:PayslipBreakup) {
@@ -168,7 +182,13 @@ async function payslip(name:string, code:string, month:string, item:Record<strin
  text('PAYROLL PERIOD',325,684,8.5,true,muted);text(month,325,665,13,true,navy,220);text('Payment confirmed (Paid)',325,647,9.5,true,green);
  text(`Approved OT: ${item.approved_overtime_minutes ?? 0} min`,325,625,9,false,navy,220);
  let tableTop = 588;
- if (breakup.fixedBasic !== null) {
+ if (breakup.dailyRate !== null) {
+  rect(36,568,523,26,pale);
+  const dwLine = `Daily Wage Rate: ${money(breakup.dailyRate)}/day`
+   + (breakup.payableDays !== null ? `  |  Payable Present Days: ${breakup.payableDays}` : '');
+  text(dwLine,46,577,8.5,false,navy,505);
+  tableTop = 554;
+ } else if (breakup.fixedBasic !== null) {
   rect(36,568,523,26,pale);
   const fixedLine = `Monthly Basic (Fixed): ${money(breakup.fixedBasic)}`
    + (breakup.fixedHra > 0 ? `  |  Fixed HRA: ${money(breakup.fixedHra)}` : '')
@@ -231,7 +251,7 @@ Deno.serve(async req => {
  const {data:run,error:re}=await db.from('payroll_runs').select('id,pay_month,status').eq('id',run_id).single();
  if(re||run?.status!=='approved') return reply({message:'Approve payroll first.'},400);
  if(mode==='list') {
- const rows=[]; for(let offset=0;;offset+=500){const {data,error}=await db.from('payroll_items').select('*').eq('run_id',run_id).order('id').range(offset,offset+499); if(error) throw error; rows.push(...data); if(data.length<500) break;}
+ const rows=[]; for(let offset=0;;offset+=500){const {data,error}=await db.from('payroll_items').select('*').eq('run_id',run_id).order('id').range(offset,offset+499); if(error||!data) throw error ?? new Error('Failed to load payroll items'); rows.push(...data); if(data.length<500) break;}
  const empIds=[...new Set(rows.map((r)=>r.employee_id).filter(Boolean))];
  const itemIds=[...new Set(rows.map((r)=>r.id).filter(Boolean))];
  const chunk=<T>(arr:T[],size:number)=>{const out:T[][]=[];for(let i=0;i<arr.length;i+=size)out.push(arr.slice(i,i+size));return out;};
@@ -282,23 +302,26 @@ Deno.serve(async req => {
  const {data:{user:recipient}}=await db.auth.admin.getUserById(item.employee_id);
  if(p?.status!=='active'||!recipient?.email||!recipient.email_confirmed_at) return reply({message:'Employee email is not verified.'},400);
  const {data:record}=await db.from('employee_records').select('employee_code').eq('user_id',item.employee_id).maybeSingle();
- const {data:old}=await db.from('salary_email_delivery').select('status').eq('item_id',item.id).maybeSingle();
+ const {data:old}=await db.from('salary_email_delivery').select('status,updated_at').eq('item_id',item.id).maybeSingle();
  if(old?.status==='sent') return reply({status:'sent'});
- if(old?.status==='sending') return reply({status:'sending'});
+ const staleSending = old?.status==='sending' && old.updated_at && (Date.now() - Date.parse(String(old.updated_at)) > 5 * 60 * 1000);
+ if(old?.status==='sending' && !staleSending) return reply({status:'sending'});
  const month=monthLabel(run.pay_month), name=p.full_name||'Employee', code=record?.employee_code||'Not assigned';
  const breakup=await loadPayslipBreakup(db, String(run.pay_month), item);
  const bytes=await payslip(name,code,month,item,breakup);
- const claim=old?.status==='failed'?await db.from('salary_email_delivery').update({status:'sending',updated_at:new Date().toISOString()}).eq('item_id',item.id).eq('status','failed').select('item_id'):await db.from('salary_email_delivery').insert({item_id:item.id,status:'sending'}).select('item_id');
+ const claim=old?.status==='failed'
+  ? await db.from('salary_email_delivery').update({status:'sending',updated_at:new Date().toISOString()}).eq('item_id',item.id).eq('status','failed').select('item_id')
+  : (staleSending
+   ? await db.from('salary_email_delivery').update({status:'sending',updated_at:new Date().toISOString()}).eq('item_id',item.id).eq('status','sending').eq('updated_at',old.updated_at).select('item_id')
+   : await db.from('salary_email_delivery').insert({item_id:item.id,status:'sending'}).select('item_id'));
  if(claim.error||!claim.data?.length) return reply({status:'sending'});
  const transporter=nodemailer.createTransport({host:'smtp.gmail.com',port:465,secure:true,auth:{user:from,pass:key.replace(/\s/g,'')},connectionTimeout:15000,greetingTimeout:15000,socketTimeout:20000});
  let result;
  try {
  result=await transporter.sendMail({from:{name:'SmartHr Payroll',address:from},to:recipient.email,subject:`Salary credited - ${month} | SmartHr`,text:`Dear ${name},\nYour salary for ${month} has been confirmed as credited by your administrator.\nEmployee ID: ${code}\nGross salary: ${money(item.gross)}\nTotal deductions: ${money(item.deductions)}\nNet salary: ${money(item.net)}\nYour detailed payslip is attached.\nHR Department | SmartHr`,html:emailHtml(name,month,item,breakup),attachments:[{filename:'SmartHr-payslip.pdf',content:Buffer.from(bytes),contentType:'application/pdf'}]});
- } catch(e) {
- const err=e as {code?:string,responseCode?:number};
- const definite=err.code==='EAUTH'||(typeof err.responseCode==='number'&&err.responseCode>=400&&err.responseCode<600);
- if(definite){const {error}=await db.from('salary_email_delivery').update({status:'failed',updated_at:new Date().toISOString()}).eq('item_id',item.id);return reply({status:error?'sending':'failed'});}
- return reply({status:'sending'});
+ } catch(_e) {
+ const {error}=await db.from('salary_email_delivery').update({status:'failed',updated_at:new Date().toISOString()}).eq('item_id',item.id);
+ return reply({status:error?'sending':'failed'});
  }
  const {error:saveError}=await db.from('salary_email_delivery').update({status:'sent',provider_id:result.messageId,updated_at:new Date().toISOString()}).eq('item_id',item.id);
  return reply({status:saveError?'sending':'sent'});

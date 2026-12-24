@@ -25,9 +25,11 @@ const FirebaseOptions _webOptions = FirebaseOptions(
 class SmartHrPush {
   static GlobalKey<ScaffoldMessengerState> messengerKey = GlobalKey<ScaffoldMessengerState>();
   static GlobalKey<NavigatorState>? navigatorKey;
+  static bool Function()? _isRecoveryActive;
   static bool _started = false;
 
   static Future<void> _openPushMessage(RemoteMessage message) async {
+    if (_isRecoveryActive?.call() == true) return;
     final eventType = message.data['event_type']?.toString().trim() ?? '';
     final notifId = (message.data['id'] ?? message.data['notification_id'])?.toString().trim() ?? '';
     final db = Supabase.instance.client;
@@ -46,6 +48,7 @@ class SmartHrPush {
 
     try {
       for (var attempt = 0; attempt < 24; attempt++) {
+        if (_isRecoveryActive?.call() == true) return;
         final navState = navigatorKey?.currentState;
         final navCtx = navState?.overlay?.context ?? navigatorKey?.currentContext;
         if (navState != null &&
@@ -112,9 +115,11 @@ class SmartHrPush {
   static Future<void> start({
     GlobalKey<ScaffoldMessengerState>? key,
     GlobalKey<NavigatorState>? navigatorKey,
+    bool Function()? isRecoveryActive,
   }) async {
     if (key != null) messengerKey = key;
     if (navigatorKey != null) SmartHrPush.navigatorKey = navigatorKey;
+    if (isRecoveryActive != null) _isRecoveryActive = isRecoveryActive;
     if (_started) return;
     _started = true;
     try {

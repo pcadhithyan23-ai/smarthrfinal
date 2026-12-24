@@ -180,14 +180,18 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   DropdownButtonFormField<String>(
+                    isExpanded: true,
                     initialValue: type,
                     decoration: const InputDecoration(labelText: 'Type'),
                     items: const [
                       DropdownMenuItem(
                         value: 'announcement',
-                        child: Text('Announcement'),
+                        child: Text('Announcement', maxLines: 1, overflow: TextOverflow.ellipsis),
                       ),
-                      DropdownMenuItem(value: 'event', child: Text('Event')),
+                      DropdownMenuItem(
+                        value: 'event',
+                        child: Text('Event', maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
                     ],
                     onChanged: publishing
                         ? null
@@ -279,36 +283,56 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
                     onChanged: (_) => change(() {}),
                   ),
                   const SizedBox(height: 8),
-                  Wrap(
+                  SmartHrResponsiveGrid(
+                    mobileColumns: 3,
+                    tabletColumns: 5,
+                    desktopColumns: 5,
                     spacing: 8,
-                    runSpacing: 6,
+                    runSpacing: 8,
                     children: [
                       for (final d in const [1, 3, 7, 14, 30])
-                        ChoiceChip(
-                          label: Text('$d ${d == 1 ? 'day' : 'days'}'),
-                          selected: daysCtrl.text.trim() == '$d',
-                          onSelected: publishing
+                        OutlinedButton(
+                          onPressed: publishing
                               ? null
-                              : (_) => change(() => daysCtrl.text = '$d'),
+                              : () => change(() => daysCtrl.text = '$d'),
+                          style: OutlinedButton.styleFrom(
+                            backgroundColor: daysCtrl.text.trim() == '$d'
+                                ? SmartHrTheme.primary.withValues(alpha: 0.12)
+                                : const Color(0xFFF6F9FF),
+                            foregroundColor: daysCtrl.text.trim() == '$d'
+                                ? SmartHrTheme.primary
+                                : SmartHrTheme.ink,
+                            side: BorderSide(
+                              color: daysCtrl.text.trim() == '$d'
+                                  ? SmartHrTheme.primary
+                                  : const Color(0xFFD6E3F5),
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 8,
+                            ),
+                          ),
+                          child: Text('$d ${d == 1 ? 'day' : 'days'}'),
                         ),
                     ],
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
+                    isExpanded: true,
                     initialValue: target,
                     decoration: const InputDecoration(labelText: 'Send to'),
                     items: const [
                       DropdownMenuItem(
                         value: 'all',
-                        child: Text('All active employees'),
+                        child: Text('All active employees', maxLines: 1, overflow: TextOverflow.ellipsis),
                       ),
                       DropdownMenuItem(
                         value: 'branch',
-                        child: Text('Selected branch'),
+                        child: Text('Selected branch', maxLines: 1, overflow: TextOverflow.ellipsis),
                       ),
                       DropdownMenuItem(
                         value: 'department',
-                        child: Text('Selected department'),
+                        child: Text('Selected department', maxLines: 1, overflow: TextOverflow.ellipsis),
                       ),
                     ],
                     onChanged: publishing
@@ -318,13 +342,18 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
                   if (target == 'branch') ...[
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
+                      isExpanded: true,
                       initialValue: branchId,
                       decoration: const InputDecoration(labelText: 'Branch'),
                       items: branches
                           .map(
                             (b) => DropdownMenuItem(
                               value: '${b['id']}',
-                              child: Text('${b['name']}'),
+                              child: Text(
+                                '${b['name']}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                           )
                           .toList(),
@@ -336,6 +365,7 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
                   if (target == 'department') ...[
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
+                      isExpanded: true,
                       initialValue: departmentId,
                       decoration:
                           const InputDecoration(labelText: 'Department'),
@@ -343,7 +373,11 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
                           .map(
                             (d) => DropdownMenuItem(
                               value: '${d['id']}',
-                              child: Text('${d['name']}'),
+                              child: Text(
+                                '${d['name']}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                           )
                           .toList(),
@@ -482,7 +516,8 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
     bool savingDeco = false;
     String? failure;
 
-    if (decoration.expiresAt != null) {
+    if (decoration.expiresAt != null &&
+        decoration.expiresAt!.isAfter(DateTime.now())) {
       final diff = decoration.expiresAt!.difference(DateTime.now()).inDays + 1;
       if (diff > 0 && diff <= 365) validDays = diff;
     }
@@ -527,38 +562,53 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  Wrap(
+                  SmartHrResponsiveGrid(
+                    mobileColumns: 2,
+                    tabletColumns: 3,
+                    desktopColumns: 4,
                     spacing: 8,
                     runSpacing: 8,
                     children: [
                       for (final spec in smartHrCelebrationThemes)
-                        ChoiceChip(
-                          avatar: Icon(
-                            spec.icon,
-                            size: 16,
-                            color: selectedTheme == spec.key
-                                ? Colors.white
-                                : spec.accent,
-                          ),
-                          label: Text(spec.label),
-                          selected: selectedTheme == spec.key,
-                          selectedColor: spec.accent,
-                          labelStyle: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: selectedTheme == spec.key
-                                ? Colors.white
-                                : SmartHrTheme.ink,
-                          ),
-                          showCheckmark: false,
-                          onSelected: savingDeco
+                        OutlinedButton.icon(
+                          onPressed: savingDeco
                               ? null
-                              : (_) => change(() {
+                              : () => change(() {
                                     selectedTheme = spec.key;
                                     final nextSpec =
                                         smartHrCelebrationSpecFor(spec.key);
                                     greetingCtrl.text =
                                         nextSpec.defaultGreeting;
                                   }),
+                          style: OutlinedButton.styleFrom(
+                            backgroundColor: selectedTheme == spec.key
+                                ? spec.accent
+                                : const Color(0xFFF6F9FF),
+                            foregroundColor: selectedTheme == spec.key
+                                ? Colors.white
+                                : SmartHrTheme.ink,
+                            side: BorderSide(
+                              color: selectedTheme == spec.key
+                                  ? spec.accent
+                                  : const Color(0xFFD6E3F5),
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 10,
+                            ),
+                          ),
+                          icon: Icon(
+                            spec.icon,
+                            size: 16,
+                            color: selectedTheme == spec.key
+                                ? Colors.white
+                                : spec.accent,
+                          ),
+                          label: Text(
+                            spec.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                     ],
                   ),
@@ -582,31 +632,22 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
                       ),
                     ),
                     const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        ChoiceChip(
-                          label: const Text('One-time per user'),
-                          selected: displayMode == 'once',
-                          onSelected: savingDeco
-                              ? null
-                              : (_) => change(() => displayMode = 'once'),
+                    SmartHrSingleRowSegmentBar<String>(
+                      enabled: !savingDeco,
+                      selected: displayMode,
+                      onSelected: (v) => change(() => displayMode = v),
+                      options: const [
+                        SmartHrSegmentOption(
+                          value: 'once',
+                          label: 'One-time',
                         ),
-                        ChoiceChip(
-                          label: const Text('Every app open'),
-                          selected: displayMode == 'every_open',
-                          onSelected: savingDeco
-                              ? null
-                              : (_) =>
-                                  change(() => displayMode = 'every_open'),
+                        SmartHrSegmentOption(
+                          value: 'every_open',
+                          label: 'Every open',
                         ),
-                        ChoiceChip(
-                          label: const Text('Continuous'),
-                          selected: displayMode == 'always',
-                          onSelected: savingDeco
-                              ? null
-                              : (_) => change(() => displayMode = 'always'),
+                        SmartHrSegmentOption(
+                          value: 'always',
+                          label: 'Continuous',
                         ),
                       ],
                     ),
@@ -627,19 +668,15 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
                         onChanged: (_) => change(() {}),
                       ),
                       const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        children: [
+                      SmartHrSingleRowSegmentBar<String>(
+                        enabled: !savingDeco,
+                        selected: durationCtrl.text.trim(),
+                        onSelected: (v) => change(() => durationCtrl.text = v),
+                        options: [
                           for (final sec in const [5, 8, 12, 20, 30])
-                            ChoiceChip(
-                              label: Text('${sec}s'),
-                              selected: durationCtrl.text.trim() == '$sec',
-                              onSelected: savingDeco
-                                  ? null
-                                  : (_) => change(
-                                      () => durationCtrl.text = '$sec',
-                                    ),
+                            SmartHrSegmentOption(
+                              value: '$sec',
+                              label: '${sec}s',
                             ),
                         ],
                       ),
@@ -653,24 +690,59 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
                       ),
                     ),
                     const SizedBox(height: 8),
-                    Wrap(
+                    SmartHrResponsiveGrid(
+                      mobileColumns: 3,
+                      tabletColumns: 5,
+                      desktopColumns: 5,
                       spacing: 8,
-                      runSpacing: 6,
+                      runSpacing: 8,
                       children: [
                         for (final d in const [1, 3, 7, 14])
-                          ChoiceChip(
-                            label: Text('$d ${d == 1 ? 'day' : 'days'}'),
-                            selected: validDays == d,
-                            onSelected: savingDeco
+                          OutlinedButton(
+                            onPressed: savingDeco
                                 ? null
-                                : (_) => change(() => validDays = d),
+                                : () => change(() => validDays = d),
+                            style: OutlinedButton.styleFrom(
+                              backgroundColor: validDays == d
+                                  ? SmartHrTheme.primary.withValues(alpha: 0.12)
+                                  : const Color(0xFFF6F9FF),
+                              foregroundColor: validDays == d
+                                  ? SmartHrTheme.primary
+                                  : SmartHrTheme.ink,
+                              side: BorderSide(
+                                color: validDays == d
+                                    ? SmartHrTheme.primary
+                                    : const Color(0xFFD6E3F5),
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 8,
+                              ),
+                            ),
+                            child: Text('$d ${d == 1 ? 'day' : 'days'}'),
                           ),
-                        ChoiceChip(
-                          label: const Text('Until turned off'),
-                          selected: validDays == null,
-                          onSelected: savingDeco
+                        OutlinedButton(
+                          onPressed: savingDeco
                               ? null
-                              : (_) => change(() => validDays = null),
+                              : () => change(() => validDays = null),
+                          style: OutlinedButton.styleFrom(
+                            backgroundColor: validDays == null
+                                ? SmartHrTheme.primary.withValues(alpha: 0.12)
+                                : const Color(0xFFF6F9FF),
+                            foregroundColor: validDays == null
+                                ? SmartHrTheme.primary
+                                : SmartHrTheme.ink,
+                            side: BorderSide(
+                              color: validDays == null
+                                  ? SmartHrTheme.primary
+                                  : const Color(0xFFD6E3F5),
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 8,
+                            ),
+                          ),
+                          child: const Text('Until turned off'),
                         ),
                       ],
                     ),
@@ -1009,20 +1081,23 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
                               ),
                             ),
                             const SizedBox(height: 8),
-                            Wrap(
-                              spacing: 8,
-                              children: [
-                                for (final f in const [
-                                  'Active',
-                                  'Expired',
-                                  'All',
-                                ])
-                                  ChoiceChip(
-                                    label: Text(f),
-                                    selected: _statusFilter == f,
-                                    onSelected: (_) =>
-                                        setState(() => _statusFilter = f),
-                                  ),
+                            SmartHrSingleRowSegmentBar<String>(
+                              selected: _statusFilter,
+                              onSelected: (v) =>
+                                  setState(() => _statusFilter = v),
+                              options: const [
+                                SmartHrSegmentOption(
+                                  value: 'Active',
+                                  label: 'Active',
+                                ),
+                                SmartHrSegmentOption(
+                                  value: 'Expired',
+                                  label: 'Expired',
+                                ),
+                                SmartHrSegmentOption(
+                                  value: 'All',
+                                  label: 'All',
+                                ),
                               ],
                             ),
                           ],

@@ -37,16 +37,42 @@ class _AdvancedPayrollPageState extends State<AdvancedPayrollPage> {
     }
     setState(() => busy = true);
     try {
-      var q = db.from('payroll_extra_payments').select();
-      if (!widget.admin) {
-        q = q.eq('employee_id', uid!);
+    final dataFuture = () async {
+      final rowsList = <Map<String, dynamic>>[];
+      for (var offset = 0; ; offset += 500) {
+        var q = db.from('payroll_extra_payments').select();
+        if (!widget.admin) {
+          q = q.eq('employee_id', uid!);
+        }
+        final batch = List<Map<String, dynamic>>.from(
+          await (widget.kind == 'Payment History' ? q : q.eq('kind', widget.kind))
+              .order('created_at', ascending: false)
+              .order('id')
+              .range(offset, offset + 499),
+        );
+        rowsList.addAll(batch);
+        if (batch.length < 500) break;
       }
-      final dataFuture = (widget.kind == 'Payment History' ? q : q.eq('kind', widget.kind))
-          .order('created_at', ascending: false);
-    final peopleFuture=widget.admin
-        ? db.from('profiles').select('id,full_name').eq('status','active').order('full_name')
-            .then((v)=>List<Map<String,dynamic>>.from(v))
-        : Future.value(<Map<String,dynamic>>[]);
+      return rowsList;
+    }();
+    final peopleFuture = widget.admin
+        ? () async {
+            final list = <Map<String, dynamic>>[];
+            for (var offset = 0; ; offset += 500) {
+              final batch = List<Map<String, dynamic>>.from(
+                await db
+                    .from('profiles')
+                    .select('id,full_name,status')
+                    .order('full_name')
+                    .order('id')
+                    .range(offset, offset + 499),
+              );
+              list.addAll(batch);
+              if (batch.length < 500) break;
+            }
+            return list;
+          }()
+        : Future.value(<Map<String, dynamic>>[]);
     final branchesFuture=db.from('branches').select('id,name').then((v)=>List<Map<String,dynamic>>.from(v)).catchError((_)=><Map<String,dynamic>>[]);
     final deptsFuture=db.from('departments').select('id,name').then((v)=>List<Map<String,dynamic>>.from(v)).catchError((_)=><Map<String,dynamic>>[]);
     final settled=await Future.wait<dynamic>([dataFuture, peopleFuture, branchesFuture, deptsFuture]);
@@ -84,12 +110,12 @@ class _AdvancedPayrollPageState extends State<AdvancedPayrollPage> {
     final nextDepts=<String,String>{};
     for(final d in ds) { nextDepts[d['id'].toString()]=d['name'].toString(); }
     if(mounted)setState((){branchLabels..clear()..addAll(nextBranches);departmentLabels..clear()..addAll(nextDepts);rows=List<Map<String,dynamic>>.from(data);people=List<Map<String,dynamic>>.from(p);selected.removeWhere((id)=>!rows.any((r)=>r['id'].toString()==id));error=null;});
-  }catch(e){if(mounted)setState(()=>error='Unable to load payments. Check payroll setup.');}finally{if(mounted)setState(()=>busy=false);}}
+  }catch(e){if(mounted)setState(()=>error=smartHrErrorMessageOr(e,'Unable to load payments. Check payroll setup.'));}finally{if(mounted)setState(()=>busy=false);}}
   String name(dynamic id)=>people.where((p)=>p['id']==id).firstOrNull?['full_name']?.toString()??'Employee';
   Future<void> run(Future<void> Function() f) async {if(!mounted||busy)return;setState(()=>busy=true);try{await f();if(mounted)await load();}catch(e){if(mounted)setState(()=>error=smartHrErrorMessage(e));}finally{if(mounted)setState(()=>busy=false);}}
-  Future<void> create() async {if(people.isEmpty)return;String? employee; String employeeQuery='',mode='Separate'; final amount=TextEditingController(),reason=TextEditingController();DateTime period=DateTime.now();
+  Future<void> create() async {final activePeople = people.where((p) => p['status'] == 'active').toList(); if(activePeople.isEmpty)return;String? employee; String employeeQuery='',mode='Separate'; final amount=TextEditingController(),reason=TextEditingController();DateTime period=DateTime.now();
     final ok=await showDialog<bool>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,refresh){
-      final empMatches = people.where((p)=>employeeQuery.isEmpty||('${p['full_name']??''} ${p['employee_code']??''}').toLowerCase().contains(employeeQuery)).toList();
+      final empMatches = activePeople.where((p)=>employeeQuery.isEmpty||('${p['full_name']??''} ${p['employee_code']??''}').toLowerCase().contains(employeeQuery)).toList();
       final size = smartHrBulkDialogSize(ctx, maxWidth: 560, maxHeight: 680);
       return AlertDialog(
       insetPadding: smartHrDialogInsetPadding,
@@ -103,7 +129,7 @@ class _AdvancedPayrollPageState extends State<AdvancedPayrollPage> {
           TextField(controller:reason,maxLength:500,decoration:const InputDecoration(labelText:'Reason / type *',helperText:'Minimum 1 character required')),
           const SizedBox(height:10),
           Row(children:[
-            Expanded(child:DropdownButtonFormField<String>(initialValue:mode,isExpanded:true,decoration:const InputDecoration(labelText:'Payment mode'),items:const ['Separate','With salary'].map((v)=>DropdownMenuItem(value:v,child:Text(v))).toList(),onChanged:(v){if(v!=null)refresh(()=>mode=v);})),
+            Expanded(child:DropdownButtonFormField<String>(initialValue:mode,isExpanded:true,decoration:const InputDecoration(labelText:'Payment mode'),items:const ['Separate','With salary'].map((v)=>DropdownMenuItem(value:v,child:Text(v,maxLines:1,overflow:TextOverflow.ellipsis))).toList(),onChanged:(v){if(v!=null)refresh(()=>mode=v);})),
             const SizedBox(width:10),
             Expanded(child:OutlinedButton.icon(icon:const Icon(Icons.calendar_month_outlined,size:18),onPressed:()async{final d=await showDatePicker(context:ctx,initialDate:period,firstDate:DateTime(2020),lastDate:DateTime(2100));if(d!=null&&ctx.mounted)refresh(()=>period=d);},label:Text('Period: ${period.year}-${period.month.toString().padLeft(2,'0')}'))),
           ]),
@@ -126,13 +152,14 @@ class _AdvancedPayrollPageState extends State<AdvancedPayrollPage> {
     final a=double.tryParse(amount.text);final r=reason.text.trim();smarthrDisposeLater([amount,reason]);if(ok!=true)return;if(employee==null||a==null||!a.isFinite||a<=0||r.isEmpty){if(mounted){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Select an employee and enter a valid amount and reason (min 1 character).')));}return;}
     await run(()async{await db.rpc('extra_create',params:{'p_employee':employee!,'p_kind':widget.kind,'p_amount':a,'p_period':DateTime(period.year,period.month).toIso8601String().substring(0,10),'p_reason':r,'p_mode':mode});});}
   Future<void> bulkCreate() async {
-    if (people.isEmpty) return;
+    final activePeople = people.where((p) => p['status'] == 'active').toList();
+    if (activePeople.isEmpty) return;
     final changed = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
         builder: (_) => BulkExtraPaymentPage(
           kind: widget.kind,
-          people: people,
+          people: activePeople,
           branchLabels: branchLabels,
           departmentLabels: departmentLabels,
         ),
@@ -179,7 +206,7 @@ class _AdvancedPayrollPageState extends State<AdvancedPayrollPage> {
       }
     });
   }
-  Future<void> pdf(Map<String,dynamic> r) async {try{await shareExtraPaymentPdf(r);}catch(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Unable to download payment slip.')));}}
+  Future<void> pdf(Map<String,dynamic> r) async {try{await shareExtraPaymentPdf(r);}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(smartHrErrorMessageOr(e,'Unable to download payment slip.'))));}}
   @override Widget build(BuildContext context) => Theme(data:phase19Theme(context),child:Builder(builder:buildContent));
  Widget buildContent(BuildContext context)=>Scaffold(
   appBar:widget.embedded?null:AppBar(title:Text(widget.kind),actions:[IconButton(onPressed:busy?null:load,icon:const Icon(Icons.refresh))]),

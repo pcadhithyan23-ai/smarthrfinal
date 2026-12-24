@@ -102,19 +102,26 @@ class _SmartHrNotificationPageState extends State<SmartHrNotificationPage> {
     }
   }
 
+  bool _navigating = false;
+
   Future<void> markRead(String id) async {
     final uid = db.auth.currentUser?.id;
-    if (markingRead || uid == null) return;
-    setState(() => markingRead = true);
+    if (uid == null) return;
     try {
       await db.from('smarthr_notifications')
         .update({'read_at': DateTime.now().toUtc().toIso8601String()})
         .eq('id', id).eq('recipient_id', uid).isFilter('read_at', null);
-      await refresh();
+      if (mounted) {
+        setState(() {
+          for (final item in items) {
+            if ('${item['id']}' == id && item['read_at'] == null) {
+              item['read_at'] = DateTime.now().toUtc().toIso8601String();
+            }
+          }
+        });
+      }
     } catch (e) {
       if (mounted) setState(() => error = 'Could not mark notification read: ${smartHrErrorMessage(e)}');
-    } finally {
-      if (mounted) setState(() => markingRead = false);
     }
   }
 
@@ -125,7 +132,7 @@ class _SmartHrNotificationPageState extends State<SmartHrNotificationPage> {
     try {
       await db.from('smarthr_notifications').update({'read_at': DateTime.now().toUtc().toIso8601String()}).eq('recipient_id', uid).isFilter('read_at', null);
       await refresh();
-    } catch (_) { if (mounted) setState(() => error = 'Unable to mark notifications read.'); }
+    } catch (e) { if (mounted) setState(() => error = smartHrErrorMessageOr(e, 'Unable to mark notifications read.')); }
     finally { if (mounted) setState(() => markingRead = false); }
   }
 
@@ -150,7 +157,11 @@ class _SmartHrNotificationPageState extends State<SmartHrNotificationPage> {
       (inboxFilter == 'unread' ? n['read_at'] == null : n['read_at'] != null)).toList();
     return Scaffold(
       appBar: AppBar(title: const Text('My Notifications'), actions: [
-        TextButton(onPressed: markingRead ? null : markAll, child: const Text('Mark all read')),
+        TextButton(
+          onPressed: markingRead ? null : markAll,
+          style: TextButton.styleFrom(foregroundColor: Colors.white),
+          child: const Text('Mark all read'),
+        ),
         IconButton(tooltip: 'Refresh', icon: const Icon(Icons.refresh_rounded), onPressed: loading ? null : refresh),
       ]),
       body: Column(children: [
@@ -197,20 +208,26 @@ class _SmartHrNotificationPageState extends State<SmartHrNotificationPage> {
                 margin: const EdgeInsets.symmetric(vertical: 5),
                 child: InkWell(borderRadius: BorderRadius.circular(16),
                   onTap: () async {
-                    if (unread) await markRead('${n['id']}');
-                    if (!context.mounted) return;
-                    await openSmartHrNotificationTarget(
-                      context,
-                      '${n['event_type'] ?? ''}',
-                      canLeave: widget.canLeave,
-                      canOvertime: widget.canOvertime,
-                      canCompOff: widget.canCompOff,
-                      canAttendance: widget.canAttendance,
-                      canHrLetters: widget.canHrLetters,
-                      canHelpdesk: widget.canHelpdesk,
-                      canAnnouncements: widget.canAnnouncements,
-                      onOpenDashboard: widget.onOpenDashboard,
-                    );
+                    if (_navigating) return;
+                    _navigating = true;
+                    try {
+                      if (unread) await markRead('${n['id']}');
+                      if (!context.mounted) return;
+                      await openSmartHrNotificationTarget(
+                        context,
+                        '${n['event_type'] ?? ''}',
+                        canLeave: widget.canLeave,
+                        canOvertime: widget.canOvertime,
+                        canCompOff: widget.canCompOff,
+                        canAttendance: widget.canAttendance,
+                        canHrLetters: widget.canHrLetters,
+                        canHelpdesk: widget.canHelpdesk,
+                        canAnnouncements: widget.canAnnouncements,
+                        onOpenDashboard: widget.onOpenDashboard,
+                      );
+                    } finally {
+                      if (mounted) _navigating = false;
+                    }
                   },
                   child: Padding(padding: const EdgeInsets.all(14), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Container(padding: const EdgeInsets.all(11), decoration: BoxDecoration(

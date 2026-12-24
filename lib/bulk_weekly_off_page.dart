@@ -435,34 +435,33 @@ class _BulkWeeklyOffPageState extends State<BulkWeeklyOffPage> {
                                   ),
                                 ),
                                 const SizedBox(height: 10),
-                                Wrap(
-                                  spacing: 6,
-                                  runSpacing: 6,
-                                  children: [
-                                    for (var i = 0; i < 7; i++)
-                                      FilterChip(
-                                        label: Text(_labels[i]),
-                                        selected: _commonDays.contains(i + 1),
-                                        onSelected: _savingBulk
-                                            ? null
-                                            : (v) => setState(
-                                                  () => v
-                                                      ? _commonDays.add(i + 1)
-                                                      : _commonDays.remove(i + 1),
-                                                ),
-                                      ),
-                                  ],
+                                SmartHrWeekdayChipRow(
+                                  labels: _labels,
+                                  selectedDays: _commonDays,
+                                  enabled: !_savingBulk,
+                                  onToggle: (day, selected) => setState(
+                                    () => selected
+                                        ? _commonDays.add(day)
+                                        : _commonDays.remove(day),
+                                  ),
                                 ),
                                 const SizedBox(height: 12),
-                                Wrap(
+                                SmartHrResponsiveGrid(
+                                  mobileColumns: 1,
+                                  tabletColumns: 2,
+                                  desktopColumns: 2,
                                   spacing: 10,
                                   runSpacing: 10,
                                   children: [
                                     OutlinedButton.icon(
-                                      onPressed: _savingBulk || _selectedIds.isEmpty
-                                          ? null
-                                          : _applyCommonToSelected,
-                                      icon: const Icon(Icons.fact_check_outlined, size: 18),
+                                      onPressed:
+                                          _savingBulk || _selectedIds.isEmpty
+                                              ? null
+                                              : _applyCommonToSelected,
+                                      icon: const Icon(
+                                        Icons.fact_check_outlined,
+                                        size: 18,
+                                      ),
                                       label: Text(
                                         'Apply to Selected (${_selectedIds.length})',
                                       ),
@@ -470,7 +469,8 @@ class _BulkWeeklyOffPageState extends State<BulkWeeklyOffPage> {
                                     FilledButton.icon(
                                       onPressed: _savingBulk || filtered.isEmpty
                                           ? null
-                                          : () => _updateCommonForAllFiltered(filtered),
+                                          : () =>
+                                              _updateCommonForAllFiltered(filtered),
                                       icon: const Icon(Icons.done_all, size: 18),
                                       label: Text(
                                         'Update Common Days for All (${filtered.length})',
@@ -489,88 +489,79 @@ class _BulkWeeklyOffPageState extends State<BulkWeeklyOffPage> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Wrap(
-                                  spacing: 10,
-                                  runSpacing: 10,
-                                  children: [
-                                    SizedBox(
-                                      width: 240,
-                                      child: SmartHrKeyboardField(
-                                        controller: _searchController,
-                                        decoration: InputDecoration(
-                                          labelText: 'Search employee name or ID',
-                                          prefixIcon: const Icon(Icons.search),
-                                          suffixIcon: _query.isEmpty
-                                              ? null
-                                              : IconButton(
-                                                  icon: const Icon(Icons.clear),
-                                                  onPressed: () {
-                                                    _searchController.clear();
-                                                    setState(() => _query = '');
-                                                  },
-                                                ),
-                                        ),
-                                        onChanged: (v) => setState(
-                                          () => _query = v.trim().toLowerCase(),
-                                        ),
-                                      ),
+                                SmartHrSearchFilterPanel(
+                                  search: SmartHrKeyboardField(
+                                    controller: _searchController,
+                                    decoration: InputDecoration(
+                                      labelText: 'Search employee name or ID',
+                                      prefixIcon: const Icon(Icons.search),
+                                      suffixIcon: _query.isEmpty
+                                          ? null
+                                          : IconButton(
+                                              icon: const Icon(Icons.clear),
+                                              onPressed: () {
+                                                _searchController.clear();
+                                                setState(() => _query = '');
+                                              },
+                                            ),
                                     ),
-                                    SizedBox(
-                                      width: 200,
-                                      child: DropdownButtonFormField<String>(
-                                        initialValue: _branch,
-                                        isExpanded: true,
-                                        decoration: const InputDecoration(
-                                          labelText: 'Branch',
-                                          isDense: true,
+                                    onChanged: (v) => setState(
+                                      () => _query = v.trim().toLowerCase(),
+                                    ),
+                                  ),
+                                  filters: [
+                                    DropdownButtonFormField<String>(
+                                      initialValue: _branch,
+                                      isExpanded: true,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Branch',
+                                        isDense: true,
+                                      ),
+                                      items: [
+                                        const DropdownMenuItem(
+                                          value: 'All',
+                                          child: Text('All branches', maxLines: 1, overflow: TextOverflow.ellipsis),
                                         ),
-                                        items: [
-                                          const DropdownMenuItem(
-                                            value: 'All',
-                                            child: Text('All branches'),
-                                          ),
-                                          ..._branchOptions.entries.map(
-                                            (e) => DropdownMenuItem(
-                                              value: e.key,
-                                              child: Text(
-                                                e.value,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
+                                        ..._branchOptions.entries.map(
+                                          (e) => DropdownMenuItem(
+                                            value: e.key,
+                                            child: Text(
+                                              e.value,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
                                             ),
                                           ),
-                                        ],
-                                        onChanged: (v) => setState(
-                                          () => _branch = v ?? 'All',
                                         ),
+                                      ],
+                                      onChanged: (v) => setState(
+                                        () => _branch = v ?? 'All',
                                       ),
                                     ),
-                                    SizedBox(
-                                      width: 200,
-                                      child: DropdownButtonFormField<String>(
-                                        initialValue: _department,
-                                        isExpanded: true,
-                                        decoration: const InputDecoration(
-                                          labelText: 'Department',
-                                          isDense: true,
+                                    DropdownButtonFormField<String>(
+                                      initialValue: _department,
+                                      isExpanded: true,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Department',
+                                        isDense: true,
+                                      ),
+                                      items: [
+                                        const DropdownMenuItem(
+                                          value: 'All',
+                                          child: Text('All departments', maxLines: 1, overflow: TextOverflow.ellipsis),
                                         ),
-                                        items: [
-                                          const DropdownMenuItem(
-                                            value: 'All',
-                                            child: Text('All departments'),
-                                          ),
-                                          ..._departmentOptions.entries.map(
-                                            (e) => DropdownMenuItem(
-                                              value: e.key,
-                                              child: Text(
-                                                e.value,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
+                                        ..._departmentOptions.entries.map(
+                                          (e) => DropdownMenuItem(
+                                            value: e.key,
+                                            child: Text(
+                                              e.value,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
                                             ),
                                           ),
-                                        ],
-                                        onChanged: (v) => setState(
-                                          () => _department = v ?? 'All',
                                         ),
+                                      ],
+                                      onChanged: (v) => setState(
+                                        () => _department = v ?? 'All',
                                       ),
                                     ),
                                   ],
@@ -723,26 +714,15 @@ class _BulkWeeklyOffPageState extends State<BulkWeeklyOffPage> {
                                           ],
                                         ),
                                         const SizedBox(height: 8),
-                                        Wrap(
-                                          spacing: 6,
-                                          runSpacing: 6,
-                                          children: [
-                                            for (var i = 0; i < 7; i++)
-                                              FilterChip(
-                                                label: Text(_labels[i]),
-                                                selected:
-                                                    _values[id]!.contains(i + 1),
-                                                onSelected: rowBusy
-                                                    ? null
-                                                    : (v) => setState(
-                                                          () => v
-                                                              ? _values[id]!
-                                                                  .add(i + 1)
-                                                              : _values[id]!
-                                                                  .remove(i + 1),
-                                                        ),
-                                              ),
-                                          ],
+                                        SmartHrWeekdayChipRow(
+                                          labels: _labels,
+                                          selectedDays: _values[id]!,
+                                          enabled: !rowBusy,
+                                          onToggle: (day, selected) => setState(
+                                            () => selected
+                                                ? _values[id]!.add(day)
+                                                : _values[id]!.remove(day),
+                                          ),
                                         ),
                                       ],
                                     ),

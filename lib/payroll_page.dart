@@ -145,14 +145,16 @@ class _PayrollPageState extends State<PayrollPage> {
       List<Map<String, dynamic>> rows, Map<String, num> lopDays) {
     return rows.map((row) {
       final copy = Map<String, dynamic>.from(row);
-      copy['lop_days'] = lopDays[copy['employee_id']?.toString()];
+      final eid = copy['employee_id']?.toString();
+      copy['lop_days'] =
+          copy['attendance_prorated'] == true ? lopDays[eid] : null;
       return copy;
     }).toList();
   }
 
   Future<List<Map<String, dynamic>>> _attachFixedAndLopAmounts(
       List<Map<String, dynamic>> rows, String monthKey) {
-    return attachPayslipBreakupDetails(db, rows, monthKey, includeLopDays: false);
+    return attachPayslipBreakupDetails(db, rows, monthKey, includeLopDays: widget.admin);
   }
 
   Future<void> showPaidDayPreview() async {
@@ -359,8 +361,7 @@ class _PayrollPageState extends State<PayrollPage> {
         for (var offset = 0; ; offset += pageSize) {
           final batch = await db
               .from('profiles')
-              .select('id,full_name')
-              .eq('status', 'active')
+              .select('id,full_name,status')
               .order('full_name')
               .order('id')
               .range(offset, offset + pageSize - 1);
@@ -483,9 +484,12 @@ class _PayrollPageState extends State<PayrollPage> {
   @override void dispose(){_registerHorizontalController.dispose();super.dispose();}
   double numValue(dynamic v)=>double.tryParse('$v')??0;
   String money(dynamic v)=>'₹${numValue(v).toStringAsFixed(2)}';
+  List<Map<String, dynamic>> get activeEmployees =>
+      employees.where((e) => e['status'] == 'active').toList();
   String employeeCode(String id) => assignedEmployeeCodes[id] ?? 'ID not assigned';
   String employeeName(String id){for(final e in employees){if(e['id']==id)return '${e['full_name']??'Employee'}';}return 'Employee';}
-  Widget employeePicker(BuildContext context, String selected, ValueChanged<String> onSelected) {
+  Widget employeePicker(BuildContext context, String selected, ValueChanged<String> onSelected, {bool activeOnly = true}) {
+    final pool = activeOnly ? activeEmployees : employees;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -499,7 +503,7 @@ class _PayrollPageState extends State<PayrollPage> {
             final size = smartHrBulkDialogSize(context, maxWidth: 620, maxHeight: 680);
             final chosen = await showDialog<String>(context: context, builder: (dialogContext) => StatefulBuilder(
               builder: (dialogContext, refresh) {
-                final matches = employees.where((e) {
+                final matches = pool.where((e) {
                   final id = e['id'].toString();
                   return query.isEmpty ||
                       (e['full_name'] ?? '').toString().toLowerCase().contains(query) ||
@@ -551,8 +555,9 @@ class _PayrollPageState extends State<PayrollPage> {
     finally {if(mounted)setState(()=>busy=false);}
   }
   Future<void> salaryDialog() async {
-    if(employees.isEmpty)return;
-    String employee=employees.first['id'].toString();
+    final active = activeEmployees;
+    if(active.isEmpty)return;
+    String employee=active.first['id'].toString();
     final controllers=List.generate(9,(_)=>TextEditingController(text:'0'));
     String pfMode='none', esiMode='none', taxMode='none';
     bool loadingSettings=false;
@@ -594,11 +599,52 @@ class _PayrollPageState extends State<PayrollPage> {
         const Align(alignment:Alignment.centerLeft,child:Text('PF & ESI settings',style:TextStyle(fontWeight:FontWeight.w700))),
         const Align(alignment:Alignment.centerLeft,child:Text('Percentage for PF and ESI is calculated on Basic salary.',style:TextStyle(fontSize:11,color:Color(0xFF64748B)))),
         const SizedBox(height:8),
-        Row(children:[const Expanded(child:Text('PF deduction')),SizedBox(width:132,child:DropdownButtonFormField<String>(key:ValueKey('pf-$employee-$pfMode'),initialValue:pfMode,decoration:const InputDecoration(isDense:true,border:OutlineInputBorder()),items:const [DropdownMenuItem(value:'none',child:Text('Off')),DropdownMenuItem(value:'amount',child:Text('Amount ₹')),DropdownMenuItem(value:'percentage',child:Text('%'))],onChanged:loadingSettings?null:(v)=>update(()=>pfMode=v??'none'))),const SizedBox(width:8),Expanded(child:SmartHrKeyboardField(controller:controllers[5],keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(isDense:true,border:OutlineInputBorder(),hintText:'Value')))]),
-        const SizedBox(height:8),
-        Row(children:[const Expanded(child:Text('ESI deduction')),SizedBox(width:132,child:DropdownButtonFormField<String>(key:ValueKey('esi-$employee-$esiMode'),initialValue:esiMode,decoration:const InputDecoration(isDense:true,border:OutlineInputBorder()),items:const [DropdownMenuItem(value:'none',child:Text('Off')),DropdownMenuItem(value:'amount',child:Text('Amount ₹')),DropdownMenuItem(value:'percentage',child:Text('%'))],onChanged:loadingSettings?null:(v)=>update(()=>esiMode=v??'none'))),const SizedBox(width:8),Expanded(child:SmartHrKeyboardField(controller:controllers[6],keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(isDense:true,border:OutlineInputBorder(),hintText:'Value')))]),
-        const SizedBox(height:8),
-        Row(children:[const Expanded(child:Text('Tax / TDS deduction')),SizedBox(width:132,child:DropdownButtonFormField<String>(key:ValueKey('tax-$employee-$taxMode'),initialValue:taxMode,decoration:const InputDecoration(isDense:true,border:OutlineInputBorder()),items:const [DropdownMenuItem(value:'none',child:Text('Off')),DropdownMenuItem(value:'amount',child:Text('Amount ₹')),DropdownMenuItem(value:'percentage',child:Text('%'))],onChanged:loadingSettings?null:(v)=>update(()=>taxMode=v??'none'))),const SizedBox(width:8),Expanded(child:SmartHrKeyboardField(controller:controllers[7],keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(isDense:true,border:OutlineInputBorder(),hintText:'Value')))]),
+        LayoutBuilder(builder: (context, rowBounds) {
+          Widget settingRow(String title, String keyPrefix, String mode, ValueChanged<String?> onModeChanged, TextEditingController ctrl) {
+            final label = Text(title);
+            final modeField = DropdownButtonFormField<String>(
+              isExpanded: true,
+              key: ValueKey('$keyPrefix-$employee-$mode'),
+              initialValue: mode,
+              decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()),
+              items: const [
+                DropdownMenuItem(value: 'none', child: Text('Off', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(value: 'amount', child: Text('Amount ₹', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(value: 'percentage', child: Text('%', maxLines: 1, overflow: TextOverflow.ellipsis)),
+              ],
+              onChanged: loadingSettings ? null : onModeChanged,
+            );
+            final valueField = SmartHrKeyboardField(
+              controller: ctrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(isDense: true, border: OutlineInputBorder(), hintText: 'Value'),
+            );
+            if (rowBounds.maxWidth < 380) {
+              return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                label,
+                const SizedBox(height: 6),
+                Row(children: [
+                  Expanded(flex: 5, child: modeField),
+                  const SizedBox(width: 8),
+                  Expanded(flex: 6, child: valueField),
+                ]),
+              ]);
+            }
+            return Row(children: [
+              Expanded(child: label),
+              SizedBox(width: 132, child: modeField),
+              const SizedBox(width: 8),
+              Expanded(child: valueField),
+            ]);
+          }
+          return Column(mainAxisSize: MainAxisSize.min, children: [
+            settingRow('PF deduction', 'pf', pfMode, (v) => update(() => pfMode = v ?? 'none'), controllers[5]),
+            const SizedBox(height: 8),
+            settingRow('ESI deduction', 'esi', esiMode, (v) => update(() => esiMode = v ?? 'none'), controllers[6]),
+            const SizedBox(height: 8),
+            settingRow('Tax / TDS deduction', 'tax', taxMode, (v) => update(() => taxMode = v ?? 'none'), controllers[7]),
+          ]);
+        }),
         const Align(alignment:Alignment.centerLeft,child:Text('Tax percentage is calculated on gross earnings. Configure only the rate or fixed amount approved by your payroll policy.',style:TextStyle(fontSize:11,color:Color(0xFF64748B)))),
         if(loadingSettings) const Padding(padding:EdgeInsets.only(top:6),child:LinearProgressIndicator()),
       ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),FilledButton(onPressed:()=>action(()async{final values=controllers.map((c)=>double.tryParse(c.text.trim())).toList();if(values.any((v)=>v==null||v<0))throw Exception('Enter valid non-negative amounts in all salary fields');if((pfMode=='percentage'&&values[5]!>100)||(esiMode=='percentage'&&values[6]!>100)||(taxMode=='percentage'&&values[7]!>100))throw Exception('Percentage must be between 0 and 100');await db.rpc('payroll_set_salary',params:{'p_employee':employee,'p_basic':values[0],'p_hra':values[1],'p_allowances':values[2],'p_deductions':values[3]});await db.rpc('payroll_set_overtime_rate',params:{'p_employee':employee,'p_rate':values[4]});await db.rpc('payroll_set_pf_esi_settings',params:{'p_employee':employee,'p_pf_mode':pfMode,'p_pf_value':values[5],'p_esi_mode':esiMode,'p_esi_value':values[6]});await db.rpc('payroll_set_tax_settings',params:{'p_employee':employee,'p_tds_mode':taxMode,'p_tds_value':values[7]});if(ctx.mounted)Navigator.pop(ctx);}),child:const Text('Save'))],
@@ -629,11 +675,12 @@ class _PayrollPageState extends State<PayrollPage> {
   }
 
   Future<void> bulkSalaryStructureDialog() async {
-    if (employees.isEmpty) return;
+    final active = activeEmployees;
+    if (active.isEmpty) return;
     final changed = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
-        builder: (_) => BulkSalaryStructurePage(employees: employees),
+        builder: (_) => BulkSalaryStructurePage(employees: active),
       ),
     );
     if (changed == true && mounted) {
@@ -646,7 +693,7 @@ class _PayrollPageState extends State<PayrollPage> {
       context,
       MaterialPageRoute(
         builder: (_) => DailyWagesPage(
-          initialEmployees: employees,
+          initialEmployees: activeEmployees,
           initialCodes: assignedEmployeeCodes,
         ),
       ),
@@ -657,14 +704,15 @@ class _PayrollPageState extends State<PayrollPage> {
   }
 
   Future<void> bulkEmployeePayrollDialog(String kind) async {
-    if (!widget.admin || employees.isEmpty) return;
+    final active = activeEmployees;
+    if (!widget.admin || active.isEmpty) return;
     final changed = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
         builder: (_) => BulkEmployeePayrollPage(
           kind: kind,
           monthKey: '${month.year}-${month.month.toString().padLeft(2, '0')}-01',
-          employees: employees,
+          employees: active,
           assignedEmployeeCodes: assignedEmployeeCodes,
         ),
       ),
@@ -675,8 +723,9 @@ class _PayrollPageState extends State<PayrollPage> {
   }
 
   Future<void> prorationDialog() async {
-    if(employees.isEmpty)return;
-    String employee=employees.first['id'].toString();
+    final active = activeEmployees;
+    if(active.isEmpty)return;
+    String employee=active.first['id'].toString();
     bool enabled=false;
     final days=TextEditingController(text:'26');
     await showDialog<void>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,update)=>_PayrollDialog(
@@ -692,8 +741,9 @@ class _PayrollPageState extends State<PayrollPage> {
     smarthrDisposeLater([days]);
   }
   Future<void> advanceDialog() async {
-    if(employees.isEmpty)return;
-    String employee=employees.first['id'].toString();
+    final active = activeEmployees;
+    if(active.isEmpty)return;
+    String employee=active.first['id'].toString();
     final amount=TextEditingController(text:'0');
     final notes=TextEditingController();
     await showDialog<void>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,update)=>_PayrollDialog(
@@ -711,7 +761,7 @@ class _PayrollPageState extends State<PayrollPage> {
   }
   Future<void> adjust(Map<String,dynamic> item) async {
     final controllers=[TextEditingController(text:'${item['bonus']}'),TextEditingController(text:'${item['incentive'] ?? 0}'),TextEditingController(text:'${item['arrears'] ?? 0}'),TextEditingController(text:'${item['overtime_pay']}'),TextEditingController(text:'${item['deductions']}')];
-    await showDialog<void>(context:context,builder:(ctx)=>_PayrollDialog(title:Text('Adjust ${employeeName(item['employee_id'].toString())}'),content:Column(mainAxisSize:MainAxisSize.min,children:[for(int i=0;i<5;i++)Padding(padding:const EdgeInsets.only(bottom:10),child:SmartHrKeyboardField(controller:controllers[i],keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:InputDecoration(labelText:['Bonus','Incentive','Arrears','OT pay','Total deductions'][i],border:const OutlineInputBorder())))]),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),FilledButton(onPressed:()=>action(()async{final values=controllers.map((c)=>double.tryParse(c.text.trim())).toList();if(values.any((v)=>v==null||v<0))throw Exception('Enter valid non-negative amounts for all payroll components');await db.rpc('payroll_adjust_typed',params:{'p_item':item['id'],'p_bonus':values[0],'p_incentive':values[1],'p_arrears':values[2],'p_overtime':values[3],'p_deductions':values[4]});if(ctx.mounted)Navigator.pop(ctx);}),child:const Text('Save'))]));
+    await showDialog<void>(context:context,builder:(ctx)=>_PayrollDialog(title:Text('Adjust ${employeeName(item['employee_id'].toString())}'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[for(int i=0;i<5;i++)Padding(padding:const EdgeInsets.only(bottom:10),child:SmartHrKeyboardField(controller:controllers[i],keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:InputDecoration(labelText:['Bonus','Incentive','Arrears','OT pay','Total deductions'][i],border:const OutlineInputBorder())))])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),FilledButton(onPressed:()=>action(()async{final values=controllers.map((c)=>double.tryParse(c.text.trim())).toList();if(values.any((v)=>v==null||v<0))throw Exception('Enter valid non-negative amounts for all payroll components');await db.rpc('payroll_adjust_typed',params:{'p_item':item['id'],'p_bonus':values[0],'p_incentive':values[1],'p_arrears':values[2],'p_overtime':values[3],'p_deductions':values[4]});if(ctx.mounted)Navigator.pop(ctx);}),child:const Text('Save'))]));
     smarthrDisposeLater(controllers);
   }
   Future<void> deductionDialog(Map<String,dynamic> item) async {
@@ -826,8 +876,9 @@ class _PayrollPageState extends State<PayrollPage> {
   }
 
   Future<void> loanDialog() async {
-    if(employees.isEmpty)return;
-    String employee=employees.first['id'].toString();
+    final active = activeEmployees;
+    if(active.isEmpty)return;
+    String employee=active.first['id'].toString();
     final principal=TextEditingController(),installment=TextEditingController(),notes=TextEditingController();
     await showDialog<void>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,update)=>_PayrollDialog(
       title:const Text('Record employee loan'),
@@ -854,8 +905,9 @@ class _PayrollPageState extends State<PayrollPage> {
     final rows = await db.from('payroll_items').select(
       'employee_id,basic,hra,allowances,overtime_pay,attended_days,'
       'expected_work_days,attendance_prorated,pf_deduction,esi_deduction,'
-      'employer_esi_contribution,tds_deduction,bonus,incentive,arrears,'
-      'other_deduction,deductions,gross,net').eq('run_id', runId)
+      'employer_esi_contribution,pt_deduction,tds_deduction,advance_deduction,'
+      'loan_deduction,bonus,incentive,arrears,other_deduction,deductions,gross,net')
+      .eq('run_id', runId)
       .order('employee_id').limit(10000);
     if (rows.isEmpty) throw StateError('No payroll entries to export.');
     if (rows.length == 10000) {
@@ -1048,7 +1100,7 @@ class _PayrollPageState extends State<PayrollPage> {
       builder: (ctx, update) => _PayrollDialog(
         title: const Text('Employee salary history'),
         content: SizedBox(width: 550, child: Column(mainAxisSize: MainAxisSize.min, children: [
-          employeePicker(ctx, employee, (v) => update(() => employee = v)),
+          employeePicker(ctx, employee, (v) => update(() => employee = v), activeOnly: false),
           const SizedBox(height: 12),
           Flexible(child: FutureBuilder<List<Map<String, dynamic>>>(
             key: ValueKey(employee),
@@ -1118,15 +1170,9 @@ class _PayrollPageState extends State<PayrollPage> {
       final net = double.tryParse('${item['net']}');
       if (gross != null && deductions != null && net != null &&
           gross.isFinite && deductions.isFinite && net.isFinite) {
-        if (deductions > gross) {
-          issues.add('$name: deductions exceed gross salary.');
-        }
         final expectedNet = gross > deductions ? gross - deductions : 0.0;
         if ((expectedNet - net).abs() > 0.02) {
           issues.add('$name: gross minus deductions does not match net.');
-        }
-        if (gross == 0) {
-          issues.add('$name: zero gross salary; verify salary assignment.');
         }
       }
       if (item['attendance_prorated'] == true) {
@@ -1282,6 +1328,24 @@ class _PayrollPageState extends State<PayrollPage> {
           ),
         ),
         actions: [
+          if (widget.admin && selectedStatus == 'draft') ...[
+            OutlinedButton.icon(
+              onPressed: () {
+                Navigator.pop(dialogContext);
+                adjust(item);
+              },
+              icon: const Icon(Icons.edit_note, size: 18),
+              label: const Text('Adjust amounts'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () {
+                Navigator.pop(dialogContext);
+                deductionDialog(item);
+              },
+              icon: const Icon(Icons.tune, size: 18),
+              label: const Text('Deduction breakup'),
+            ),
+          ],
           TextButton(onPressed: () => Navigator.pop(dialogContext),
             child: const Text('Close')),
           if (selectedStatus == 'approved')
@@ -1314,7 +1378,7 @@ class _PayrollPageState extends State<PayrollPage> {
   static const _registerHeaders = <String>[
     'Employee ID', 'Employee Name', 'Monthly Basic', 'LOP Cut', 'Earned Basic',
     'HRA', 'Other Allowances', 'OT Earnings', 'Present Days', 'LOP Days',
-    'PF', 'ESI', 'Tax', 'Bonus',
+    'PF', 'ESI', 'PT', 'Tax', 'Advance', 'Loan', 'Bonus',
     'Incentive', 'Arrears', 'Other Deductions', 'Total Deductions',
     'Gross Salary', 'Net Salary'
   ];
@@ -1324,9 +1388,10 @@ class _PayrollPageState extends State<PayrollPage> {
       money(i['basic']), money(i['hra']), money(i['allowances']),
       money(i['overtime_pay']), '${i['attended_days'] ?? '—'}',
       '${i['lop_days'] ?? '—'}', money(i['pf_deduction']),
-      money(i['esi_deduction']), money(i['tds_deduction']),
-      money(i['bonus']), money(i['incentive']), money(i['arrears']),
-      money(i['other_deduction']), money(i['deductions']),
+      money(i['esi_deduction']), money(i['pt_deduction']),
+      money(i['tds_deduction']), money(i['advance_deduction']),
+      money(i['loan_deduction']), money(i['bonus']), money(i['incentive']),
+      money(i['arrears']), money(i['other_deduction']), money(i['deductions']),
       money(i['gross']), money(i['net'])];
   }
 
@@ -1490,7 +1555,7 @@ class _PayrollPageState extends State<PayrollPage> {
           .map((cell) => SmartHrPdfStyle.safe(cell.replaceAll('₹', 'INR '))).toList());
       }
       final doc = pw.Document();
-      doc.addPage(pw.MultiPage(pageFormat: PdfPageFormat.a4.landscape,
+      doc.addPage(pw.MultiPage(maxPages: 200, pageFormat: PdfPageFormat.a4.landscape,
         margin: const pw.EdgeInsets.all(12),
         footer: (ctx) => pw.Align(alignment: pw.Alignment.centerRight,
           child: pw.Text('Page ${ctx.pageNumber} of ${ctx.pagesCount}',
@@ -1536,9 +1601,9 @@ class _PayrollPageState extends State<PayrollPage> {
       if (mounted && request == _loadSequence) {
         setState(() => extraPayments = List<Map<String, dynamic>>.from(rows));
       }
-    } catch (_) {
+    } catch (e) {
       if (mounted && request == _loadSequence) {
-        setState(() => extraError = 'Unable to load additional payments.');
+        setState(() => extraError = smartHrErrorMessageOr(e, 'Unable to load additional payments.'));
       }
     }
   }
@@ -1552,10 +1617,10 @@ class _PayrollPageState extends State<PayrollPage> {
   Future<void> shareExtraPayment(Map<String, dynamic> row) async {
     try {
       await shareExtraPaymentPdf(row);
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Unable to download payment slip.')));
+          SnackBar(content: Text(smartHrErrorMessageOr(e, 'Unable to download payment slip.'))));
       }
     }
   }
@@ -1629,18 +1694,50 @@ class _PayrollPageState extends State<PayrollPage> {
       ]),
       const SizedBox(height: 16),
     ],
-    if(widget.admin)Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18), border: Border.all(color: const Color(0xFFDCE7F5))), child: Wrap(spacing:10,runSpacing:10,children:[_PayrollTile(onPressed:busy?null:bulkSalaryStructureDialog,icon:const Icon(Icons.groups),label:const Text('Salary Structure')),_PayrollTile(onPressed:busy||items.isEmpty||selectedStatus!='draft'?null:bulkPayrollAdjustments,icon:const Icon(Icons.edit_note),label:const Text('Bulk payroll adjustments')),_PayrollTile(onPressed:busy?null:showPaidDayPreview,icon:const Icon(Icons.calendar_month),label:const Text('Paid day preview')),_PayrollTile(onPressed:busy?null:openDailyWagesPage,icon:const Icon(Icons.currency_rupee),label:const Text('Daily wage')),_PayrollTile(onPressed:busy?null:()=>openExtra('Bonus'),icon:const Icon(Icons.card_giftcard),label:const Text('Bonus')),_PayrollTile(onPressed:busy?null:()=>openExtra('Incentive'),icon:const Icon(Icons.emoji_events),label:const Text('Incentive')),_PayrollTile(onPressed:busy?null:()=>openExtra('Arrears'),icon:const Icon(Icons.layers),label:const Text('Arrears')),_PayrollTile(onPressed:busy?null:()=>openExtra('Payment History'),icon:const Icon(Icons.receipt_long),label:const Text('Payment history')),_PayrollTile(onPressed:busy?null:()=>bulkEmployeePayrollDialog('proration'),icon:const Icon(Icons.event_available),label:const Text('Attendance proration')),_PayrollTile(onPressed:busy?null:()=>bulkEmployeePayrollDialog('advance'),icon:const Icon(Icons.payments),label:const Text('Salary advances')),_PayrollTile(onPressed:busy?null:()=>bulkEmployeePayrollDialog('loan'),icon:const Icon(Icons.account_balance_wallet),label:const Text('Employee loan')),_PayrollTile(onPressed:busy?null:loanOverview,icon:const Icon(Icons.list_alt),label:const Text('Loan ledger')),_PayrollTile(onPressed:busy?null:showPayrollAnalytics,icon:const Icon(Icons.analytics),label:const Text('Payroll analytics')),_PayrollTile(onPressed:busy?null:showPayrollAuditHistory,icon:const Icon(Icons.manage_history),label:const Text('Audit history')),_PayrollTile(onPressed:busy||items.isEmpty?null:exportPayrollReport,icon:const Icon(Icons.table_chart),label:const Text('Export detailed payroll CSV')),_PayrollTile(onPressed:busy||items.isEmpty?null:exportPayrollXlsx,icon:const Icon(Icons.grid_on),label:const Text('Export payroll Excel XLSX')),_PayrollTile(onPressed:busy?null:_pickMonth,icon:const Icon(Icons.calendar_month),label:Text('${month.year}-${month.month.toString().padLeft(2,'0')}')),
-    _PayrollTile(
-      onPressed: busy ? null : load,
-      icon: const Icon(Icons.refresh),
-      label: const Text('Refresh payroll'),
-    ),
-    FilledButton(onPressed:busy||selectedMonthHasRun||!_monthUnlockChecked||!_monthUnlocked?null:generatePayrollSafely,child:Text(selectedMonthApproved?'Payroll Already Approved':selectedMonthHasRun?'Payroll Already Generated':!_monthUnlockChecked?'Checking payroll date...':!_monthUnlocked?'Available from ${_monthUnlockDate ?? 'next month'}':'Generate payroll')),
-    if (widget.admin && selectedMonthHasRun && !selectedMonthApproved && selectedStatus == 'draft')
-      OutlinedButton.icon(
-        onPressed: busy || !_monthUnlockChecked || !_monthUnlocked ? null : regenerateDraftPayroll,
-        icon: const Icon(Icons.restart_alt),
-        label: const Text('Regenerate draft'),
+    if(widget.admin)Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18), border: Border.all(color: const Color(0xFFDCE7F5))), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      SmartHrResponsiveGrid(
+        mobileColumns: 2,
+        tabletColumns: 3,
+        desktopColumns: 5,
+        spacing: 10,
+        runSpacing: 10,
+        children: [
+          _PayrollTile(onPressed:busy?null:bulkSalaryStructureDialog,icon:const Icon(Icons.groups),label:const Text('Salary Structure')),
+          _PayrollTile(onPressed:busy||items.isEmpty||selectedStatus!='draft'?null:bulkPayrollAdjustments,icon:const Icon(Icons.edit_note),label:const Text('Bulk payroll adjustments')),
+          _PayrollTile(onPressed:busy?null:showPaidDayPreview,icon:const Icon(Icons.calendar_month),label:const Text('Paid day preview')),
+          _PayrollTile(onPressed:busy?null:openDailyWagesPage,icon:const Icon(Icons.currency_rupee),label:const Text('Daily wage')),
+          _PayrollTile(onPressed:busy?null:()=>openExtra('Bonus'),icon:const Icon(Icons.card_giftcard),label:const Text('Bonus')),
+          _PayrollTile(onPressed:busy?null:()=>openExtra('Incentive'),icon:const Icon(Icons.emoji_events),label:const Text('Incentive')),
+          _PayrollTile(onPressed:busy?null:()=>openExtra('Arrears'),icon:const Icon(Icons.layers),label:const Text('Arrears')),
+          _PayrollTile(onPressed:busy?null:()=>openExtra('Payment History'),icon:const Icon(Icons.receipt_long),label:const Text('Payment history')),
+          _PayrollTile(onPressed:busy?null:()=>bulkEmployeePayrollDialog('proration'),icon:const Icon(Icons.event_available),label:const Text('Attendance proration')),
+          _PayrollTile(onPressed:busy?null:()=>bulkEmployeePayrollDialog('advance'),icon:const Icon(Icons.payments),label:const Text('Salary advances')),
+          _PayrollTile(onPressed:busy?null:()=>bulkEmployeePayrollDialog('loan'),icon:const Icon(Icons.account_balance_wallet),label:const Text('Employee loan')),
+          _PayrollTile(onPressed:busy?null:loanOverview,icon:const Icon(Icons.list_alt),label:const Text('Loan ledger')),
+          _PayrollTile(onPressed:busy?null:showPayrollAnalytics,icon:const Icon(Icons.analytics),label:const Text('Payroll analytics')),
+          _PayrollTile(onPressed:busy?null:showPayrollAuditHistory,icon:const Icon(Icons.manage_history),label:const Text('Audit history')),
+          _PayrollTile(onPressed:busy||items.isEmpty?null:exportPayrollReport,icon:const Icon(Icons.table_chart),label:const Text('Export detailed payroll CSV')),
+          _PayrollTile(onPressed:busy||items.isEmpty?null:exportPayrollXlsx,icon:const Icon(Icons.grid_on),label:const Text('Export payroll Excel XLSX')),
+          _PayrollTile(onPressed:busy?null:_pickMonth,icon:const Icon(Icons.calendar_month),label:Text('${month.year}-${month.month.toString().padLeft(2,'0')}')),
+          _PayrollTile(onPressed: busy ? null : load, icon: const Icon(Icons.refresh), label: const Text('Refresh payroll')),
+        ],
+      ),
+      const SizedBox(height: 10),
+      SmartHrResponsiveGrid(
+        mobileColumns: 1,
+        tabletColumns: 2,
+        desktopColumns: 2,
+        spacing: 10,
+        runSpacing: 10,
+        children: [
+          FilledButton(onPressed:busy||selectedMonthHasRun||!_monthUnlockChecked||!_monthUnlocked?null:generatePayrollSafely,child:Text(selectedMonthApproved?'Payroll Already Approved':selectedMonthHasRun?'Payroll Already Generated':!_monthUnlockChecked?'Checking payroll date...':!_monthUnlocked?'Available from ${_monthUnlockDate ?? 'next month'}':'Generate payroll')),
+          if (widget.admin && selectedMonthHasRun && !selectedMonthApproved && selectedStatus == 'draft')
+            OutlinedButton.icon(
+              onPressed: busy || !_monthUnlockChecked || !_monthUnlocked ? null : regenerateDraftPayroll,
+              icon: const Icon(Icons.restart_alt),
+              label: const Text('Regenerate draft'),
+            ),
+        ],
       ),
     ])),
     if (widget.admin && _monthUnlockError != null && !selectedMonthHasRun)
@@ -1655,29 +1752,37 @@ class _PayrollPageState extends State<PayrollPage> {
     if (!widget.admin)
       Padding(
         padding: const EdgeInsets.only(bottom: 12),
-        child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          OutlinedButton.icon(
-            onPressed: busy ? null : _pickMonth,
-            icon: const Icon(Icons.calendar_month_outlined),
-            label: Text('Month: ${month.year}-${month.month.toString().padLeft(2, '0')}'),
-          ),
-          OutlinedButton.icon(
-            onPressed: busy ? null : load,
-            icon: const Icon(Icons.refresh),
-            label: const Text('Refresh'),
-          ),
-        ]),
+        child: SmartHrResponsiveGrid(
+          mobileColumns: 2,
+          tabletColumns: 2,
+          desktopColumns: 2,
+          spacing: 10,
+          runSpacing: 8,
+          children: [
+            OutlinedButton.icon(
+              onPressed: busy ? null : _pickMonth,
+              icon: const Icon(Icons.calendar_month_outlined),
+              label: Text('Month: ${month.year}-${month.month.toString().padLeft(2, '0')}'),
+            ),
+            OutlinedButton.icon(
+              onPressed: busy ? null : load,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Refresh'),
+            ),
+          ],
+        ),
       ),
     if(busy)const LinearProgressIndicator(),
     if(error!=null)Padding(padding:const EdgeInsets.all(12),child:SelectableText(error!,style:const TextStyle(color:Colors.red))),
     if(!widget.admin && runs.isNotEmpty)
       DropdownButtonFormField<String>(
+        isExpanded: true,
         key: ValueKey('emp-run-$selectedRun'),
         initialValue: runs.any((r) => r['id'].toString() == selectedRun) ? selectedRun : null,
         decoration: const InputDecoration(labelText: 'Select payslip month'),
         items: runs.map((r) => DropdownMenuItem<String>(
           value: r['id'].toString(),
-          child: Text('${r['pay_month']} — ${r['status']}'),
+          child: Text('${r['pay_month']} — ${r['status']}', maxLines: 1, overflow: TextOverflow.ellipsis),
         )).toList(),
         onChanged: busy ? null : (v) {
           if (v == null) return;
@@ -1693,6 +1798,7 @@ class _PayrollPageState extends State<PayrollPage> {
       )
     else if(widget.admin && runs.any((r) => r['pay_month'].toString().startsWith(selectedMonthKey.substring(0, 7))))
       DropdownButtonFormField<String>(
+        isExpanded: true,
         key: ValueKey('run-$selectedMonthKey-$selectedRun-${runs.length}'),
         initialValue: runs
                 .where((r) => r['pay_month'].toString().startsWith(selectedMonthKey.substring(0, 7)))
@@ -1703,26 +1809,28 @@ class _PayrollPageState extends State<PayrollPage> {
         items: runs.where((r) => r['pay_month'].toString().startsWith(selectedMonthKey.substring(0, 7)))
             .map((r) => DropdownMenuItem<String>(
                 value: r['id'].toString(),
-                child: Text('${r['pay_month']} — ${r['status']}'))).toList(),
+                child: Text('${r['pay_month']} — ${r['status']}', maxLines: 1, overflow: TextOverflow.ellipsis))).toList(),
         onChanged: busy ? null : (v) { if (v != null) { setState(() => selectedRun = v); load(); } },
       ),
-    if(widget.admin && items.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 12), child: Wrap(spacing: 12, runSpacing: 8, children: [
-      SizedBox(width: 250, child: DropdownButtonFormField<String>(
-        key: ValueKey('employee-filter-$employeeFilter'), initialValue: (employeeFilter == 'all' || employees.any((e) => e['id'].toString() == employeeFilter)) ? employeeFilter : 'all',
-        isExpanded: true, decoration: const InputDecoration(labelText: 'Filter employee', border: OutlineInputBorder()),
-        items: [const DropdownMenuItem(value: 'all', child: Text('All employees')),
-          ...employees.where((e) => items.any((i) => i['employee_id'].toString() == e['id'].toString())).map((e) => DropdownMenuItem(value: e['id'].toString(), child: Text('${e['full_name'] ?? 'Employee'} • ${employeeCode(e['id'].toString())}', overflow: TextOverflow.ellipsis)))],
-        onChanged: (v) => setState(() => employeeFilter = v ?? 'all'),
-      )),
-      SizedBox(width: 260, child: SmartHrKeyboardField(decoration: const InputDecoration(labelText: 'Search employee name / ID', prefixIcon: Icon(Icons.search), border: OutlineInputBorder()), onChanged: (v) => setState(() => searchFilter = v.trim().toLowerCase()))),
-      SizedBox(width: 190, child: DropdownButtonFormField<String>(
-        key: ValueKey('salary-status-$statusFilter'), initialValue: ['all', 'positive', 'zero'].contains(statusFilter) ? statusFilter : 'all', isExpanded: true, decoration: const InputDecoration(labelText: 'Salary status', border: OutlineInputBorder()),
-        items: const [DropdownMenuItem(value: 'all', child: Text('All salaries')), DropdownMenuItem(value: 'positive', child: Text('Net above zero')), DropdownMenuItem(value: 'zero', child: Text('Zero / negative net'))],
-        onChanged: (v) => setState(() => statusFilter = v ?? 'all'),
-      )),
-    ])),
+    if(widget.admin && items.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 12), child: SmartHrSearchFilterPanel(
+      search: SmartHrKeyboardField(decoration: const InputDecoration(labelText: 'Search employee name / ID', prefixIcon: Icon(Icons.search), border: OutlineInputBorder()), onChanged: (v) => setState(() => searchFilter = v.trim().toLowerCase())),
+      filters: [
+        DropdownButtonFormField<String>(
+          key: ValueKey('employee-filter-$employeeFilter'), initialValue: (employeeFilter == 'all' || employees.any((e) => e['id'].toString() == employeeFilter)) ? employeeFilter : 'all',
+          isExpanded: true, decoration: const InputDecoration(labelText: 'Filter employee', border: OutlineInputBorder()),
+          items: [const DropdownMenuItem(value: 'all', child: Text('All employees', maxLines: 1, overflow: TextOverflow.ellipsis)),
+            ...employees.where((e) => items.any((i) => i['employee_id'].toString() == e['id'].toString())).map((e) => DropdownMenuItem(value: e['id'].toString(), child: Text('${e['full_name'] ?? 'Employee'} • ${employeeCode(e['id'].toString())}', maxLines: 1, overflow: TextOverflow.ellipsis)))],
+          onChanged: (v) => setState(() => employeeFilter = v ?? 'all'),
+        ),
+        DropdownButtonFormField<String>(
+          key: ValueKey('salary-status-$statusFilter'), initialValue: ['all', 'positive', 'zero'].contains(statusFilter) ? statusFilter : 'all', isExpanded: true, decoration: const InputDecoration(labelText: 'Salary status', border: OutlineInputBorder()),
+          items: const [DropdownMenuItem(value: 'all', child: Text('All salaries', maxLines: 1, overflow: TextOverflow.ellipsis)), DropdownMenuItem(value: 'positive', child: Text('Net above zero', maxLines: 1, overflow: TextOverflow.ellipsis)), DropdownMenuItem(value: 'zero', child: Text('Zero / negative net', maxLines: 1, overflow: TextOverflow.ellipsis))],
+          onChanged: (v) => setState(() => statusFilter = v ?? 'all'),
+        ),
+      ],
+    )),
     if(widget.admin && selectedRun!=null && selectedStatus=='approved')
-      Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: OutlinedButton.icon(icon: const Icon(Icons.payments_outlined), label: const Text('Salary payment management'), onPressed: busy ? null : () async { final runId = selectedRun; if (runId == null) return; final user=db.auth.currentUser; if(user==null)return; try { final p=await db.from('profiles').select('role,status').eq('id',user.id).single(); if(!context.mounted)return; if(p['role']=='super_admin' && p['status']=='active') Navigator.push(context, MaterialPageRoute(builder:(_)=>PayrollPaymentPage(runId:runId))); } catch (_) { if(context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Unable to open payment management.'))); } })),
+      Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: OutlinedButton.icon(icon: const Icon(Icons.payments_outlined), label: const Text('Salary payment management'), onPressed: busy ? null : () async { final runId = selectedRun; if (runId == null) return; final user=db.auth.currentUser; if(user==null)return; try { final p=await db.from('profiles').select('role,status').eq('id',user.id).single(); if(!context.mounted)return; if(p['role']=='super_admin' && p['status']=='active') Navigator.push(context, MaterialPageRoute(builder:(_)=>PayrollPaymentPage(runId:runId))); } catch (e) { if(context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(smartHrErrorMessageOr(e,'Unable to open payment management.')))); } })),
     if(widget.admin && widget.canDistributeSalary && selectedRun != null && selectedStatus == 'approved')
       Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: OutlinedButton.icon(
         onPressed: busy ? null : () async {
@@ -1737,7 +1845,7 @@ class _PayrollPageState extends State<PayrollPage> {
               ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Only the administrator can send salary emails.'))); return;
             }
             Navigator.push(context, MaterialPageRoute(builder: (_) => SalaryEmailPage(runId: runId, month: payrollMonth)));
-          } catch (_) { if(context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to open salary emails. Please try again.'))); }
+          } catch (e) { if(context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(smartHrErrorMessageOr(e, 'Unable to open salary emails. Please try again.')))); }
         }, icon: const Icon(Icons.mail_outline), label: const Text('Salary email distribution'))),
     if(widget.admin && selectedRun!=null && selectedStatus=='draft')Padding(padding:const EdgeInsets.symmetric(vertical:12),child:FilledButton.icon(icon:const Icon(Icons.verified),label:const Text('Approve and lock payroll'),onPressed:busy?null:()async{final yes = await showDialog<bool>(
       context: context,
@@ -1912,15 +2020,15 @@ class _PayrollTile extends StatelessWidget {
   final Widget icon;
   final Widget label;
   @override
-  Widget build(BuildContext context) => SizedBox(
-    width: 185, height: 60,
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: 60),
     child: Material(
       color: const Color(0xFFF8FAFF),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: const BorderSide(color: Color(0xFFD5E4F8))),
       child: InkWell(onTap: onPressed, borderRadius: BorderRadius.circular(12), child: Padding(
         padding: const EdgeInsets.all(8), child: Row(children: [
           Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: const Color(0xFFE4EFFF), borderRadius: BorderRadius.circular(9)), child: IconTheme(data: IconThemeData(color: onPressed == null ? Colors.grey : const Color(0xFF0964CE), size: 20), child: icon)),
-          const SizedBox(width: 8), Expanded(child: DefaultTextStyle(style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: onPressed == null ? Colors.grey : const Color(0xFF102C52)), child: label)),
+          const SizedBox(width: 8), Expanded(child: DefaultTextStyle(maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: onPressed == null ? Colors.grey : const Color(0xFF102C52)), child: label)),
         ]),
       )),
     ),

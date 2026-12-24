@@ -24,6 +24,9 @@ migrate_working_dir/
 # VS Code related
 .vscode/
 
+# Deno lockfile generated locally
+supabase/functions/deno.lock
+
 # Flutter/Dart/Pub related
 **/doc/api/
 **/ios/Flutter/.last_build_id

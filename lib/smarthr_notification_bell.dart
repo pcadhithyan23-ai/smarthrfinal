@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'smarthr_error_messages.dart';
 import 'smarthr_sound.dart';
 import 'smarthr_notification_page.dart' deferred as notif_page;
 
@@ -119,11 +120,11 @@ class _SmartHrNotificationBellState extends State<SmartHrNotificationBell> {
         ),
       );
       if (mounted) refresh();
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Unable to open notifications. Please try again.'),
+          SnackBar(
+            content: Text(smartHrErrorMessageOr(e, 'Unable to open notifications. Please try again.')),
           ),
         );
       }

@@ -203,6 +203,7 @@ class _HolidaysPageState extends State<HolidaysPage> {
     date = DateTime.now();
     branchId = null;
     optional = false;
+    String? dialogError;
     await showSmartHrGlassDialog<void>(context: context, builder: (dialogContext) => StatefulBuilder(
       builder: (context, updateDialog) => AlertDialog(
         title: const SmartHrDialogHeader(
@@ -212,9 +213,10 @@ class _HolidaysPageState extends State<HolidaysPage> {
         ),
         content: SmartHrDialogWidth(maxWidth: 440, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           SmartHrKeyboardField(controller: title, maxLength: 120, textInputAction: TextInputAction.done,
+            onChanged: (_) { if (dialogError != null) updateDialog(() => dialogError = null); },
             onSubmitted: (_) async {
               if (busy) return;
-              if (title.text.trim().length < 2) { message('Enter a holiday name'); return; }
+              if (title.text.trim().length < 2) { updateDialog(() => dialogError = 'Enter a holiday name (at least 2 characters).'); return; }
               Navigator.pop(dialogContext);
               await create();
             }, decoration: const InputDecoration(labelText: 'Holiday name *', helperText: 'Minimum 2 characters required', border: OutlineInputBorder())),
@@ -226,16 +228,20 @@ class _HolidaysPageState extends State<HolidaysPage> {
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(initialValue: branchId == null || branches.any((b) => b['id'].toString() == branchId) ? branchId : null, isExpanded: true,
             decoration: const InputDecoration(labelText: 'Branch', border: OutlineInputBorder()),
-            items: [const DropdownMenuItem<String>(value: null, child: Text('All Branches')),
-              ...branches.map((b) => DropdownMenuItem<String>(value: b['id'].toString(), child: Text(b['name'].toString())))],
+            items: [const DropdownMenuItem<String>(value: null, child: Text('All Branches', maxLines: 1, overflow: TextOverflow.ellipsis)),
+              ...branches.map((b) => DropdownMenuItem<String>(value: b['id'].toString(), child: Text(b['name'].toString(), maxLines: 1, overflow: TextOverflow.ellipsis)))],
             onChanged: (v) => updateDialog(() => branchId = v)),
           const SizedBox(height: 6),
           SwitchListTile(contentPadding: EdgeInsets.zero, secondary: const Icon(Icons.event_note_outlined), title: const Text('Optional holiday'), subtitle: const Text('Employees may choose whether to observe this holiday'), value: optional,
             onChanged: (v) => updateDialog(() => optional = v)),
+          if (dialogError != null) ...[
+            const SizedBox(height: 10),
+            SmartHrDialogNotice(icon: Icons.error_outline_rounded, accent: Colors.red.shade700, text: dialogError!),
+          ],
         ]))),
         actions: [OutlinedButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
           FilledButton.icon(icon: const Icon(Icons.save_outlined, size: 18), onPressed: busy ? null : () async {
-            if (title.text.trim().length < 2) { message('Enter a holiday name'); return; }
+            if (title.text.trim().length < 2) { updateDialog(() => dialogError = 'Enter a holiday name (at least 2 characters).'); return; }
             Navigator.pop(dialogContext);
             await create();
           }, label: const Text('Save Holiday'))],
@@ -293,11 +299,59 @@ class _HolidaysPageState extends State<HolidaysPage> {
           ],
         ])),
         const SizedBox(height: 18),
-        Wrap(spacing: 12, runSpacing: 12, children: [
-          SizedBox(width: 140, child: DropdownButtonFormField<int>(initialValue: viewingYear, decoration: const InputDecoration(labelText: 'Year'), items: List.generate(11, (i) => today.year - 5 + i).map((y) => DropdownMenuItem(value: y, child: Text('$y'))).toList(), onChanged: (v) => setState(() => viewingYear = v ?? viewingYear))),
-          SizedBox(width: 180, child: DropdownButtonFormField<int>(initialValue: viewingMonth, decoration: const InputDecoration(labelText: 'Month'), items: [const DropdownMenuItem<int>(value: null, child: Text('All months')), ...List.generate(12, (i) => DropdownMenuItem<int>(value: i+1, child: Text(months[i])))], onChanged: (v) => setState(() => viewingMonth = v))),
-          FilterChip(label: const Text('Upcoming only'), selected: upcomingOnly, onSelected: (v) => setState(() => upcomingOnly = v)),
-        ]),
+        SmartHrResponsiveGrid(
+          mobileColumns: 2,
+          tabletColumns: 3,
+          desktopColumns: 3,
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            DropdownButtonFormField<int>(
+              isExpanded: true,
+              initialValue: viewingYear,
+              decoration: const InputDecoration(labelText: 'Year'),
+              items: List.generate(11, (i) => today.year - 5 + i)
+                  .map((y) => DropdownMenuItem(value: y, child: Text('$y', maxLines: 1, overflow: TextOverflow.ellipsis)))
+                  .toList(),
+              onChanged: (v) => setState(() => viewingYear = v ?? viewingYear),
+            ),
+            DropdownButtonFormField<int>(
+              isExpanded: true,
+              initialValue: viewingMonth,
+              decoration: const InputDecoration(labelText: 'Month'),
+              items: [
+                const DropdownMenuItem<int>(value: null, child: Text('All months', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                ...List.generate(
+                  12,
+                  (i) => DropdownMenuItem<int>(value: i + 1, child: Text(months[i], maxLines: 1, overflow: TextOverflow.ellipsis)),
+                ),
+              ],
+              onChanged: (v) => setState(() => viewingMonth = v),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => setState(() => upcomingOnly = !upcomingOnly),
+              style: OutlinedButton.styleFrom(
+                backgroundColor: upcomingOnly
+                    ? SmartHrTheme.primary.withValues(alpha: 0.12)
+                    : null,
+                foregroundColor:
+                    upcomingOnly ? SmartHrTheme.primary : SmartHrTheme.ink,
+                side: BorderSide(
+                  color: upcomingOnly
+                      ? SmartHrTheme.primary
+                      : const Color(0xFFD6E3F5),
+                ),
+              ),
+              icon: Icon(
+                upcomingOnly
+                    ? Icons.check_circle_rounded
+                    : Icons.upcoming_outlined,
+                size: 18,
+              ),
+              label: const Text('Upcoming only'),
+            ),
+          ],
+        ),
         const SizedBox(height: 12), Text('${records.length} holidays', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
         if (records.isEmpty) const Padding(padding: EdgeInsets.all(20), child: Text('No holidays for this period.')),
         for (var i = 0; i < records.length; i++) ...[
@@ -356,22 +410,84 @@ class _HolidaysPageState extends State<HolidaysPage> {
         }),
         const SizedBox(height: 18),
         Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(children: [
-          Wrap(spacing: 12, runSpacing: 12, crossAxisAlignment: WrapCrossAlignment.end, children: [
-            SizedBox(width: 155, child: DropdownButtonFormField<int>(initialValue: viewingYear,
-              decoration: const InputDecoration(labelText: 'Year', border: OutlineInputBorder(), isDense: true),
-              items: List.generate(11, (i) => DateTime.now().year - 5 + i).map((y) => DropdownMenuItem(value: y, child: Text('$y'))).toList(),
-              onChanged: (v) => setState(() { viewingYear = v ?? viewingYear; page = 0; }))),
-            SizedBox(width: 240, child: DropdownButtonFormField<String>(initialValue: filterBranchId == null || branches.any((b) => b['id'].toString() == filterBranchId) ? filterBranchId : null, isExpanded: true,
-              decoration: const InputDecoration(labelText: 'Branch', border: OutlineInputBorder(), isDense: true),
-              items: [const DropdownMenuItem<String>(value: null, child: Text('All Branches')),
-                ...branches.map((b) => DropdownMenuItem<String>(value: b['id'].toString(), child: Text(b['name'].toString(), overflow: TextOverflow.ellipsis)))],
-              onChanged: (v) => setState(() { filterBranchId = v; page = 0; }))),
-            SizedBox(width: 200, child: DropdownButtonFormField<String>(initialValue: typeFilter,
-              decoration: const InputDecoration(labelText: 'Type', border: OutlineInputBorder(), isDense: true),
-              items: ['All Types', 'Public Holiday', 'Optional'].map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
-              onChanged: (v) => setState(() { typeFilter = v ?? 'All Types'; page = 0; }))),
-            OutlinedButton.icon(onPressed: refresh, icon: const Icon(Icons.search), label: const Text('Search')),
-          ]),
+          SmartHrResponsiveGrid(
+            mobileColumns: 2,
+            tabletColumns: 4,
+            desktopColumns: 4,
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              DropdownButtonFormField<int>(
+                isExpanded: true,
+                initialValue: viewingYear,
+                decoration: const InputDecoration(
+                  labelText: 'Year',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+                items: List.generate(11, (i) => DateTime.now().year - 5 + i)
+                    .map((y) => DropdownMenuItem(value: y, child: Text('$y', maxLines: 1, overflow: TextOverflow.ellipsis)))
+                    .toList(),
+                onChanged: (v) => setState(() {
+                  viewingYear = v ?? viewingYear;
+                  page = 0;
+                }),
+              ),
+              DropdownButtonFormField<String>(
+                initialValue: filterBranchId == null ||
+                        branches.any((b) => b['id'].toString() == filterBranchId)
+                    ? filterBranchId
+                    : null,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Branch',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+                items: [
+                  const DropdownMenuItem<String>(
+                    value: null,
+                    child: Text('All Branches', maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ),
+                  ...branches.map(
+                    (b) => DropdownMenuItem<String>(
+                      value: b['id'].toString(),
+                      child: Text(
+                        b['name'].toString(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                ],
+                onChanged: (v) => setState(() {
+                  filterBranchId = v;
+                  page = 0;
+                }),
+              ),
+              DropdownButtonFormField<String>(
+                initialValue: typeFilter,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Type',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+                items: ['All Types', 'Public Holiday', 'Optional']
+                    .map((v) => DropdownMenuItem(value: v, child: Text(v, maxLines: 1, overflow: TextOverflow.ellipsis)))
+                    .toList(),
+                onChanged: (v) => setState(() {
+                  typeFilter = v ?? 'All Types';
+                  page = 0;
+                }),
+              ),
+              OutlinedButton.icon(
+                onPressed: refresh,
+                icon: const Icon(Icons.search),
+                label: const Text('Search'),
+              ),
+            ],
+          ),
           const SizedBox(height: 18),
           if (loading) const LinearProgressIndicator(),
           if (error != null) Column(children: [Text('Unable to load holidays', style: TextStyle(color: Theme.of(context).colorScheme.error)),
@@ -400,12 +516,12 @@ class _HolidaysPageState extends State<HolidaysPage> {
                     DataCell(Text('${currentPage * pageSize + entry.key + 1}')),
                     DataCell(Text(parsedDate == null ? '${h['holiday_date'] ?? '—'}' : '${parsedDate.day.toString().padLeft(2, '0')}/${parsedDate.month.toString().padLeft(2, '0')}/${parsedDate.year}')),
                     DataCell(Text(parsedDate == null ? '—' : days[parsedDate.weekday - 1])),
-                    DataCell(SizedBox(width: 190, child: Text(h['title'].toString(), style: const TextStyle(fontWeight: FontWeight.w600)))),
+                    DataCell(SizedBox(width: 190, child: Text(h['title'].toString(), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)))),
                     DataCell(SmartHrStatusPill(
                       h['is_optional'] == true ? 'Optional' : 'Holiday',
                       color: h['is_optional'] == true ? const Color(0xFF7C3AED) : const Color(0xFF16A34A),
                     )),
-                    DataCell(SizedBox(width: 135, child: Text(branchName(h)))),
+                    DataCell(SizedBox(width: 135, child: Text(branchName(h), maxLines: 2, overflow: TextOverflow.ellipsis))),
                     DataCell(widget.canManage && !system
                       ? IconButton(onPressed: () => remove(h['id'].toString()),
                           icon: const Icon(Icons.delete_outline, color: Colors.red), tooltip: 'Delete')

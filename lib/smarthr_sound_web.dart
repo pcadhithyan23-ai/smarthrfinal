@@ -33,7 +33,8 @@ Future<void> playPlatformNotificationSound() async {
     final ctx = _ensureContext();
     if (ctx == null) return;
     if (ctx.state == 'suspended') {
-      await ctx.resume().toDart;
+      await ctx.resume().toDart.timeout(const Duration(milliseconds: 250));
+      if (ctx.state != 'running') return;
     }
     final now = ctx.currentTime;
     // Two crisp rising chimes (C6 -> E6) matching standard notification alerts.

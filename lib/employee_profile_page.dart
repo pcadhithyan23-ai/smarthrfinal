@@ -63,9 +63,9 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
       currentPassword.clear(); newPassword.clear(); confirmPassword.clear();
       setState(() { passwordMessage = 'Password updated successfully.'; passwordSuccess = true; });
     } on AuthException catch (e) {
-      if (mounted) setState(() { passwordMessage = smartHrErrorMessage(e); });
-    } catch (_) {
-      if (mounted) setState(() { passwordMessage = 'Unable to update password. Please try again.'; });
+      if (mounted) setState(() { passwordMessage = smartHrErrorMessageOr(e, 'Unable to update password. Check your current password and try again.'); });
+    } catch (e) {
+      if (mounted) setState(() { passwordMessage = smartHrErrorMessageOr(e, 'Unable to update password. Please try again.'); });
     } finally {
       if (mounted) setState(() => changingPassword = false);
     }
@@ -186,9 +186,7 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
         ]))]),
     ));
 
-  Widget _attendanceOverview() => LayoutBuilder(builder: (context, constraints) {
-    final width = constraints.maxWidth;
-    final tileWidth = width >= 950 ? (width - 40) / 5 : width >= 440 ? (width - 10) / 2 : width;
+  Widget _attendanceOverview() {
     String count(int? value) => summaryLoading ? '…' : value?.toString() ?? '—';
     final minutes = monthlyWorkMinutes;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -196,15 +194,22 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
         TextButton(onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AttendancePage())), child: const Text('View attendance'))]),
       Text('${DateTime.now().year}-${DateTime.now().month.toString().padLeft(2, '0')} • Month to date', style: const TextStyle(color: Color(0xFF637395))),
       const SizedBox(height: 10),
-      Wrap(spacing: 10, runSpacing: 10, children: [
-        _attendanceTile('Days with punch', count(monthlyPresentDays), Icons.calendar_today, const Color(0xFF0867D6), tileWidth),
-        _attendanceTile('Completed punch days', count(monthlyCompletedDays), Icons.check_circle_outline, const Color(0xFF00865A), tileWidth),
-        _attendanceTile('Open punch days', count(monthlyOpenDays), Icons.pending_outlined, const Color(0xFFD97706), tileWidth),
-        _attendanceTile('Approved leave days', count(monthlyApprovedLeaveDays), Icons.event_available, const Color(0xFF7C3AED), tileWidth),
-        _attendanceTile('Recorded work time', summaryLoading ? '…' : minutes == null ? '—' : '${minutes ~/ 60}h ${minutes % 60}m', Icons.schedule, const Color(0xFF087F8C), tileWidth),
-      ]),
+      SmartHrResponsiveGrid(
+        mobileColumns: 2,
+        tabletColumns: 2,
+        desktopColumns: 5,
+        spacing: 10,
+        runSpacing: 10,
+        children: [
+          _attendanceTile('Days with punch', count(monthlyPresentDays), Icons.calendar_today, const Color(0xFF0867D6), double.infinity),
+          _attendanceTile('Completed punch days', count(monthlyCompletedDays), Icons.check_circle_outline, const Color(0xFF00865A), double.infinity),
+          _attendanceTile('Open punch days', count(monthlyOpenDays), Icons.pending_outlined, const Color(0xFFD97706), double.infinity),
+          _attendanceTile('Approved leave days', count(monthlyApprovedLeaveDays), Icons.event_available, const Color(0xFF7C3AED), double.infinity),
+          _attendanceTile('Recorded work time', summaryLoading ? '…' : minutes == null ? '—' : '${minutes ~/ 60}h ${minutes % 60}m', Icons.schedule, const Color(0xFF087F8C), double.infinity),
+        ],
+      ),
     ]);
-  });
+  }
 
   Future<void> loadMonthlySummary(String uid) async {
     if (mounted) setState(() => summaryLoading = true);
@@ -636,9 +641,20 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
 
   Widget sectionTitle(String title, IconData icon) => Padding(
     padding: const EdgeInsets.fromLTRB(2, 18, 2, 10),
-    child: Row(children: [Icon(icon, color: SmartHrTheme.primary, size: 21),
-      const SizedBox(width: 9), Text(title, style: const TextStyle(fontSize: 17,
-        fontWeight: FontWeight.w800, color: Color(0xFF1D315C)))]),
+    child: Row(children: [
+      Icon(icon, color: SmartHrTheme.primary, size: 21),
+      const SizedBox(width: 9),
+      Expanded(
+        child: Text(
+          title,
+          style: const TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w800,
+            color: Color(0xFF1D315C),
+          ),
+        ),
+      ),
+    ]),
   );
 
   @override
@@ -677,41 +693,109 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
                   Padding(
                     padding: const EdgeInsets.all(18),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Wrap(spacing: 14, runSpacing: 15, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                        Container(width: 84, height: 84,
+                      LayoutBuilder(builder: (context, bounds) {
+                        final avatar = Container(
+                          width: 84,
+                          height: 84,
                           decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.white),
-                          child: Center(child: profilePhoto(size: 80))),
-                        SizedBox(width: 230, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text(display(profile?['full_name']), style: const TextStyle(color: Colors.white,
-                            fontSize: 23, fontWeight: FontWeight.w800)),
-                          const SizedBox(height: 8),
-                          Wrap(spacing: 9, runSpacing: 6, children: [
-                            _heroPill(display(record?['employee_code'])),
-                            _heroPill(display(profile?['status']).toUpperCase()),
-                          ]),
-                          const SizedBox(height: 10),
-                          Text('${display(profile?['role'])} • ${departmentName ?? 'Not assigned'}',
-                            style: const TextStyle(color: Colors.white, fontSize: 14)),
-                        ])),
-                        OutlinedButton.icon(onPressed: locked('photo_path') || identitySaving ? null : uploadProfilePhoto,
-                          icon: const Icon(Icons.photo_camera_outlined), label: const Text('Update Photo'),
-                          style: OutlinedButton.styleFrom(foregroundColor: Colors.white,
-                            side: const BorderSide(color: Colors.white70))),
-                        if (!profileSubmitted) OutlinedButton.icon(
-                          onPressed: () => setState(() => profileTab = 1),
-                          icon: const Icon(Icons.edit_outlined), label: const Text('Edit Profile'),
-                          style: OutlinedButton.styleFrom(foregroundColor: Colors.white,
-                            side: const BorderSide(color: Colors.white70))),
-                      ]),
+                          child: Center(child: profilePhoto(size: 80)),
+                        );
+                        final identity = Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              display(profile?['full_name']),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 22,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(spacing: 8, runSpacing: 6, children: [
+                              _heroPill(display(record?['employee_code'])),
+                              _heroPill(display(profile?['status']).toUpperCase()),
+                            ]),
+                            const SizedBox(height: 8),
+                            Text(
+                              '${display(profile?['role'])} • ${departmentName ?? 'Not assigned'}',
+                              style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                            ),
+                          ],
+                        );
+                        final actionButtons = [
+                          OutlinedButton.icon(
+                            onPressed: locked('photo_path') || identitySaving ? null : uploadProfilePhoto,
+                            icon: const Icon(Icons.photo_camera_outlined, size: 18),
+                            label: const Text('Update Photo'),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: Colors.white,
+                              side: const BorderSide(color: Colors.white70),
+                            ),
+                          ),
+                          if (!profileSubmitted)
+                            OutlinedButton.icon(
+                              onPressed: () => setState(() => profileTab = 1),
+                              icon: const Icon(Icons.edit_outlined, size: 18),
+                              label: const Text('Edit Profile'),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.white,
+                                side: const BorderSide(color: Colors.white70),
+                              ),
+                            ),
+                        ];
+                        if (bounds.maxWidth >= 680) {
+                          return Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              avatar,
+                              const SizedBox(width: 16),
+                              Expanded(child: identity),
+                              const SizedBox(width: 12),
+                              for (var i = 0; i < actionButtons.length; i++) ...[
+                                if (i > 0) const SizedBox(width: 10),
+                                actionButtons[i],
+                              ],
+                            ],
+                          );
+                        }
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                avatar,
+                                const SizedBox(width: 14),
+                                Expanded(child: identity),
+                              ],
+                            ),
+                            const SizedBox(height: 14),
+                            SmartHrResponsiveGrid(
+                              mobileColumns: actionButtons.length > 1 ? 2 : 1,
+                              tabletColumns: actionButtons.length > 1 ? 2 : 1,
+                              desktopColumns: actionButtons.length > 1 ? 2 : 1,
+                              spacing: 10,
+                              runSpacing: 8,
+                              children: actionButtons,
+                            ),
+                          ],
+                        );
+                      }),
                       const Divider(color: Colors.white30, height: 22),
-                      LayoutBuilder(builder: (context, constraints) => Wrap(
-                        spacing: 20, runSpacing: 15, children: [
+                      SmartHrResponsiveGrid(
+                        mobileColumns: 2,
+                        tabletColumns: 2,
+                        desktopColumns: 4,
+                        spacing: 14,
+                        runSpacing: 14,
+                        children: [
                           _heroFact(Icons.work_outline, 'Department', departmentName),
                           _heroFact(Icons.badge_outlined, 'Designation', designationName),
                           _heroFact(Icons.apartment_outlined, 'Branch', branchName),
                           _heroFact(Icons.event_outlined, 'Joining Date', record?['joining_date']),
                         ],
-                      )),
+                      ),
                     ]),
                   ),
                 ],
@@ -937,17 +1021,14 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
     child: Text(value, style: const TextStyle(color: Color(0xFF07347E), fontWeight: FontWeight.w800)),
   );
 
-  Widget _heroFact(IconData icon, String label, Object? value) => SizedBox(
-    width: 220,
-    child: Row(children: [
-      Icon(icon, color: Colors.white, size: 27), const SizedBox(width: 12),
+  Widget _heroFact(IconData icon, String label, Object? value) => Row(children: [
+      Icon(icon, color: Colors.white, size: 24), const SizedBox(width: 10),
       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(label, style: const TextStyle(color: Color(0xFFD6E7FF), fontSize: 12)),
-        const SizedBox(height: 4),
-        Text(display(value), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 3),
+        Text(display(value), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
       ])),
-    ]),
-  );
+    ]);
 
   Widget _profileTab(String label, IconData icon, int tab) => Padding(
     padding: const EdgeInsets.only(right: 10),

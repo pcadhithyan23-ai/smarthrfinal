@@ -53,12 +53,17 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
   }
 
   Future<List<Map<String, dynamic>>> fetchAll(String table, String columns,
-      String dateColumn, String start, String end) async {
+      String dateColumn, String start, String end,
+      {String? secondaryOrder}) async {
     final result = <Map<String, dynamic>>[];
     for (var offset = 0; ; offset += 500) {
-      final batch = await client.from(table).select(columns)
+      var query = client.from(table).select(columns)
           .gte(dateColumn, start).lt(dateColumn, end)
-          .order(dateColumn).range(offset, offset + 499);
+          .order(dateColumn);
+      if (secondaryOrder != null) {
+        query = query.order(secondaryOrder);
+      }
+      final batch = await query.range(offset, offset + 499);
       result.addAll(List<Map<String, dynamic>>.from(batch));
       if (batch.length < 500) break;
       if (offset >= 19500) throw Exception('Report exceeds 20,000 records; narrow the month or use server pagination.');
@@ -83,6 +88,7 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
         'work_date',
         day(start),
         day(end),
+        secondaryOrder: 'employee_id',
       );
       final reviewsFuture = fetchAll(
         'attendance_exception_reviews',
@@ -90,6 +96,7 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
         'work_date',
         day(start),
         day(end),
+        secondaryOrder: 'employee_id',
       );
       final sessionsFuture = fetchAll(
         'attendance_sessions',
@@ -140,27 +147,42 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
 
       final leavesFuture = () async {
         final byEmp = <String, List<Map<String, dynamic>>>{};
+        var withHalf = true;
         try {
           for (var offset = 0; ; offset += 500) {
-            final batch = await client
-                .from('leave_requests')
-                .select('employee_id,start_date,end_date,day_fraction,half_day_period')
-                .eq('status', 'approved')
-                .lte('start_date', day(end))
-                .gte('end_date', day(start))
-                .order('start_date')
-                .range(offset, offset + 499);
-            for (final r in batch) {
-              final sDate = DateTime.tryParse('${r['start_date']}');
-              final eDate = DateTime.tryParse('${r['end_date']}');
-              if (sDate == null || eDate == null) continue;
-              byEmp.putIfAbsent('${r['employee_id']}', () => []).add({
-                'start': sDate,
-                'end': eDate,
-                'halfPeriod': r['half_day_period']?.toString(),
-              });
+            try {
+              final batch = await client
+                  .from('leave_requests')
+                  .select(withHalf
+                      ? 'id,employee_id,start_date,end_date,day_fraction,half_day_period'
+                      : 'id,employee_id,start_date,end_date')
+                  .eq('status', 'approved')
+                  .lte('start_date', day(end))
+                  .gte('end_date', day(start))
+                  .order('start_date')
+                  .order('id')
+                  .range(offset, offset + 499);
+              for (final r in batch) {
+                final sDate = DateTime.tryParse('${r['start_date']}');
+                final eDate = DateTime.tryParse('${r['end_date']}');
+                if (sDate == null || eDate == null) continue;
+                byEmp.putIfAbsent('${r['employee_id']}', () => []).add({
+                  'start': sDate,
+                  'end': eDate,
+                  'halfPeriod': r['half_day_period']?.toString(),
+                  'fraction': double.tryParse('${r['day_fraction'] ?? 1}') ?? 1.0,
+                });
+              }
+              if (batch.length < 500) break;
+            } on PostgrestException catch (pe) {
+              if (withHalf && (pe.message.contains('day_fraction') || pe.code == '42703')) {
+                withHalf = false;
+                byEmp.clear();
+                offset = -500;
+                continue;
+              }
+              rethrow;
             }
-            if (batch.length < 500) break;
           }
         } catch (_) {}
         return byEmp;
@@ -180,7 +202,10 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
       final shifts = settled[0] as List<Map<String, dynamic>>;
       // Recurring shifts follow the same effective-shift resolution as the other reports.
       await smarthrFillRecurringShifts(client, shifts, from: start, to: DateTime(end.year, end.month, end.day - 1));
-      shifts.sort((a, b) => '${a['work_date']}'.compareTo('${b['work_date']}'));
+      shifts.sort((a, b) {
+        final cmp = '${a['employee_id']}'.compareTo('${b['employee_id']}');
+        return cmp != 0 ? cmp : '${a['work_date']}'.compareTo('${b['work_date']}');
+      });
       final reviews = settled[1] as List<Map<String, dynamic>>;
       final sessions = settled[2] as List<Map<String, dynamic>>;
       final profiles = settled[3] as Map<String, String>;
@@ -192,68 +217,101 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
       final byKey = <String,Map<String,dynamic>>{};
       for (final r in reviews) { byKey['${r['employee_id']}|${r['work_date']}'] = r; }
       final usedSessionKeys = <String, Set<String>>{};
+      final shiftsByEmp = <String, List<Map<String, dynamic>>>{};
+      for (final s in shifts) {
+        shiftsByEmp.putIfAbsent(s['employee_id'].toString(), () => []).add(s);
+      }
       final result = <Map<String,dynamic>>[];
-      for (final shift in shifts) {
-        final id = shift['employee_id'].toString();
-        final date = shift['work_date'].toString();
-        final shiftDay = DateTime.tryParse(date);
-        final template = shift['shift_templates'];
-        if (template is! Map) continue;
-        final begin = localShiftTime(date, template['start_time']);
-        var finish = localShiftTime(date, template['end_time']);
-        if (begin == null || finish == null) continue;
-        if (!finish.isAfter(begin)) finish = finish.add(const Duration(days: 1));
-        final is24h = smarthrIs24HourShift(template['start_time'], template['end_time']);
-        final lookback = is24h ? const Duration(hours: 2) : const Duration(hours: 6);
-        final empUsed = usedSessionKeys.putIfAbsent(id, () => <String>{});
-        final matched = (byUser[id] ?? []).where((s) {
-          final skey = '${s['id'] ?? s['clock_in']}';
-          if (empUsed.contains(skey)) return false;
-          final t = DateTime.tryParse(s['clock_in']?.toString() ?? '')?.toLocal();
-          return t != null && !t.isBefore(begin.subtract(lookback)) && t.isBefore(finish!);
-        }).toList();
-        if (matched.isEmpty) continue; // No punch is not automatically a late/early exception.
-        for (final s in matched) {
-          empUsed.add('${s['id'] ?? s['clock_in']}');
+      bool hasLeaveExempt(String uid, DateTime? shiftDay, String targetPeriod) {
+        if (shiftDay == null) return false;
+        final dayLeaves = (leavesByEmp[uid] ?? const <Map<String, dynamic>>[])
+            .where((l) => !shiftDay.isBefore(l['start'] as DateTime) && !shiftDay.isAfter(l['end'] as DateTime))
+            .toList();
+        if (dayLeaves.isEmpty) return false;
+        var sum = 0.0;
+        for (final l in dayLeaves) {
+          final p = l['halfPeriod']?.toString();
+          final f = (l['fraction'] as num?)?.toDouble() ?? 1.0;
+          sum += f;
+          if (p == targetPeriod || f >= 1.0) return true;
         }
-        final dayLeave = shiftDay == null
-            ? null
-            : (leavesByEmp[id] ?? const <Map<String, dynamic>>[])
-                .where((l) =>
-                    !shiftDay.isBefore(l['start'] as DateTime) &&
-                    !shiftDay.isAfter(l['end'] as DateTime))
-                .firstOrNull;
-        final halfPeriod = dayLeave?['halfPeriod']?.toString();
-        final starts = matched.map((s) => DateTime.tryParse(s['clock_in']?.toString() ?? '')?.toLocal())
-            .whereType<DateTime>().toList()..sort();
-        final ends = matched.map((s) => DateTime.tryParse(s['clock_out']?.toString() ?? '')?.toLocal())
-            .whereType<DateTime>().toList()..sort();
-        if (starts.isEmpty) continue;
-        final grace = (template['grace_minutes'] as num?)?.toInt() ?? 0;
-        final late = halfPeriod != 'first_half' && starts.first.isAfter(begin.add(Duration(minutes: grace)));
-        final early = halfPeriod != 'second_half' && ends.isNotEmpty && ends.last.isBefore(finish);
-        if (!late && !early) continue;
-        final review = byKey['$id|$date'];
-        final code = assignments[id]?['employee_code']?.toString().trim() ?? '';
-        result.add({
-          'employee': profiles[id] ?? 'Unnamed', 'id': id,
-          'employee_code': code.isNotEmpty ? code : 'Not assigned',
-          'date': date,
-          'branch_id': assignments[id]?['branch_id']?.toString(),
-          'department_id': assignments[id]?['department_id']?.toString(),
-          'issue': [if (late) 'Late in', if (early) 'Early out'].join(' + '),
-          'status': review?['decision'] ?? 'pending',
-          'note': review?['note'] ?? '', 'reviewed_at': review?['reviewed_at'] ?? '',
-          'scheduled_start': begin.toIso8601String(),
-          'scheduled_end': finish.toIso8601String(),
-          'actual_first_in': starts.first.toIso8601String(),
-          'actual_last_out': ends.isEmpty ? null : ends.last.toIso8601String(),
-          'grace_minutes': grace,
-          'late_minutes': late ? starts.first.difference(begin.add(Duration(minutes: grace))).inMinutes : 0,
-          'early_minutes': early ? finish.difference(ends.last).inMinutes : 0,
-          'session_count': matched.length,
-          'reviewed_by': review?['reviewed_by'] ?? '',
-        });
+        return sum >= 1.0;
+      }
+      for (final empEntry in shiftsByEmp.entries) {
+        final id = empEntry.key;
+        final windows = <({String date, DateTime? shiftDay, DateTime begin, DateTime finish, int grace, bool is24h, Duration lookback})>[];
+        for (final shift in empEntry.value) {
+          final date = shift['work_date'].toString();
+          final shiftDay = DateTime.tryParse(date);
+          final template = shift['shift_templates'];
+          if (template is! Map) continue;
+          final begin = localShiftTime(date, template['start_time']);
+          var finish = localShiftTime(date, template['end_time']);
+          if (begin == null || finish == null) continue;
+          if (!finish.isAfter(begin)) finish = finish.add(const Duration(days: 1));
+          final is24h = smarthrIs24HourShift(template['start_time'], template['end_time']);
+          windows.add((
+            date: date,
+            shiftDay: shiftDay,
+            begin: begin,
+            finish: finish,
+            grace: (template['grace_minutes'] as num?)?.toInt() ?? 0,
+            is24h: is24h,
+            lookback: is24h ? const Duration(hours: 2) : const Duration(hours: 6),
+          ));
+        }
+        final empUsed = usedSessionKeys.putIfAbsent(id, () => <String>{});
+        for (var i = 0; i < windows.length; i++) {
+          final w = windows[i];
+          var matchEnd = w.is24h ? w.finish.subtract(const Duration(hours: 2)) : w.finish;
+          if (i + 1 < windows.length) {
+            final nextLookback = windows[i + 1].begin.subtract(windows[i + 1].lookback);
+            if (nextLookback.isBefore(matchEnd)) matchEnd = nextLookback;
+          }
+          if (!matchEnd.isAfter(w.begin)) matchEnd = w.finish;
+          final matched = (byUser[id] ?? []).where((s) {
+            final skey = '${s['id'] ?? s['clock_in']}';
+            if (empUsed.contains(skey)) return false;
+            final t = DateTime.tryParse(s['clock_in']?.toString() ?? '')?.toLocal();
+            return t != null && !t.isBefore(w.begin.subtract(w.lookback)) && t.isBefore(matchEnd);
+          }).toList();
+          if (matched.isEmpty) continue; // No punch is not automatically a late/early exception.
+          for (final s in matched) {
+            empUsed.add('${s['id'] ?? s['clock_in']}');
+          }
+          final exemptFirstHalf = hasLeaveExempt(id, w.shiftDay, 'first_half');
+          final exemptSecondHalf = hasLeaveExempt(id, w.shiftDay, 'second_half');
+          final starts = matched.map((s) => DateTime.tryParse(s['clock_in']?.toString() ?? '')?.toLocal())
+              .whereType<DateTime>().toList()..sort();
+          final ends = matched.map((s) => DateTime.tryParse(s['clock_out']?.toString() ?? '')?.toLocal())
+              .whereType<DateTime>().toList()..sort();
+          if (starts.isEmpty) continue;
+          final late = !exemptFirstHalf && starts.first.isAfter(w.begin.add(Duration(minutes: w.grace)));
+          final early = !exemptSecondHalf && ends.isNotEmpty && ends.last.isBefore(w.finish);
+          if (!late && !early) continue;
+          final date = w.date;
+          final review = byKey['$id|$date'];
+          final code = assignments[id]?['employee_code']?.toString().trim() ?? '';
+          result.add({
+            'employee': profiles[id] ?? 'Unnamed', 'id': id,
+            'employee_code': code.isNotEmpty ? code : 'Not assigned',
+            'date': date,
+            'branch_id': assignments[id]?['branch_id']?.toString(),
+            'department_id': assignments[id]?['department_id']?.toString(),
+            'issue': [if (late) 'Late in', if (early) 'Early out'].join(' + '),
+            'status': review?['decision'] ?? 'pending',
+            'note': review?['note'] ?? '', 'reviewed_at': review?['reviewed_at'] ?? '',
+            'scheduled_start': w.begin.toIso8601String(),
+            'scheduled_end': w.finish.toIso8601String(),
+            'actual_first_in': starts.first.toIso8601String(),
+            'actual_last_out': ends.isEmpty ? null : ends.last.toIso8601String(),
+            'grace_minutes': w.grace,
+            'late_minutes': late ? starts.first.difference(w.begin.add(Duration(minutes: w.grace))).inMinutes : 0,
+            'early_minutes': early ? w.finish.difference(ends.last).inMinutes : 0,
+            'session_count': matched.length,
+            'reviewed_by': review?['reviewed_by'] ?? '',
+          });
+        }
       }
       result.sort((a,b) => (b['date'] as String).compareTo(a['date'] as String));
       if (mounted) {
@@ -462,6 +520,7 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
       safe(unitName(departments, r['department_id'])),
     ]).toList();
     document.addPage(pw.MultiPage(
+      maxPages: 200,
       pageFormat: PdfPageFormat.a4.landscape,
       margin: const pw.EdgeInsets.all(28),
       footer: (context) => pw.Align(alignment: pw.Alignment.centerRight,
@@ -516,11 +575,11 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
       isExpanded: true,
       decoration: InputDecoration(labelText: title, border: const OutlineInputBorder()),
       items: [
-        const DropdownMenuItem(value: 'all', child: Text('All')),
-        const DropdownMenuItem(value: 'unassigned', child: Text('Unassigned')),
+        const DropdownMenuItem(value: 'all', child: Text('All', maxLines: 1, overflow: TextOverflow.ellipsis)),
+        const DropdownMenuItem(value: 'unassigned', child: Text('Unassigned', maxLines: 1, overflow: TextOverflow.ellipsis)),
         ...units.map((u) => DropdownMenuItem(
           value: u['id'].toString(),
-          child: Text(u['name']?.toString() ?? 'Unnamed', overflow: TextOverflow.ellipsis),
+          child: Text(u['name']?.toString() ?? 'Unnamed', maxLines: 1, overflow: TextOverflow.ellipsis),
         )),
       ],
       onChanged: changed,
@@ -678,32 +737,39 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
           Expanded(child: Text('${month.year}-${month.month.toString().padLeft(2,'0')}', textAlign: TextAlign.center)),
           IconButton(onPressed: () { setState(() { month = DateTime(month.year,month.month+1); dateRange = null; }); refresh(); }, icon: const Icon(Icons.chevron_right)),
         ]))),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          Chip(label: Text('Pending: ${count('pending')}')),
-          Chip(label: Text('Approved: ${count('approved')}')),
-          Chip(label: Text('Rejected: ${count('rejected')}')),
-          Chip(label: Text('Total: ${items.length}')),
-        ]),
+        SmartHrResponsiveGrid(
+          mobileColumns: 2,
+          tabletColumns: 4,
+          desktopColumns: 4,
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            SmartHrCompactMetricChip(label: 'Pending', value: '${count('pending')}', accent: const Color(0xFFD97706)),
+            SmartHrCompactMetricChip(label: 'Approved', value: '${count('approved')}', accent: const Color(0xFF059669)),
+            SmartHrCompactMetricChip(label: 'Rejected', value: '${count('rejected')}', accent: const Color(0xFFDC2626)),
+            SmartHrCompactMetricChip(label: 'Total', value: '${items.length}'),
+          ],
+        ),
         const SizedBox(height: 12),
         SmartHrKeyboardField(decoration: const InputDecoration(labelText: 'Search employee or date', prefixIcon: Icon(Icons.search), border: OutlineInputBorder()),
           onChanged: (v) => setState(() => search = v.trim().toLowerCase())),
         const SizedBox(height: 8),
-        DropdownButtonFormField<String>(key: ValueKey(filter), initialValue: filter,
+        DropdownButtonFormField<String>(isExpanded: true, key: ValueKey(filter), initialValue: filter,
           decoration: const InputDecoration(labelText: 'Review status', border: OutlineInputBorder()),
           items: const [
-            DropdownMenuItem(value: 'all', child: Text('All')),
-            DropdownMenuItem(value: 'pending', child: Text('Pending')),
-            DropdownMenuItem(value: 'approved', child: Text('Approved')),
-            DropdownMenuItem(value: 'rejected', child: Text('Rejected')),
+            DropdownMenuItem(value: 'all', child: Text('All', maxLines: 1, overflow: TextOverflow.ellipsis)),
+            DropdownMenuItem(value: 'pending', child: Text('Pending', maxLines: 1, overflow: TextOverflow.ellipsis)),
+            DropdownMenuItem(value: 'approved', child: Text('Approved', maxLines: 1, overflow: TextOverflow.ellipsis)),
+            DropdownMenuItem(value: 'rejected', child: Text('Rejected', maxLines: 1, overflow: TextOverflow.ellipsis)),
           ], onChanged: (v) => setState(() => filter = v ?? 'all')),
         const SizedBox(height: 8),
-        DropdownButtonFormField<String>(key: ValueKey(issueFilter), initialValue: issueFilter,
+        DropdownButtonFormField<String>(isExpanded: true, key: ValueKey(issueFilter), initialValue: issueFilter,
           decoration: const InputDecoration(labelText: 'Exception type', border: OutlineInputBorder()),
           items: const [
-            DropdownMenuItem(value: 'all', child: Text('All exception types')),
-            DropdownMenuItem(value: 'late', child: Text('Late in (including both)')),
-            DropdownMenuItem(value: 'early', child: Text('Early out (including both)')),
-            DropdownMenuItem(value: 'both', child: Text('Late in + Early out only')),
+            DropdownMenuItem(value: 'all', child: Text('All exception types', maxLines: 1, overflow: TextOverflow.ellipsis)),
+            DropdownMenuItem(value: 'late', child: Text('Late in (including both)', maxLines: 1, overflow: TextOverflow.ellipsis)),
+            DropdownMenuItem(value: 'early', child: Text('Early out (including both)', maxLines: 1, overflow: TextOverflow.ellipsis)),
+            DropdownMenuItem(value: 'both', child: Text('Late in + Early out only', maxLines: 1, overflow: TextOverflow.ellipsis)),
           ], onChanged: (v) => setState(() => issueFilter = v ?? 'all')),
         const SizedBox(height: 8),
         Row(children: [
@@ -714,30 +780,45 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
             (v) => setState(() => departmentFilter = v ?? 'all'))),
         ]),
         const SizedBox(height: 8),
+        SmartHrResponsiveGrid(
+          mobileColumns: 2,
+          tabletColumns: 2,
+          desktopColumns: 2,
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            OutlinedButton.icon(
+              icon: const Icon(Icons.date_range, size: 18),
+              label: Text(
+                dateRange == null
+                    ? 'Work date'
+                    : '${dateRange!.start.toIso8601String().substring(0, 10)} – ${dateRange!.end.toIso8601String().substring(0, 10)}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              onPressed: () async {
+                final first = DateTime(month.year, month.month);
+                final last = DateTime(month.year, month.month + 1, 0);
+                final selected = await showDateRangePicker(context: context,
+                  firstDate: first, lastDate: last,
+                  initialDateRange: dateRange);
+                if (selected != null && mounted) setState(() => dateRange = selected);
+              },
+            ),
+            OutlinedButton.icon(
+              onPressed: () => setState(() {
+                filter = 'all'; issueFilter = 'all'; dateRange = null;
+                branchFilter = 'all'; departmentFilter = 'all';
+              }),
+              icon: const Icon(Icons.filter_alt_off, size: 18),
+              label: const Text('Clear filters', maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
         Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
           OutlinedButton.icon(
-            icon: const Icon(Icons.date_range),
-            label: Text(dateRange == null ? 'Filter by work date' :
-              '${dateRange!.start.toIso8601String().substring(0,10)} to ${dateRange!.end.toIso8601String().substring(0,10)}'),
-            onPressed: () async {
-              final first = DateTime(month.year, month.month);
-              final last = DateTime(month.year, month.month + 1, 0);
-              final selected = await showDateRangePicker(context: context,
-                firstDate: first, lastDate: last,
-                initialDateRange: dateRange);
-              if (selected != null && mounted) setState(() => dateRange = selected);
-            },
-          ),
-          TextButton.icon(onPressed: () => setState(() {
-            filter = 'all'; issueFilter = 'all'; dateRange = null;
-            branchFilter = 'all'; departmentFilter = 'all';
-          }), icon: const Icon(Icons.filter_alt_off), label: const Text('Clear filters')),
-        ]),
-        const SizedBox(height: 8),
-        const SizedBox(height: 8),
-        Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          OutlinedButton.icon(
-            icon: const Icon(Icons.checklist), label: const Text('Select visible pending (max 25)'),
+            icon: const Icon(Icons.checklist, size: 18), label: const Text('Select visible pending (max 25)'),
             onPressed: bulkSaving ? null : () => setState(() {
               final pending = visible.where((r) => r['status'] == 'pending').take(25);
               selectedExceptions..clear()..addAll(pending.map(exceptionKey));
@@ -746,13 +827,27 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
           TextButton(onPressed: bulkSaving ? null : () => setState(selectedExceptions.clear),
             child: const Text('Clear selection')),
           Text('${selectedExceptions.length} selected'),
-          FilledButton.icon(icon: const Icon(Icons.check_circle_outline),
-            label: const Text('Approve selected'),
-            onPressed: bulkSaving || selectedExceptions.isEmpty ? null : () => bulkReview('approved')),
-          OutlinedButton.icon(icon: const Icon(Icons.cancel_outlined),
-            label: const Text('Reject selected'),
-            onPressed: bulkSaving || selectedExceptions.isEmpty ? null : () => bulkReview('rejected')),
         ]),
+        const SizedBox(height: 8),
+        SmartHrResponsiveGrid(
+          mobileColumns: 2,
+          tabletColumns: 2,
+          desktopColumns: 2,
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            FilledButton.icon(
+              icon: const Icon(Icons.check_circle_outline, size: 18),
+              label: const Text('Approve selected', maxLines: 1, overflow: TextOverflow.ellipsis),
+              onPressed: bulkSaving || selectedExceptions.isEmpty ? null : () => bulkReview('approved'),
+            ),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.cancel_outlined, size: 18),
+              label: const Text('Reject selected', maxLines: 1, overflow: TextOverflow.ellipsis),
+              onPressed: bulkSaving || selectedExceptions.isEmpty ? null : () => bulkReview('rejected'),
+            ),
+          ],
+        ),
         if (bulkSaving) const LinearProgressIndicator(),
         analyticsPanel(visible),
         const SizedBox(height: 8),

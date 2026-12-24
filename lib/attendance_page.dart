@@ -118,12 +118,14 @@ class _AttendancePageState extends State<AttendancePage> {
       final endExclusiveKey = '${end.year}-${end.month.toString().padLeft(2, '0')}-01';
       final lastDayKey = '${end.subtract(const Duration(days: 1)).year}-${end.subtract(const Duration(days: 1)).month.toString().padLeft(2, '0')}-${end.subtract(const Duration(days: 1)).day.toString().padLeft(2, '0')}';
 
+      final fetchStart = start.subtract(const Duration(days: 1));
+      final fetchEnd = end.add(const Duration(days: 1));
       final baseResults = await Future.wait<dynamic>([
         uid == null ? Future.value(<Map<String, dynamic>>[]) :
             client.from('attendance_sessions').select('id,clock_in,clock_out')
                 .eq('user_id', uid)
-                .gte('clock_in', start.toUtc().toIso8601String())
-                .lt('clock_in', end.toUtc().toIso8601String())
+                .gte('clock_in', fetchStart.toUtc().toIso8601String())
+                .lt('clock_in', fetchEnd.toUtc().toIso8601String())
                 .order('clock_in', ascending: true).limit(1000),
         uid == null ? Future.value(<Map<String, dynamic>>[]) :
             client.from('leave_requests').select('start_date,end_date,status,leave_type,day_fraction,half_day_period')
@@ -232,7 +234,7 @@ class _AttendancePageState extends State<AttendancePage> {
       final templates = shiftIds.isEmpty ? <Map<String, dynamic>>[] :
           List<Map<String, dynamic>>.from(await client
               .from('shift_templates')
-              .select('id,name,start_time,end_time')
+              .select('id,name,start_time,end_time,grace_minutes')
               .inFilter('id', shiftIds));
       final templateMap = <String, Map<String, dynamic>>{
         for (final t in templates) t['id'].toString(): t,
@@ -285,8 +287,27 @@ class _AttendancePageState extends State<AttendancePage> {
   String _daySessionStatus(List<Map<String, dynamic>> sessions) =>
       sessions.any((r) => r['clock_out'] == null) ? 'Open' : 'Present';
 
-  Map<String, int> monthlySummary() {
-    final counts = <String, int>{
+  String _formatCount(num value) =>
+      value == value.roundToDouble() ? '${value.toInt()}' : value.toStringAsFixed(1);
+
+  List<Map<String, dynamic>> _leavesForDate(DateTime date) => monthLeaves.where((r) {
+    final from = DateTime.tryParse('${r['start_date']}');
+    final to = DateTime.tryParse('${r['end_date']}');
+    return from != null && to != null && !date.isBefore(from) && !date.isAfter(to);
+  }).toList();
+
+  double _leaveDayFraction(List<Map<String, dynamic>> leaves) {
+    if (leaves.isEmpty) return 0;
+    var sum = 0.0;
+    for (final l in leaves) {
+      final frac = double.tryParse('${l['day_fraction'] ?? 1}') ?? 1.0;
+      sum += frac <= 0 ? 1.0 : frac;
+    }
+    return sum > 1.0 ? 1.0 : sum;
+  }
+
+  Map<String, num> monthlySummary() {
+    final counts = <String, num>{
       'Present': 0, 'Open': 0, 'Casual Leave': 0, 'Sick Leave': 0, 'Earned Leave': 0, 'Unpaid Leave': 0, 'Comp Off': 0, 'Leave': 0, 'Holiday': 0,
       'Weekly off': 0, 'Absent': 0, 'No record': 0,
       'Future shifts': 0,
@@ -304,11 +325,8 @@ class _AttendancePageState extends State<AttendancePage> {
       final date = DateTime(selectedMonth.year, selectedMonth.month, day);
       final key = '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
       final sessions = sessionsByDay[day] ?? [];
-      final approvedLeave = monthLeaves.where((r) {
-        final from = DateTime.tryParse('${r['start_date']}');
-        final to = DateTime.tryParse('${r['end_date']}');
-        return from != null && to != null && !date.isBefore(from) && !date.isAfter(to);
-      }).firstOrNull;
+      final dayLeaves = _leavesForDate(date);
+      final approvedLeave = dayLeaves.firstOrNull;
       final holiday = monthHolidays.any((r) => r['holiday_date'] == key && r['is_optional'] != true);
       final hasApprovedOt = monthApprovedOtDates.contains(key);
       final scheduled = monthShifts.any((r) => r['work_date'] == key);
@@ -321,7 +339,12 @@ class _AttendancePageState extends State<AttendancePage> {
           : approvedLeave != null ? _leaveStatusLabel(approvedLeave)
           : future ? (scheduled ? 'Future shifts' : '')
           : scheduled && date.isBefore(DateTime(today.year, today.month, today.day)) ? 'Absent' : 'No record';
-      if (counts.containsKey(status)) counts[status] = counts[status]! + 1;
+      if (counts.containsKey(status)) {
+        final inc = (sessions.isEmpty && !hasApprovedOt && !holiday && !weeklyOffDays.contains(date.weekday) && approvedLeave != null)
+            ? _leaveDayFraction(dayLeaves)
+            : 1;
+        counts[status] = counts[status]! + inc;
+      }
     }
     return counts;
   }
@@ -378,7 +401,7 @@ class _AttendancePageState extends State<AttendancePage> {
       lines.add([]);
       lines.add(['Summary status', 'Days']);
       for (final entry in summary.entries) {
-        lines.add([entry.key, '${entry.value}']);
+        lines.add([entry.key, _formatCount(entry.value)]);
       }
       lines.add([]);
       lines.add(['Note', 'Indicative calendar data only. Absent is shown for past scheduled days without punches or approved leave. Not for payroll approval.']);
@@ -395,7 +418,6 @@ class _AttendancePageState extends State<AttendancePage> {
 
   // Indicative metrics only; payroll approval requires separate validation.
   // Shift times are interpreted in the phone's local timezone.
-  static const int lateGraceMinutes = 15;
   static const int overtimeThresholdMinutes = 60;
 
   DateTime? _shiftTime(DateTime day, Object? value) {
@@ -409,52 +431,90 @@ class _AttendancePageState extends State<AttendancePage> {
     return DateTime(day.year, day.month, day.day, h, m);
   }
 
-  Map<String, int>? _shiftMetrics(Map<String, dynamic> assignment) {
-    final date = DateTime.tryParse('${assignment['work_date']}');
-    final template = shiftTemplates[assignment['shift_id']?.toString()];
-    if (date == null || template == null) return null;
-    final start = _shiftTime(date, template['start_time']);
-    var end = _shiftTime(date, template['end_time']);
-    if (start == null || end == null) return null;
-    if (!end.isAfter(start)) end = end.add(const Duration(days: 1));
-
-    // Include up to 2h early clock-ins and overnight following morning clock-out.
-    final lookbackStart = start.subtract(const Duration(hours: 2));
-    final relevant = monthRecords.where((r) {
-      final clockIn = DateTime.tryParse('${r['clock_in']}')?.toLocal();
-      return clockIn != null && !clockIn.isBefore(lookbackStart) &&
-          clockIn.isBefore(end!);
-    }).toList();
-    final completed = relevant.where((r) => r['clock_out'] != null).toList();
-    if (completed.isEmpty) {
-      return null; // Require at least one completed punch-out to assess shift metrics.
+  Map<String, Map<String, int>> _allShiftMetricsByDate() {
+    final sorted = List<Map<String, dynamic>>.from(monthShifts)
+      ..sort((a, b) => '${a['work_date']}'.compareTo('${b['work_date']}'));
+    final windows = <({String key, DateTime date, DateTime start, DateTime end, int grace, bool is24h, Duration lookback})>[];
+    for (final assignment in sorted) {
+      final date = DateTime.tryParse('${assignment['work_date']}');
+      final template = shiftTemplates[assignment['shift_id']?.toString()];
+      if (date == null || template == null) continue;
+      final start = _shiftTime(date, template['start_time']);
+      var end = _shiftTime(date, template['end_time']);
+      if (start == null || end == null) continue;
+      if (!end.isAfter(start)) end = end.add(const Duration(days: 1));
+      final is24h = '${template['start_time'] ?? ''}' == '${template['end_time'] ?? ''}';
+      final grace = (template['grace_minutes'] as num?)?.toInt() ?? 0;
+      windows.add((
+        key: '${assignment['work_date']}',
+        date: date,
+        start: start,
+        end: end,
+        grace: grace,
+        is24h: is24h,
+        lookback: const Duration(hours: 2),
+      ));
     }
-    final ins = completed.map((r) =>
-        DateTime.tryParse('${r['clock_in']}')?.toLocal())
-        .whereType<DateTime>().toList()..sort();
-    final outs = completed.map((r) =>
-        DateTime.tryParse('${r['clock_out']}')?.toLocal())
-        .whereType<DateTime>().toList()..sort();
-    if (ins.isEmpty || outs.isEmpty) return null;
-    final late = ins.first.difference(start).inMinutes;
-    final early = end.difference(outs.last).inMinutes;
-    final otStart = end.add(const Duration(minutes: overtimeThresholdMinutes));
-    final overtime = outs.last.difference(otStart).inMinutes;
-    return {
-      'late': late > lateGraceMinutes ? late : 0,
-      'early': early > 0 ? early : 0,
-      'overtime': overtime > 0 ? overtime : 0,
-    };
+    final result = <String, Map<String, int>>{};
+    final usedKeys = <String>{};
+    for (var i = 0; i < windows.length; i++) {
+      final w = windows[i];
+      final lookbackStart = w.start.subtract(w.lookback);
+      var matchEnd = w.is24h ? w.end.subtract(const Duration(hours: 2)) : w.end;
+      if (i + 1 < windows.length) {
+        final nextLookback = windows[i + 1].start.subtract(windows[i + 1].lookback);
+        if (nextLookback.isBefore(matchEnd)) matchEnd = nextLookback;
+      }
+      if (!matchEnd.isAfter(w.start)) matchEnd = w.end;
+      final relevant = monthRecords.where((r) {
+        final sKey = '${r['id'] ?? r['clock_in']}';
+        if (usedKeys.contains(sKey)) return false;
+        final clockIn = DateTime.tryParse('${r['clock_in']}')?.toLocal();
+        return clockIn != null && !clockIn.isBefore(lookbackStart) && clockIn.isBefore(matchEnd);
+      }).toList();
+      final completed = relevant.where((r) => r['clock_out'] != null).toList();
+      if (completed.isEmpty) continue;
+      for (final r in relevant) {
+        usedKeys.add('${r['id'] ?? r['clock_in']}');
+      }
+      final ins = completed.map((r) => DateTime.tryParse('${r['clock_in']}')?.toLocal())
+          .whereType<DateTime>().toList()..sort();
+      final outs = completed.map((r) => DateTime.tryParse('${r['clock_out']}')?.toLocal())
+          .whereType<DateTime>().toList()..sort();
+      if (ins.isEmpty || outs.isEmpty) continue;
+      final dayLeaves = _leavesForDate(w.date);
+      final exemptFirstHalf = dayLeaves.any((l) {
+        final period = l['half_day_period']?.toString();
+        final frac = double.tryParse('${l['day_fraction'] ?? 1}') ?? 1.0;
+        return period == 'first_half' || frac >= 1.0;
+      });
+      final exemptSecondHalf = dayLeaves.any((l) {
+        final period = l['half_day_period']?.toString();
+        final frac = double.tryParse('${l['day_fraction'] ?? 1}') ?? 1.0;
+        return period == 'second_half' || frac >= 1.0;
+      });
+      final lateMin = ins.first.isAfter(w.start.add(Duration(minutes: w.grace)))
+          ? ins.first.difference(w.start).inMinutes
+          : 0;
+      final earlyMin = w.end.difference(outs.last).inMinutes;
+      final otStart = w.end.add(const Duration(minutes: overtimeThresholdMinutes));
+      final overtimeMin = outs.last.difference(otStart).inMinutes;
+      result[w.key] = {
+        'late': exemptFirstHalf ? 0 : (lateMin > 0 ? lateMin : 0),
+        'early': exemptSecondHalf ? 0 : (earlyMin > 0 ? earlyMin : 0),
+        'overtime': overtimeMin > 0 ? overtimeMin : 0,
+      };
+    }
+    return result;
   }
 
-  Map<String, int> monthlyShiftMetrics() {
+  Map<String, int> monthlyShiftMetrics([Map<String, Map<String, int>>? byDate]) {
+    final map = byDate ?? _allShiftMetricsByDate();
     final totals = <String, int>{
       'lateDays': 0, 'earlyDays': 0, 'overtimeMinutes': 0,
       'evaluatedShifts': 0,
     };
-    for (final assignment in monthShifts) {
-      final metrics = _shiftMetrics(assignment);
-      if (metrics == null) continue;
+    for (final metrics in map.values) {
       totals['evaluatedShifts'] = totals['evaluatedShifts']! + 1;
       if (metrics['late']! > 0) totals['lateDays'] = totals['lateDays']! + 1;
       if (metrics['early']! > 0) totals['earlyDays'] = totals['earlyDays']! + 1;
@@ -484,20 +544,48 @@ class _AttendancePageState extends State<AttendancePage> {
           if (monthError != null)
             Text('Summary unavailable until calendar data loads successfully.',
                 style: TextStyle(color: Theme.of(context).colorScheme.error))
-          else Wrap(spacing: 8, runSpacing: 8, children: [
-            for (final entry in entries)
-              Chip(label: Text('${entry.key}: ${entry.value}')),
-          ]),
-          const SizedBox(height: 6),
+          else SmartHrResponsiveGrid(
+            mobileColumns: 2,
+            tabletColumns: 3,
+            desktopColumns: 4,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final entry in entries)
+                SmartHrCompactMetricChip(
+                  label: entry.key,
+                  value: _formatCount(entry.value),
+                ),
+            ],
+          ),
           if (!monthBusy && monthError == null) ...[
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              Chip(label: Text('Late: ${shiftMetrics['lateDays']} days')),
-              Chip(label: Text('Early Exit: ${shiftMetrics['earlyDays']} days')),
-              Chip(label: Text('Eligible OT: '
-                  '${shiftMetrics['overtimeMinutes']! ~/ 60}h '
-                  '${shiftMetrics['overtimeMinutes']! % 60}m')),
-            ]),
-            const SizedBox(height: 4),
+            const SizedBox(height: 8),
+            SmartHrResponsiveGrid(
+              mobileColumns: 2,
+              tabletColumns: 3,
+              desktopColumns: 3,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                SmartHrCompactMetricChip(
+                  label: 'Late',
+                  value: '${shiftMetrics['lateDays']}d',
+                  accent: const Color(0xFFB45309),
+                ),
+                SmartHrCompactMetricChip(
+                  label: 'Early Exit',
+                  value: '${shiftMetrics['earlyDays']}d',
+                  accent: const Color(0xFFB45309),
+                ),
+                SmartHrCompactMetricChip(
+                  label: 'OT',
+                  value: '${shiftMetrics['overtimeMinutes']! ~/ 60}h '
+                      '${shiftMetrics['overtimeMinutes']! % 60}m',
+                  accent: const Color(0xFF047857),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
             Text('Calculated from ${shiftMetrics['evaluatedShifts']} completed assigned shifts. '
                 'Preliminary only; not approved for payroll.',
                 style: const TextStyle(fontSize: 11)),
@@ -524,10 +612,9 @@ class _AttendancePageState extends State<AttendancePage> {
   String _minutesLabel(int minutes) => '${minutes ~/ 60}h ${minutes % 60}m';
 
   Future<void> _showDayDetails(DateTime day, List<Map<String, dynamic>> sessions,
-      String status, Map<String, dynamic>? assignment) async {
+      String status, Map<String, dynamic>? assignment, Map<String, int>? metrics) async {
     final template = assignment == null ? null :
         shiftTemplates[assignment['shift_id']?.toString()];
-    final metrics = assignment == null ? null : _shiftMetrics(assignment);
     final completedMinutes = sessions.fold<int>(0, (total, session) {
       final start = DateTime.tryParse('${session['clock_in']}');
       final end = DateTime.tryParse('${session['clock_out']}');
@@ -604,6 +691,7 @@ class _AttendancePageState extends State<AttendancePage> {
         sessionsByDay.putIfAbsent(date.day, () => []).add(r);
       }
     }
+    final shiftMetricsByDate = _allShiftMetricsByDate();
     final offset = first.weekday - 1; // Monday-first
     final cells = <Widget>[];
     for (var i = 0; i < offset; i++) {
@@ -614,18 +702,14 @@ class _AttendancePageState extends State<AttendancePage> {
       final isFuture = DateTime(selectedMonth.year, selectedMonth.month, day).isAfter(DateTime(today.year, today.month, today.day));
       final isToday = selectedMonth.year == today.year && selectedMonth.month == today.month && day == today.day;
       final date = DateTime(selectedMonth.year, selectedMonth.month, day);
-      final approvedLeave = monthLeaves.where((r) {
-        final from = DateTime.tryParse('${r['start_date']}');
-        final to = DateTime.tryParse('${r['end_date']}');
-        return from != null && to != null && !date.isBefore(from) && !date.isAfter(to);
-      }).firstOrNull;
+      final approvedLeave = _leavesForDate(date).firstOrNull;
       final holiday = monthHolidays.any((r) => r['holiday_date'] ==
           '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}'
           && r['is_optional'] != true);
       final dayKey = '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
       final assignment = monthShifts.where((r) => r['work_date'] == dayKey).firstOrNull;
       final scheduled = assignment != null;
-      final metrics = assignment == null ? null : _shiftMetrics(assignment);
+      final metrics = shiftMetricsByDate[dayKey];
       final weeklyOff = weeklyOffDays.contains(date.weekday);
       final hasApprovedOt = monthApprovedOtDates.contains(dayKey);
       final label = sessions.isNotEmpty
@@ -650,28 +734,33 @@ class _AttendancePageState extends State<AttendancePage> {
       };
       cells.add(InkWell(
         onTap: monthBusy || monthError != null ? null : () =>
-            _showDayDetails(date, sessions, displayLabel, assignment),
+            _showDayDetails(date, sessions, displayLabel, assignment, metrics),
         borderRadius: BorderRadius.circular(12),
         child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 2),
+        padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
         decoration: BoxDecoration(
           color: statusColor.withValues(alpha: 0.075),
           border: Border.all(color: isToday ? Theme.of(context).colorScheme.primary : statusColor.withValues(alpha: 0.24), width: isToday ? 2 : 1),
           borderRadius: BorderRadius.circular(12),
         ),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Text('$day', style: TextStyle(fontWeight: FontWeight.w700, color: isToday ? Theme.of(context).colorScheme.primary : null)),
-          if (isToday) Container(
-            width: 4, height: 4,
-            margin: const EdgeInsets.only(top: 2),
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.primary,
-              shape: BoxShape.circle),
+        child: Center(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text('$day', style: TextStyle(fontWeight: FontWeight.w700, color: isToday ? Theme.of(context).colorScheme.primary : null)),
+              if (isToday) Container(
+                width: 4, height: 4,
+                margin: const EdgeInsets.only(top: 2),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.primary,
+                  shape: BoxShape.circle),
+              ),
+              const SizedBox(height: 2),
+              Text(displayLabel, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600,
+                color: statusColor)),
+            ]),
           ),
-          const SizedBox(height: 3),
-          Text(displayLabel, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600,
-            color: statusColor)),
-        ]),
+        ),
       )));
     }
     final presentDays = sessionsByDay.keys.length;
@@ -705,14 +794,21 @@ class _AttendancePageState extends State<AttendancePage> {
         if (monthError != null) Text(monthError!, style: const TextStyle(color: Colors.red)),
         Text('Days with sessions: $presentDays • Sessions: ${monthRecords.length}'),
         const SizedBox(height: 8),
-        const Wrap(spacing: 12, runSpacing: 6, children: [
-          Chip(label: Text('Present'), avatar: Icon(Icons.circle, size: 10, color: Colors.green)),
-          Chip(label: Text('Late'), avatar: Icon(Icons.circle, size: 10, color: Colors.orange)),
-          Chip(label: Text('Approved leave (type)'), avatar: Icon(Icons.circle, size: 10, color: Colors.purple)),
-          Chip(label: Text('Absent'), avatar: Icon(Icons.circle, size: 10, color: Colors.red)),
-          Chip(label: Text('Holiday / Weekly off'), avatar: Icon(Icons.circle, size: 10, color: Colors.teal)),
-          Chip(label: Text('Open punch'), avatar: Icon(Icons.circle, size: 10, color: Colors.blue)),
-        ]),
+        const SmartHrResponsiveGrid(
+          mobileColumns: 2,
+          tabletColumns: 3,
+          desktopColumns: 6,
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            SmartHrLegendChip(label: 'Present', color: Colors.green),
+            SmartHrLegendChip(label: 'Late', color: Colors.orange),
+            SmartHrLegendChip(label: 'Approved leave', color: Colors.purple),
+            SmartHrLegendChip(label: 'Absent', color: Colors.red),
+            SmartHrLegendChip(label: 'Holiday / Off', color: Colors.teal),
+            SmartHrLegendChip(label: 'Open punch', color: Colors.blue),
+          ],
+        ),
         const SizedBox(height: 8),
         const Row(children: [
           Expanded(child: Center(child: Text('Mon'))), Expanded(child: Center(child: Text('Tue'))),
@@ -723,7 +819,7 @@ class _AttendancePageState extends State<AttendancePage> {
         const SizedBox(height: 6),
         LayoutBuilder(builder: (context, constraints) {
           // Wider cells on small screens avoid cramped calendar labels.
-          final ratio = constraints.maxWidth < 450 ? 0.65 :
+          final ratio = constraints.maxWidth < 450 ? 0.56 :
               constraints.maxWidth < 750 ? 0.85 : 1.15;
           return GridView.count(
             crossAxisCount: 7,

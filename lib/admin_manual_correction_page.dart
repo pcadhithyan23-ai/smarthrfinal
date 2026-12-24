@@ -801,14 +801,15 @@ class _AdminManualCorrectionPageState
             final safeAction = allowedActions.contains(action) ? action : allowedActions.first;
             return DropdownButtonFormField<String>(
               key: ValueKey('correction-$sessionId-$safeAction-$hasClockOut'),
+              isExpanded: true,
               initialValue: safeAction,
               decoration: const InputDecoration(labelText: 'Correction Type', border: OutlineInputBorder()),
               items: [
-                if (sessionId == null) const DropdownMenuItem(value: 'both', child: Text('Add In & Out (Absent Day)')),
+                if (sessionId == null) const DropdownMenuItem(value: 'both', child: Text('Add In & Out (Absent Day)', maxLines: 1, overflow: TextOverflow.ellipsis)),
                 if (sessionId != null) ...[
-                  const DropdownMenuItem(value: 'both', child: Text('Correct Both Times')),
-                  if (hasClockOut) const DropdownMenuItem(value: 'in', child: Text('Correct In Time')),
-                  const DropdownMenuItem(value: 'out', child: Text('Correct Out Time')),
+                  const DropdownMenuItem(value: 'both', child: Text('Correct Both Times', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                  if (hasClockOut) const DropdownMenuItem(value: 'in', child: Text('Correct In Time', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                  const DropdownMenuItem(value: 'out', child: Text('Correct Out Time', maxLines: 1, overflow: TextOverflow.ellipsis)),
                 ],
               ],
               onChanged: loading ? null : (value) { if (value != null) setState(() => action = value); },
@@ -954,11 +955,15 @@ class _AdminManualCorrectionPageState
       Text('${bulkSelectedIds.length} existing attendance sessions selected. Only the current employee can be edited.',
         style: const TextStyle(fontWeight: FontWeight.w600)),
       const SizedBox(height: 12),
-      DropdownButtonFormField<String>(initialValue: bulkAction,
+      DropdownButtonFormField<String>(
+        isExpanded: true,
+        initialValue: bulkAction,
         decoration: const InputDecoration(labelText: 'Correction type', border: OutlineInputBorder()),
-        items: const [DropdownMenuItem(value: 'in', child: Text('Correct In Time')),
-          DropdownMenuItem(value: 'out', child: Text('Correct Out Time')),
-          DropdownMenuItem(value: 'both', child: Text('Correct Both Times'))],
+        items: const [
+          DropdownMenuItem(value: 'in', child: Text('Correct In Time', maxLines: 1, overflow: TextOverflow.ellipsis)),
+          DropdownMenuItem(value: 'out', child: Text('Correct Out Time', maxLines: 1, overflow: TextOverflow.ellipsis)),
+          DropdownMenuItem(value: 'both', child: Text('Correct Both Times', maxLines: 1, overflow: TextOverflow.ellipsis)),
+        ],
         onChanged: bulkSaving ? null : (v) => setState(() => bulkAction = v ?? 'in')),
       const SizedBox(height: 12),
       if (bulkAction != 'out') OutlinedButton.icon(icon: const Icon(Icons.login),

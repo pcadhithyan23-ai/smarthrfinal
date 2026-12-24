@@ -164,8 +164,9 @@ class _AttendanceCorrectionsPageState extends State<AttendanceCorrectionsPage> {
     });
   }
 
-  DateTime? _computedEnd(DateTime? clockIn, DateTime? rawEnd) {
+  DateTime? _computedEnd(DateTime? clockIn, DateTime? rawEnd, {bool? forceNextDay}) {
     if (rawEnd == null || clockIn == null) return rawEnd;
+    final nextDay = forceNextDay ?? outNextDay;
     final baseDay = DateTime(clockIn.year, clockIn.month, clockIn.day);
     var value = DateTime(
       baseDay.year,
@@ -174,7 +175,7 @@ class _AttendanceCorrectionsPageState extends State<AttendanceCorrectionsPage> {
       rawEnd.hour,
       rawEnd.minute,
     );
-    if (outNextDay || !value.isAfter(clockIn)) {
+    if (nextDay) {
       value = value.add(const Duration(days: 1));
     }
     return value;
@@ -203,17 +204,18 @@ class _AttendanceCorrectionsPageState extends State<AttendanceCorrectionsPage> {
           end = outNextDay ? sameDayEnd.add(const Duration(days: 1)) : sameDayEnd;
         }
       } else {
-        final targetDay = outNextDay ? day.add(const Duration(days: 1)) : day;
         var nextEnd = DateTime(
-          targetDay.year,
-          targetDay.month,
-          targetDay.day,
+          day.year,
+          day.month,
+          day.day,
           time.hour,
           time.minute,
         );
         if (start != null && !nextEnd.isAfter(start!)) {
           nextEnd = nextEnd.add(const Duration(days: 1));
           outNextDay = true;
+        } else {
+          outNextDay = false;
         }
         end = nextEnd;
       }
@@ -355,15 +357,16 @@ class _AttendanceCorrectionsPageState extends State<AttendanceCorrectionsPage> {
       ),
       const SizedBox(height: 10),
       DropdownButtonFormField<String>(
+        isExpanded: true,
         initialValue: correctionType,
         decoration: const InputDecoration(
           labelText: 'Correction Type',
           border: OutlineInputBorder(),
         ),
         items: const [
-          DropdownMenuItem(value: 'missing_in', child: Text('Missing Punch In')),
-          DropdownMenuItem(value: 'missing_out', child: Text('Missing Punch Out')),
-          DropdownMenuItem(value: 'edit_both', child: Text('Correct Punch In / Punch Out')),
+          DropdownMenuItem(value: 'missing_in', child: Text('Missing Punch In', maxLines: 1, overflow: TextOverflow.ellipsis)),
+          DropdownMenuItem(value: 'missing_out', child: Text('Missing Punch Out', maxLines: 1, overflow: TextOverflow.ellipsis)),
+          DropdownMenuItem(value: 'edit_both', child: Text('Correct Punch In / Punch Out', maxLines: 1, overflow: TextOverflow.ellipsis)),
         ],
         onChanged: busy
             ? null
@@ -380,6 +383,7 @@ class _AttendanceCorrectionsPageState extends State<AttendanceCorrectionsPage> {
       const SizedBox(height: 10),
       if (correctionType != 'missing_in') ...[
         DropdownButtonFormField<String>(
+          isExpanded: true,
           key: ValueKey('${selectedDay?.toIso8601String() ?? 'no-date'}-$correctionType-$_sessionResetKey'),
           initialValue: selectedSession,
           decoration: InputDecoration(
@@ -402,6 +406,8 @@ class _AttendanceCorrectionsPageState extends State<AttendanceCorrectionsPage> {
                   child: Text(
                     '${fmtShortTime(DateTime.tryParse('${session['clock_in']}'))}'
                     ' — ${session['clock_out'] == null ? 'Open' : fmtShortTime(DateTime.tryParse('${session['clock_out']}'))}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
               )
@@ -437,7 +443,7 @@ class _AttendanceCorrectionsPageState extends State<AttendanceCorrectionsPage> {
               : (v) => setState(() {
                     outNextDay = v ?? false;
                     if (end != null && start != null) {
-                      end = _computedEnd(start, end);
+                      end = _computedEnd(start, end, forceNextDay: outNextDay);
                     }
                   }),
         ),

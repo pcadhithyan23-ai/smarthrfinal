@@ -9,6 +9,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'csv_export.dart';
 import 'xlsx_export.dart';
+import 'smarthr_excel_style.dart';
 import 'smarthr_pdf_style.dart';
 import 'smarthr_theme.dart';
 
@@ -104,10 +105,20 @@ class _HrCompOffHistoryPageState extends State<HrCompOffHistoryPage> {
   Future<void> exportXlsx() async {
     final book = xl.Excel.createExcel();
     final sheet = book['Comp Off History'];
+    book.delete('Sheet1');
     sheet.appendRow(_headers.map((v) => xl.TextCellValue(v)).toList());
-    for (final row in _exportRows) {
-      sheet.appendRow(row.map((v) => xl.TextCellValue(v)).toList());
+    for (final r in rows) {
+      sheet.appendRow([
+        xl.TextCellValue('${r['employee_name'] ?? ''}'),
+        xl.TextCellValue('${r['event_type'] ?? ''}'),
+        xl.DoubleCellValue(_days(r)),
+        xl.TextCellValue('${r['event_date'] ?? ''}'),
+        xl.TextCellValue('${r['reason'] ?? ''}'),
+        xl.TextCellValue('${r['actor_name'] ?? ''}'),
+        xl.TextCellValue('${r['created_at'] ?? ''}'),
+      ]);
     }
+    SmartHrExcelStyle.apply(sheet, columns: _headers.length, rows: rows.length + 1);
     final bytes = book.encode();
     if (bytes != null) await saveXlsx(Uint8List.fromList(bytes), 'SmartHr_CompOff_History.xlsx');
   }
@@ -115,6 +126,7 @@ class _HrCompOffHistoryPageState extends State<HrCompOffHistoryPage> {
   Future<void> exportPdf() async {
     final doc = pw.Document();
     doc.addPage(pw.MultiPage(
+      maxPages: 200,
       pageFormat: PdfPageFormat.a4.landscape,
       margin: const pw.EdgeInsets.all(24),
       header: (_) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
@@ -164,10 +176,10 @@ class _HrCompOffHistoryPageState extends State<HrCompOffHistoryPage> {
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Employee', border: OutlineInputBorder()),
                 items: [
-                  const DropdownMenuItem(value: 'all', child: Text('All employees')),
+                  const DropdownMenuItem(value: 'all', child: Text('All employees', maxLines: 1, overflow: TextOverflow.ellipsis)),
                   ...employees.map((e) => DropdownMenuItem(
                     value: e['id'].toString(),
-                    child: Text((e['full_name'] ?? 'Unnamed employee').toString()),
+                    child: Text((e['full_name'] ?? 'Unnamed employee').toString(), maxLines: 1, overflow: TextOverflow.ellipsis),
                   )),
                 ],
                 onChanged: (v) { setState(() => employeeId = v ?? 'all'); load(); },

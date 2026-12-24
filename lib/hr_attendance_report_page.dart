@@ -96,13 +96,25 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
     return DateTime(date.year, date.month, date.day, hour, minute);
   }
 
+  bool _hasLeaveExempt(List<Map<String, dynamic>> empLeaves, DateTime date, String targetPeriod) {
+    final dayLeaves = empLeaves.where((l) =>
+        !date.isBefore(l['start'] as DateTime) && !date.isAfter(l['end'] as DateTime)).toList();
+    if (dayLeaves.isEmpty) return false;
+    var fractionSum = 0.0;
+    for (final l in dayLeaves) {
+      final p = l['halfPeriod']?.toString();
+      final f = (l['fraction'] as num?)?.toDouble() ?? 1.0;
+      fractionSum += f;
+      if (p == targetPeriod || f >= 1.0) return true;
+    }
+    return fractionSum >= 1.0;
+  }
+
   Map<String, int> punctuality(String id) {
     final sessions = employeeSessions[id] ?? [];
     final assignments = List<Map<String, dynamic>>.from(employeeShifts[id] ?? [])
       ..sort((a, b) => '${a['work_date']}'.compareTo('${b['work_date']}'));
-    final empLeaves = employeeLeaves[id] ?? const <Map<String, dynamic>>[];
-    final usedSessionKeys = <String>{};
-    var late = 0, early = 0, assessed = 0;
+    final windows = <({Map<String, dynamic> shift, DateTime date, DateTime start, DateTime end, int grace, bool is24h, Duration lookback})>[];
     for (final shift in assignments) {
       final date = DateTime.tryParse(shift['work_date']?.toString() ?? '');
       final template = shift['shift_templates'];
@@ -112,30 +124,48 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
       if (start == null || end == null) continue;
       if (!end.isAfter(start)) end = end.add(const Duration(days: 1));
       final is24h = smarthrIs24HourShift(template['start_time'], template['end_time']);
-      final lookback = is24h ? const Duration(hours: 2) : const Duration(hours: 6);
-      final grace = (template['grace_minutes'] as num?)?.toInt() ?? 0;
+      windows.add((
+        shift: shift,
+        date: date,
+        start: start,
+        end: end,
+        grace: (template['grace_minutes'] as num?)?.toInt() ?? 0,
+        is24h: is24h,
+        lookback: is24h ? const Duration(hours: 2) : const Duration(hours: 6),
+      ));
+    }
+    final empLeaves = employeeLeaves[id] ?? const <Map<String, dynamic>>[];
+    final usedSessionKeys = <String>{};
+    var late = 0, early = 0, assessed = 0;
+    for (var i = 0; i < windows.length; i++) {
+      final w = windows[i];
+      var matchEnd = w.is24h ? w.end.subtract(const Duration(hours: 2)) : w.end;
+      if (i + 1 < windows.length) {
+        final nextLookback = windows[i + 1].start.subtract(windows[i + 1].lookback);
+        if (nextLookback.isBefore(matchEnd)) matchEnd = nextLookback;
+      }
+      if (!matchEnd.isAfter(w.start)) matchEnd = w.end;
       final matched = sessions.where((r) {
         final key = '${r['id'] ?? r['clock_in']}';
         if (usedSessionKeys.contains(key)) return false;
         final t = DateTime.tryParse(r['clock_in']?.toString() ?? '')?.toLocal();
-        return t != null && !t.isBefore(start.subtract(lookback)) && t.isBefore(end!);
+        return t != null && !t.isBefore(w.start.subtract(w.lookback)) && t.isBefore(matchEnd);
       }).toList();
       if (matched.isEmpty) continue;
       for (final r in matched) {
         usedSessionKeys.add('${r['id'] ?? r['clock_in']}');
       }
-      final dayLeave = empLeaves.where((l) =>
-          !date.isBefore(l['start'] as DateTime) && !date.isAfter(l['end'] as DateTime)).firstOrNull;
-      final halfPeriod = dayLeave?['halfPeriod']?.toString();
+      final exemptFirstHalf = _hasLeaveExempt(empLeaves, w.date, 'first_half');
+      final exemptSecondHalf = _hasLeaveExempt(empLeaves, w.date, 'second_half');
       final starts = matched.map((r) => DateTime.tryParse(r['clock_in'].toString())?.toLocal())
           .whereType<DateTime>().toList()..sort();
       final ends = matched.map((r) => DateTime.tryParse(r['clock_out']?.toString() ?? '')?.toLocal())
           .whereType<DateTime>().toList()..sort();
       if (starts.isEmpty) continue;
       assessed++;
-      if (halfPeriod != 'first_half' && starts.first.isAfter(start.add(Duration(minutes: grace)))) late++;
+      if (!exemptFirstHalf && starts.first.isAfter(w.start.add(Duration(minutes: w.grace)))) late++;
       // Count early-out only when punch-out was actually recorded.
-      if (halfPeriod != 'second_half' && ends.isNotEmpty && ends.last.isBefore(end)) early++;
+      if (!exemptSecondHalf && ends.isNotEmpty && ends.last.isBefore(w.end)) early++;
     }
     return {'late': late, 'early': early, 'assessed': assessed};
   }
@@ -251,7 +281,7 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
               .select('employee_id,work_date,shift_templates(start_time,end_time,grace_minutes)')
               .gte('work_date', dateKey(firstDay))
               .lt('work_date', dateKey(end.toLocal()))
-              .order('work_date').range(offset, offset + 499);
+              .order('work_date').order('employee_id').range(offset, offset + 499);
           for (final item in batch) {
             shiftDetails.putIfAbsent(item['employee_id'].toString(), () => []).add(Map<String,dynamic>.from(item));
           }
@@ -283,10 +313,10 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
             try {
               final batch = await client.from('leave_requests')
                   .select(withHalf
-                      ? 'employee_id,leave_type,start_date,end_date,day_fraction,half_day_period'
-                      : 'employee_id,leave_type,start_date,end_date')
+                      ? 'id,employee_id,leave_type,start_date,end_date,day_fraction,half_day_period'
+                      : 'id,employee_id,leave_type,start_date,end_date')
                   .eq('status', 'approved').lte('start_date', dateKey(lastDay)).gte('end_date', dateKey(firstDay))
-                  .order('start_date').range(offset, offset + 499);
+                  .order('start_date').order('id').range(offset, offset + 499);
               for (final r in batch) {
                 final a = DateTime.tryParse('${r['start_date']}'); final b = DateTime.tryParse('${r['end_date']}');
                 if (a == null || b == null) continue;
@@ -487,6 +517,7 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
     }
     final document = pw.Document();
     document.addPage(pw.MultiPage(
+      maxPages: 200,
       pageFormat: PdfPageFormat.a4.landscape,
       margin: const pw.EdgeInsets.all(24),
       header: (_) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
@@ -555,10 +586,10 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
       isExpanded: true,
       decoration: InputDecoration(labelText: title, border: const OutlineInputBorder(), isDense: true),
       items: [
-        const DropdownMenuItem(value: 'all', child: Text('All')),
-        const DropdownMenuItem(value: 'unassigned', child: Text('Unassigned')),
+        const DropdownMenuItem(value: 'all', child: Text('All', maxLines: 1, overflow: TextOverflow.ellipsis)),
+        const DropdownMenuItem(value: 'unassigned', child: Text('Unassigned', maxLines: 1, overflow: TextOverflow.ellipsis)),
         ...units.map((u) => DropdownMenuItem(value: u['id'].toString(),
-          child: Text(u['name']?.toString() ?? 'Unnamed', overflow: TextOverflow.ellipsis))),
+          child: Text(u['name']?.toString() ?? 'Unnamed', maxLines: 1, overflow: TextOverflow.ellipsis))),
       ],
       onChanged: onChanged,
     );
@@ -598,6 +629,7 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
         ]
     ];
     document.addPage(pw.MultiPage(
+      maxPages: 200,
       pageFormat: PdfPageFormat.a4.landscape,
       margin: const pw.EdgeInsets.all(24),
       header: (_) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
@@ -623,7 +655,11 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
   Future<void> export() async {
     String cell(Object? value) {
       final raw = value?.toString() ?? '';
-      final safe = RegExp(r'^[=+@\-\t\r]').hasMatch(raw) ? "'$raw" : raw;
+      final trimmed = raw.trimLeft();
+      final safe = (raw.isNotEmpty && '\t\r'.contains(raw[0])) ||
+              (trimmed.isNotEmpty && '=+-@'.contains(trimmed[0]))
+          ? "'$raw"
+          : raw;
       return '"${safe.replaceAll('"', '""')}"';
     }
     final codes = await assignedCodesForExport(visible);
@@ -711,29 +747,31 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
           ),
           content: SmartHrDialogWidth(
             maxWidth: 420,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SmartHrKeyboardField(
-                  controller: noteController,
-                  autofocus: true,
-                  maxLines: 3,
-                  maxLength: 500,
-                  onChanged: (_) => updateDialog(() {}),
-                  decoration: InputDecoration(
-                    labelText: 'HR review note *',
-                    helperText: 'Minimum 5 characters required',
-                    errorText: noteController.text.trim().isNotEmpty && noteController.text.trim().length < 5
-                        ? 'Enter at least 5 characters'
-                        : null,
-                    border: const OutlineInputBorder(),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SmartHrKeyboardField(
+                    controller: noteController,
+                    autofocus: true,
+                    maxLines: 3,
+                    maxLength: 500,
+                    onChanged: (_) => updateDialog(() {}),
+                    decoration: InputDecoration(
+                      labelText: 'HR review note *',
+                      helperText: 'Minimum 5 characters required',
+                      errorText: noteController.text.trim().isNotEmpty && noteController.text.trim().length < 5
+                          ? 'Enter at least 5 characters'
+                          : null,
+                      border: const OutlineInputBorder(),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 10),
-                const SmartHrDialogNotice(
-                  text: 'Review notes are audit-logged and do not alter punch timestamps.',
-                ),
-              ],
+                  const SizedBox(height: 10),
+                  const SmartHrDialogNotice(
+                    text: 'Review notes are audit-logged and do not alter punch timestamps.',
+                  ),
+                ],
+              ),
             ),
           ),
           actions: [
@@ -802,7 +840,11 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
           Future<void> exportAudit() async {
             String cell(Object? value) {
               final raw = value?.toString() ?? '';
-              final safe = RegExp(r'^[=+@\-\t\r]').hasMatch(raw) ? "'$raw" : raw;
+              final trimmed = raw.trimLeft();
+              final safe = (raw.isNotEmpty && '\t\r'.contains(raw[0])) ||
+                      (trimmed.isNotEmpty && '=+-@'.contains(trimmed[0]))
+                  ? "'$raw"
+                  : raw;
               return '"${safe.replaceAll('"', '""')}"';
             }
             // Resolve both employee and reviewer identifiers from current admin-assigned codes.
@@ -827,9 +869,9 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
             content: SizedBox(width: 650, height: 490, child: Column(children: [
               Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
                 DropdownButton<String>(value: decisionFilter, items: const [
-                  DropdownMenuItem(value: 'all', child: Text('All decisions')),
-                  DropdownMenuItem(value: 'approved', child: Text('Approved')),
-                  DropdownMenuItem(value: 'rejected', child: Text('Rejected')),
+                  DropdownMenuItem(value: 'all', child: Text('All decisions', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                  DropdownMenuItem(value: 'approved', child: Text('Approved', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                  DropdownMenuItem(value: 'rejected', child: Text('Rejected', maxLines: 1, overflow: TextOverflow.ellipsis)),
                 ], onChanged: (value) => update(() => decisionFilter = value ?? 'all')),
                 OutlinedButton.icon(icon: const Icon(Icons.date_range),
                   label: Text(range == null ? 'Review date range' : '${range!.start.year}-${range!.start.month}-${range!.start.day} to ${range!.end.year}-${range!.end.month}-${range!.end.day}'),
@@ -904,6 +946,7 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
     final empLeaves = employeeLeaves[id] ?? const <Map<String, dynamic>>[];
     final sortedShifts = List<Map<String, dynamic>>.from(shifts)
       ..sort((a, b) => '${a['work_date']}'.compareTo('${b['work_date']}'));
+    final reviewWindows = <({Map<String, dynamic> shift, DateTime date, DateTime start, DateTime end, int grace, bool is24h, Duration lookback})>[];
     for (final shift in sortedShifts) {
       final date = DateTime.tryParse(shift['work_date']?.toString() ?? '');
       final template = shift['shift_templates'];
@@ -913,36 +956,51 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
       if (start == null || end == null) continue;
       if (!end.isAfter(start)) end = end.add(const Duration(days: 1));
       final is24h = smarthrIs24HourShift(template['start_time'], template['end_time']);
-      final lookback = is24h ? const Duration(hours: 2) : const Duration(hours: 6);
-      final grace = (template['grace_minutes'] as num?)?.toInt() ?? 0;
+      reviewWindows.add((
+        shift: shift,
+        date: date,
+        start: start,
+        end: end,
+        grace: (template['grace_minutes'] as num?)?.toInt() ?? 0,
+        is24h: is24h,
+        lookback: is24h ? const Duration(hours: 2) : const Duration(hours: 6),
+      ));
+    }
+    for (var i = 0; i < reviewWindows.length; i++) {
+      final w = reviewWindows[i];
+      var matchEnd = w.is24h ? w.end.subtract(const Duration(hours: 2)) : w.end;
+      if (i + 1 < reviewWindows.length) {
+        final nextLookback = reviewWindows[i + 1].start.subtract(reviewWindows[i + 1].lookback);
+        if (nextLookback.isBefore(matchEnd)) matchEnd = nextLookback;
+      }
+      if (!matchEnd.isAfter(w.start)) matchEnd = w.end;
       final matched = sessions.where((r) {
         final key = '${r['id'] ?? r['clock_in']}';
         if (usedReviewKeys.contains(key)) return false;
         final t = DateTime.tryParse(r['clock_in']?.toString() ?? '')?.toLocal();
-        return t != null && !t.isBefore(start.subtract(lookback))
-            && t.isBefore(end!);
+        return t != null && !t.isBefore(w.start.subtract(w.lookback))
+            && t.isBefore(matchEnd);
       }).toList();
       for (final r in matched) {
         usedReviewKeys.add('${r['id'] ?? r['clock_in']}');
       }
-      final dayLeave = empLeaves.where((l) =>
-          !date.isBefore(l['start'] as DateTime) && !date.isAfter(l['end'] as DateTime)).firstOrNull;
-      final halfPeriod = dayLeave?['halfPeriod']?.toString();
+      final exemptFirstHalf = _hasLeaveExempt(empLeaves, w.date, 'first_half');
+      final exemptSecondHalf = _hasLeaveExempt(empLeaves, w.date, 'second_half');
       final starts = matched.map((r) => DateTime.tryParse(r['clock_in']?.toString() ?? '')?.toLocal())
           .whereType<DateTime>().toList()..sort();
       final ends = matched.map((r) => DateTime.tryParse(r['clock_out']?.toString() ?? '')?.toLocal())
           .whereType<DateTime>().toList()..sort();
-      final late = halfPeriod != 'first_half' && starts.isNotEmpty && starts.first.isAfter(start.add(Duration(minutes: grace)));
-      final early = halfPeriod != 'second_half' && starts.isNotEmpty && ends.isNotEmpty && ends.last.isBefore(end);
+      final late = !exemptFirstHalf && starts.isNotEmpty && starts.first.isAfter(w.start.add(Duration(minutes: w.grace)));
+      final early = !exemptSecondHalf && starts.isNotEmpty && ends.isNotEmpty && ends.last.isBefore(w.end);
       String fmt(DateTime? d) => d == null ? '—' : d.toString().substring(0, 16);
-      final workDate = shift['work_date']?.toString() ?? '';
+      final workDate = w.shift['work_date']?.toString() ?? '';
       final review = reviews[workDate];
       details.add(ListTile(
         isThreeLine: true,
         leading: Icon(starts.isEmpty ? Icons.help_outline : late || early ? Icons.warning_amber_outlined : Icons.check_circle_outline),
-        title: Text('Shift: ${fmt(start)} – ${fmt(end)}'),
+        title: Text('Shift: ${fmt(w.start)} – ${fmt(w.end)}'),
         subtitle: Text('First in: ${starts.isEmpty ? 'No punch' : fmt(starts.first)}  |  Last out: ${ends.isEmpty ? '—' : fmt(ends.last)}\n'
-            'Grace: $grace min  •  ${starts.isEmpty ? 'Not assessed' : '${late ? 'Late' : 'On-time in'} / ${early ? 'Early out' : ends.isEmpty ? 'Open session' : 'No early out'}'}'
+            'Grace: ${w.grace} min  •  ${starts.isEmpty ? 'Not assessed' : '${late ? 'Late' : 'On-time in'} / ${early ? 'Early out' : ends.isEmpty ? 'Open session' : 'No early out'}'}'
             '${review == null ? '' : '\nHR review: ${review['decision']} • ${review['note']}'}'),
         trailing: (late || early) ? PopupMenuButton<String>(
           tooltip: 'HR exception decision',
@@ -1058,28 +1116,83 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                IconButton(tooltip: 'Previous month', onPressed: loading ? null : () { setState(() { customRange = null; selectedReportDate = null; dayStatusFilter = 'all'; month = DateTime(month.year,month.month-1); }); load(); }, icon: const Icon(Icons.chevron_left)),
-                Text(customRange == null ? '${month.year}-${month.month.toString().padLeft(2,'0')}' : '${customRange!.start.day}/${customRange!.start.month}/${customRange!.start.year} – ${customRange!.end.day}/${customRange!.end.month}/${customRange!.end.year}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                IconButton(tooltip: 'Select date range', onPressed: loading ? null : selectDateRange, icon: const Icon(Icons.date_range)),
-                IconButton(tooltip: 'Next month', onPressed: loading ? null : () { setState(() { customRange = null; selectedReportDate = null; dayStatusFilter = 'all'; month = DateTime(month.year,month.month+1); }); load(); }, icon: const Icon(Icons.chevron_right)),
-                IconButton(tooltip: 'Refresh report', onPressed: loading ? null : load, icon: const Icon(Icons.refresh)),
-                if (exporting) const SizedBox(width: 22, height: 22,
-                  child: CircularProgressIndicator(strokeWidth: 2)),
-                IconButton(tooltip: 'Export PDF',
-                  onPressed: loading || exporting || error != null || visible.isEmpty
-                    ? null : () => runExport('PDF', exportPdf),
-                  icon: const Icon(Icons.picture_as_pdf_outlined)),
-                IconButton(tooltip: 'Export CSV',
-                  onPressed: loading || exporting || error != null || visible.isEmpty
-                    ? null : () => runExport('CSV', export),
-                  icon: const Icon(Icons.download)),
-                IconButton(tooltip: 'Export Excel XLSX',
-                  onPressed: loading || exporting || error != null || visible.isEmpty
-                    ? null : () => runExport('Excel', exportXlsx),
-                  icon: const Icon(Icons.grid_on_outlined)),
-              ]),
+              LayoutBuilder(builder: (context, bounds) {
+                final monthText = customRange == null
+                    ? '${month.year}-${month.month.toString().padLeft(2, '0')}'
+                    : '${customRange!.start.day}/${customRange!.start.month}/${customRange!.start.year} – ${customRange!.end.day}/${customRange!.end.month}/${customRange!.end.year}';
+                final exportDisabled = loading || exporting || error != null || visible.isEmpty;
+                if (bounds.maxWidth >= 500) {
+                  return Row(children: [
+                    IconButton(tooltip: 'Previous month', onPressed: loading ? null : () { setState(() { customRange = null; selectedReportDate = null; dayStatusFilter = 'all'; month = DateTime(month.year, month.month - 1); }); load(); }, icon: const Icon(Icons.chevron_left)),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: loading ? null : selectDateRange,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Text(monthText, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                          const SizedBox(width: 6),
+                          const Icon(Icons.date_range, size: 18, color: SmartHrTheme.primary),
+                        ]),
+                      ),
+                    ),
+                    IconButton(tooltip: 'Next month', onPressed: loading ? null : () { setState(() { customRange = null; selectedReportDate = null; dayStatusFilter = 'all'; month = DateTime(month.year, month.month + 1); }); load(); }, icon: const Icon(Icons.chevron_right)),
+                    const Spacer(),
+                    if (exporting) const Padding(padding: EdgeInsets.only(right: 8), child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))),
+                    IconButton(tooltip: 'Refresh report', onPressed: loading ? null : load, icon: const Icon(Icons.refresh)),
+                    IconButton(tooltip: 'Export PDF', onPressed: exportDisabled ? null : () => runExport('PDF', exportPdf), icon: const Icon(Icons.picture_as_pdf_outlined)),
+                    IconButton(tooltip: 'Export CSV', onPressed: exportDisabled ? null : () => runExport('CSV', export), icon: const Icon(Icons.download)),
+                    IconButton(tooltip: 'Export Excel XLSX', onPressed: exportDisabled ? null : () => runExport('Excel', exportXlsx), icon: const Icon(Icons.grid_on_outlined)),
+                  ]);
+                }
+                return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Row(children: [
+                    IconButton(tooltip: 'Previous month', onPressed: loading ? null : () { setState(() { customRange = null; selectedReportDate = null; dayStatusFilter = 'all'; month = DateTime(month.year, month.month - 1); }); load(); }, icon: const Icon(Icons.chevron_left)),
+                    Expanded(
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: loading ? null : selectDateRange,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                            Flexible(child: Text(monthText, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15))),
+                            const SizedBox(width: 6),
+                            const Icon(Icons.date_range, size: 18, color: SmartHrTheme.primary),
+                          ]),
+                        ),
+                      ),
+                    ),
+                    IconButton(tooltip: 'Next month', onPressed: loading ? null : () { setState(() { customRange = null; selectedReportDate = null; dayStatusFilter = 'all'; month = DateTime(month.year, month.month + 1); }); load(); }, icon: const Icon(Icons.chevron_right)),
+                    IconButton(tooltip: 'Refresh report', onPressed: loading ? null : load, icon: const Icon(Icons.refresh)),
+                  ]),
+                  const SizedBox(height: 6),
+                  if (exporting) const Padding(padding: EdgeInsets.only(bottom: 6), child: LinearProgressIndicator()),
+                  SmartHrResponsiveGrid(
+                    mobileColumns: 3,
+                    tabletColumns: 3,
+                    desktopColumns: 3,
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: exportDisabled ? null : () => runExport('PDF', exportPdf),
+                        icon: const Icon(Icons.picture_as_pdf_outlined, size: 17),
+                        label: const Text('PDF', maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: exportDisabled ? null : () => runExport('CSV', export),
+                        icon: const Icon(Icons.download, size: 17),
+                        label: const Text('CSV', maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: exportDisabled ? null : () => runExport('Excel', exportXlsx),
+                        icon: const Icon(Icons.grid_on_outlined, size: 17),
+                        label: const Text('Excel', maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
+                    ],
+                  ),
+                ]);
+              }),
               const SizedBox(height: 8),
               SmartHrKeyboardField(controller: searchController, decoration: InputDecoration(labelText: 'Search employee',prefixIcon: const Icon(Icons.search), suffixIcon: search.isEmpty ? null : IconButton(tooltip: 'Clear search', onPressed: () { searchController.clear(); setState(() => search = ''); }, icon: const Icon(Icons.close))),
                 onChanged: (value) => setState(() => search = value)),
@@ -1096,34 +1209,58 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
         ),
       ),
       const SizedBox(height: 8),
-      Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        OutlinedButton.icon(
-          onPressed: loading ? null : chooseReportDate,
-          icon: const Icon(Icons.event),
-          label: Text(selectedReportDate == null ? 'All dates' : 'Date: ${dateKey(selectedReportDate!)}')),
-        if (selectedReportDate != null)
-          TextButton(onPressed: () => setState(() { selectedReportDate = null; dayStatusFilter = 'all'; }),
-            child: const Text('Clear date')),
-        SizedBox(width: 175, child: DropdownButtonFormField<String>(
-          key: ValueKey('dayStatusFilter_$dayStatusFilter'),
-          initialValue: dayStatusFilter, isExpanded: true,
-          decoration: const InputDecoration(labelText: 'Attendance status', isDense: true, border: OutlineInputBorder()),
-          items: const [
-            DropdownMenuItem(value: 'all', child: Text('All statuses')),
-            DropdownMenuItem(value: 'Present', child: Text('Present')),
-            DropdownMenuItem(value: 'Absent', child: Text('Absent')),
-            DropdownMenuItem(value: 'On leave', child: Text('On leave')),
-            DropdownMenuItem(value: 'Weekly off', child: Text('Weekly off')),
-            DropdownMenuItem(value: 'Holiday', child: Text('Holiday')),
-          ],
-          onChanged: (v) => setState(() => dayStatusFilter = v ?? 'all'))),
-        OutlinedButton.icon(onPressed: exporting || !hasDayRows
-          ? null : () => runExport('Date-wise PDF', exportDayWisePdf),
-          icon: const Icon(Icons.picture_as_pdf_outlined), label: const Text('Date PDF')),
-        OutlinedButton.icon(onPressed: exporting || !hasDayRows
-          ? null : () => runExport('Date-wise Excel', exportDayWiseExcel),
-          icon: const Icon(Icons.grid_on_outlined), label: const Text('Date Excel')),
-      ]),
+      SmartHrResponsiveGrid(
+        mobileColumns: 2,
+        tabletColumns: 4,
+        desktopColumns: 4,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          OutlinedButton.icon(
+            onPressed: loading ? null : chooseReportDate,
+            icon: const Icon(Icons.event, size: 18),
+            label: Text(
+              selectedReportDate == null ? 'All dates' : dateKey(selectedReportDate!),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          DropdownButtonFormField<String>(
+            key: ValueKey('dayStatusFilter_$dayStatusFilter'),
+            initialValue: dayStatusFilter,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Attendance status', isDense: true, border: OutlineInputBorder()),
+            items: const [
+              DropdownMenuItem(value: 'all', child: Text('All statuses', maxLines: 1, overflow: TextOverflow.ellipsis)),
+              DropdownMenuItem(value: 'Present', child: Text('Present', maxLines: 1, overflow: TextOverflow.ellipsis)),
+              DropdownMenuItem(value: 'Absent', child: Text('Absent', maxLines: 1, overflow: TextOverflow.ellipsis)),
+              DropdownMenuItem(value: 'On leave', child: Text('On leave', maxLines: 1, overflow: TextOverflow.ellipsis)),
+              DropdownMenuItem(value: 'Weekly off', child: Text('Weekly off', maxLines: 1, overflow: TextOverflow.ellipsis)),
+              DropdownMenuItem(value: 'Holiday', child: Text('Holiday', maxLines: 1, overflow: TextOverflow.ellipsis)),
+            ],
+            onChanged: (v) => setState(() => dayStatusFilter = v ?? 'all'),
+          ),
+          OutlinedButton.icon(
+            onPressed: exporting || !hasDayRows ? null : () => runExport('Date-wise PDF', exportDayWisePdf),
+            icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+            label: const Text('Date PDF', maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+          OutlinedButton.icon(
+            onPressed: exporting || !hasDayRows ? null : () => runExport('Date-wise Excel', exportDayWiseExcel),
+            icon: const Icon(Icons.grid_on_outlined, size: 18),
+            label: const Text('Date Excel', maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+        ],
+      ),
+      if (selectedReportDate != null)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () => setState(() { selectedReportDate = null; dayStatusFilter = 'all'; }),
+            icon: const Icon(Icons.clear, size: 16),
+            label: const Text('Clear date filter'),
+          ),
+        ),
       const Padding(padding: EdgeInsets.only(top: 6), child: Text(
         'Absent = assigned shift without a punch. Check approved leave and holidays before treating as payroll absence.',
         style: TextStyle(fontSize: 11))),
@@ -1167,15 +1304,39 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
                     onPressed: () => showShiftReview(r)),
                 ]),
                 const SizedBox(height: 8),
-                Wrap(spacing: 8, runSpacing: 6, children: [
-                  if (selectedReportDate != null) Chip(label: Text('Status: ${attendanceStatus(r, selectedReportDate!)}')),
-                  Chip(label: Text('Days: ${r['days']}')),
-                  Chip(label: Text('Sessions: ${r['sessions']}')),
-                  Chip(label: Text('Worked: ${formatWorkTime(r['work_time'] as Duration)}')),
-                  Chip(label: Text('Late: ${punct['late']}')),
-                  Chip(label: Text('Early: ${punct['early']}')),
-                  if ((r['open'] as int) > 0) Chip(label: Text('Open: ${r['open']}')),
-                ]),
+                SmartHrResponsiveGrid(
+                  mobileColumns: 2,
+                  tabletColumns: 3,
+                  desktopColumns: 5,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (selectedReportDate != null)
+                      SmartHrCompactMetricChip(
+                        label: 'Status',
+                        value: attendanceStatus(r, selectedReportDate!),
+                      ),
+                    SmartHrCompactMetricChip(label: 'Days', value: '${r['days']}'),
+                    SmartHrCompactMetricChip(label: 'Sessions', value: '${r['sessions']}'),
+                    SmartHrCompactMetricChip(label: 'Worked', value: formatWorkTime(r['work_time'] as Duration)),
+                    SmartHrCompactMetricChip(
+                      label: 'Late',
+                      value: '${punct['late']}',
+                      accent: const Color(0xFFB45309),
+                    ),
+                    SmartHrCompactMetricChip(
+                      label: 'Early',
+                      value: '${punct['early']}',
+                      accent: const Color(0xFFB45309),
+                    ),
+                    if ((r['open'] as int) > 0)
+                      SmartHrCompactMetricChip(
+                        label: 'Open',
+                        value: '${r['open']}',
+                        accent: const Color(0xFF0284C7),
+                      ),
+                  ],
+                ),
                 Align(alignment: Alignment.centerRight,
                   child: TextButton.icon(onPressed: () => showEmployeeDetails(r),
                     icon: const Icon(Icons.visibility_outlined), label: const Text('View sessions'))),

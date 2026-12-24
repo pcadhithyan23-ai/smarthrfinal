@@ -128,9 +128,6 @@ Future<List<Map<String, dynamic>>> attachPayslipBreakupDetails(
   return rows.map((row) {
     final copy = Map<String, dynamic>.from(row);
     final id = '${row['employee_id'] ?? ''}';
-    if (lopDaysByEmp.containsKey(id)) {
-      copy['lop_days'] = lopDaysByEmp[id];
-    }
     if (dailyRates.containsKey(id)) {
       copy['daily_rate'] = dailyRates[id]!;
       copy['payable_days'] = payableByEmp[id];
@@ -141,6 +138,11 @@ Future<List<Map<String, dynamic>>> attachPayslipBreakupDetails(
       copy['lop_days'] = null;
       copy['is_daily_wage'] = true;
       return copy;
+    }
+    if (row['attendance_prorated'] == true && lopDaysByEmp.containsKey(id)) {
+      copy['lop_days'] = lopDaysByEmp[id];
+    } else {
+      copy['lop_days'] = null;
     }
 
     double? fixedBasic;

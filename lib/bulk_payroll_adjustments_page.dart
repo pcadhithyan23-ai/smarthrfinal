@@ -383,7 +383,10 @@ class _BulkPayrollAdjustmentsPageState
                             ),
                           ),
                           const SizedBox(height: 12),
-                          Wrap(
+                          SmartHrResponsiveGrid(
+                            mobileColumns: 2,
+                            tabletColumns: 3,
+                            desktopColumns: 5,
                             spacing: 10,
                             runSpacing: 10,
                             children: [
@@ -394,24 +397,24 @@ class _BulkPayrollAdjustmentsPageState
                                 (3, 'Common OT Pay'),
                                 (4, 'Common Deductions'),
                               ])
-                                SizedBox(
-                                  width: 170,
-                                  child: TextField(
-                                    controller: _commonControllers[field.$1],
-                                    keyboardType:
-                                        const TextInputType.numberWithOptions(
-                                      decimal: true,
-                                    ),
-                                    decoration: InputDecoration(
-                                      labelText: field.$2,
-                                      isDense: true,
-                                    ),
+                                TextField(
+                                  controller: _commonControllers[field.$1],
+                                  keyboardType:
+                                      const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                                  decoration: InputDecoration(
+                                    labelText: field.$2,
+                                    isDense: true,
                                   ),
                                 ),
                             ],
                           ),
                           const SizedBox(height: 12),
-                          Wrap(
+                          SmartHrResponsiveGrid(
+                            mobileColumns: 1,
+                            tabletColumns: 2,
+                            desktopColumns: 2,
                             spacing: 10,
                             runSpacing: 10,
                             children: [
@@ -443,34 +446,28 @@ class _BulkPayrollAdjustmentsPageState
                   Card(
                     child: Padding(
                       padding: const EdgeInsets.all(14),
-                      child: Wrap(
-                        spacing: 10,
-                        runSpacing: 10,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          SizedBox(
-                            width: 280,
-                            child: SmartHrKeyboardField(
-                              controller: _searchController,
-                              decoration: InputDecoration(
-                                labelText: 'Search employee name or ID',
-                                prefixIcon: const Icon(Icons.search),
-                                suffixIcon: _query.isEmpty
-                                    ? null
-                                    : IconButton(
-                                        icon: const Icon(Icons.clear),
-                                        onPressed: () {
-                                          _searchController.clear();
-                                          setState(() => _query = '');
-                                        },
-                                      ),
-                              ),
-                              onChanged: (v) => setState(
-                                () => _query = v.trim().toLowerCase(),
-                              ),
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final searchField = SmartHrKeyboardField(
+                            controller: _searchController,
+                            decoration: InputDecoration(
+                              labelText: 'Search employee name or ID',
+                              prefixIcon: const Icon(Icons.search),
+                              suffixIcon: _query.isEmpty
+                                  ? null
+                                  : IconButton(
+                                      icon: const Icon(Icons.clear),
+                                      onPressed: () {
+                                        _searchController.clear();
+                                        setState(() => _query = '');
+                                      },
+                                    ),
                             ),
-                          ),
-                          TextButton.icon(
+                            onChanged: (v) => setState(
+                              () => _query = v.trim().toLowerCase(),
+                            ),
+                          );
+                          final selectAllBtn = TextButton.icon(
                             onPressed: filtered.isEmpty
                                 ? null
                                 : () => setState(() {
@@ -480,14 +477,39 @@ class _BulkPayrollAdjustmentsPageState
                                     }),
                             icon: const Icon(Icons.select_all, size: 18),
                             label: Text('Select all (${filtered.length})'),
-                          ),
-                          TextButton(
+                          );
+                          final clearBtn = TextButton(
                             onPressed: _selectedIds.isEmpty
                                 ? null
                                 : () => setState(_selectedIds.clear),
                             child: const Text('Clear selection'),
-                          ),
-                        ],
+                          );
+                          if (constraints.maxWidth >= 640) {
+                            return Row(
+                              children: [
+                                Expanded(child: searchField),
+                                const SizedBox(width: 12),
+                                selectAllBtn,
+                                const SizedBox(width: 6),
+                                clearBtn,
+                              ],
+                            );
+                          }
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              searchField,
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  Expanded(child: selectAllBtn),
+                                  const SizedBox(width: 8),
+                                  Expanded(child: clearBtn),
+                                ],
+                              ),
+                            ],
+                          );
+                        },
                       ),
                     ),
                   ),
@@ -583,7 +605,10 @@ class _BulkPayrollAdjustmentsPageState
                                     ],
                                   ),
                                   const SizedBox(height: 10),
-                                  Wrap(
+                                  SmartHrResponsiveGrid(
+                                    mobileColumns: 2,
+                                    tabletColumns: 3,
+                                    desktopColumns: 5,
                                     spacing: 10,
                                     runSpacing: 10,
                                     children: [
@@ -594,18 +619,15 @@ class _BulkPayrollAdjustmentsPageState
                                         (3, 'OT Pay'),
                                         (4, 'Total Deductions'),
                                       ])
-                                        SizedBox(
-                                          width: 170,
-                                          child: TextField(
-                                            controller: c[field.$1],
-                                            keyboardType:
-                                                const TextInputType.numberWithOptions(
-                                              decimal: true,
-                                            ),
-                                            decoration: InputDecoration(
-                                              labelText: field.$2,
-                                              isDense: true,
-                                            ),
+                                        TextField(
+                                          controller: c[field.$1],
+                                          keyboardType:
+                                              const TextInputType.numberWithOptions(
+                                            decimal: true,
+                                          ),
+                                          decoration: InputDecoration(
+                                            labelText: field.$2,
+                                            isDense: true,
                                           ),
                                         ),
                                     ],

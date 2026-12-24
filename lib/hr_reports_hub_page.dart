@@ -1,4 +1,6 @@
+import 'smarthr_error_messages.dart';
 import 'smarthr_help_note.dart';
+import 'smarthr_permissions.dart';
 import 'smarthr_theme.dart';
 import 'corporate_module_ui.dart';
 import 'hr_approval_inbox_page.dart' deferred as approval_inbox;
@@ -25,10 +27,10 @@ Future<void> _pushReportDeferred(
     if (!context.mounted) return;
     await Navigator.push(context, MaterialPageRoute(builder: (_) => builder()));
     onAfter?.call();
-  } catch (_) {
+  } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Unable to load report screen. Please try again.')),
+        SnackBar(content: Text(smartHrErrorMessageOr(e, 'Unable to load report screen. Please try again.'))),
       );
     }
   }
@@ -97,6 +99,9 @@ class _HrNotificationsPageState extends State<HrNotificationsPage> {
   int? pendingLeave;
   int? pendingOvertime;
   bool loading = true;
+  bool canLeave = false;
+  bool canOvertime = false;
+  bool canCompOff = false;
   String? loadError;
 
   @override
@@ -106,6 +111,16 @@ class _HrNotificationsPageState extends State<HrNotificationsPage> {
     setState(() { loading = true; loadError = null; });
     try {
       final db = Supabase.instance.client;
+      final uid = db.auth.currentUser?.id;
+      String role = '';
+      List<String>? customModules;
+      if (uid != null) {
+        final actor = await db.from('profiles').select('role,status').eq('id', uid).maybeSingle();
+        if (actor?['status']?.toString().toLowerCase() == 'active') {
+          role = actor?['role']?.toString().toLowerCase() ?? '';
+          customModules = role == 'super_admin' ? null : await fetchMyCustomModules(db);
+        }
+      }
       final results = await Future.wait([
         db.from('leave_requests').select('id').eq('status', 'pending').count(CountOption.exact),
         db.from('overtime_requests').select('id').eq('status', 'pending').count(CountOption.exact),
@@ -114,11 +129,14 @@ class _HrNotificationsPageState extends State<HrNotificationsPage> {
       setState(() {
         pendingLeave = results[0].count;
         pendingOvertime = results[1].count;
+        canLeave = canManageModule(role, customModules, 'Leave');
+        canOvertime = canManageModule(role, customModules, 'OT');
+        canCompOff = canManageModule(role, customModules, 'Comp Off');
       });
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
         setState(() {
-        loadError = 'Unable to load request counts. Check your Supabase permissions.';
+        loadError = smartHrErrorMessageOr(e, 'Unable to load request counts. Check your Supabase permissions.');
       });
       }
     } finally {
@@ -156,20 +174,22 @@ class _HrNotificationsPageState extends State<HrNotificationsPage> {
         trailing: const Icon(Icons.chevron_right),
         onTap: () => _pushReportDeferred(context, approval_inbox.loadLibrary, () => approval_inbox.HrApprovalInboxPage(), onAfter: refresh),
       )),
-      Card(child: ListTile(
-        leading: const Icon(Icons.event_available_outlined),
-        title: const Text('Leave requests'),
-        subtitle: Text('Pending: ${pendingLeave?.toString() ?? 'Unavailable'}'),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: () => _pushReportDeferred(context, leave_page.loadLibrary, () => leave_page.LeavePage(canReview: true), onAfter: refresh),
-      )),
-      Card(child: ListTile(
-        leading: const Icon(Icons.more_time_outlined),
-        title: const Text('Overtime requests'),
-        subtitle: Text('Pending: ${pendingOvertime?.toString() ?? 'Unavailable'}'),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: () => _pushReportDeferred(context, overtime_page.loadLibrary, () => overtime_page.OvertimePage(canReview: true), onAfter: refresh),
-      )),
+      if (canLeave)
+        Card(child: ListTile(
+          leading: const Icon(Icons.event_available_outlined),
+          title: const Text('Leave requests'),
+          subtitle: Text('Pending: ${pendingLeave?.toString() ?? 'Unavailable'}'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => _pushReportDeferred(context, leave_page.loadLibrary, () => leave_page.LeavePage(canReview: canLeave, canManageCompOff: canCompOff), onAfter: refresh),
+        )),
+      if (canOvertime)
+        Card(child: ListTile(
+          leading: const Icon(Icons.more_time_outlined),
+          title: const Text('Overtime requests'),
+          subtitle: Text('Pending: ${pendingOvertime?.toString() ?? 'Unavailable'}'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => _pushReportDeferred(context, overtime_page.loadLibrary, () => overtime_page.OvertimePage(canReview: canOvertime), onAfter: refresh),
+        )),
       Card(child: ListTile(
         leading: const Icon(Icons.notification_important_outlined),
         title: const Text('Attendance exception alerts'),

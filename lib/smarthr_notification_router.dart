@@ -8,6 +8,7 @@ import 'hr_letters_page.dart' deferred as hr_letters_page;
 import 'leave_page.dart' deferred as leave_page;
 import 'overtime_page.dart' deferred as overtime_page;
 import 'payroll_page.dart' deferred as payroll_page;
+import 'smarthr_error_messages.dart';
 import 'smarthr_permissions.dart';
 
 /// Shared navigation helper for SmartHr inbox items and push notifications.
@@ -130,11 +131,11 @@ Future<void> openSmartHrNotificationTarget(
       await announcements_page.loadLibrary();
       page = announcements_page.AnnouncementsEventsPage(admin: resolvedAnnouncements);
     }
-  } catch (_) {
+  } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(
-          content: Text('Unable to open screen. Check your connection and try again.'),
+        SnackBar(
+          content: Text(smartHrErrorMessageOr(e, 'Unable to open screen. Check your connection and try again.')),
         ),
       );
     }

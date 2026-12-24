@@ -100,30 +100,25 @@ class CorporateModuleGrid extends StatelessWidget {
   final List<Widget> children;
   const CorporateModuleGrid({super.key, required this.children});
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final columns = constraints.maxWidth >= 980
-          ? 3
-          : constraints.maxWidth >= 590
-              ? 2
-              : 1;
-      return GridView.builder(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        itemCount: children.length,
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: columns,
-          crossAxisSpacing: 12,
-          mainAxisSpacing: 12,
-          mainAxisExtent: 112,
-        ),
-        itemBuilder: (context, index) => SmartHrReveal(
+  Widget build(BuildContext context) => SmartHrResponsiveGrid(
+    mobileColumns: 1,
+    tabletColumns: 2,
+    desktopColumns: 3,
+    spacing: 12,
+    runSpacing: 12,
+    stretchLastRow: false,
+    crossAxisAlignment: WrapCrossAlignment.start,
+    children: [
+      for (var index = 0; index < children.length; index++)
+        SmartHrReveal(
           delayMs: (index % 6) * 45,
           travel: 10,
-          child: children[index],
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 112),
+            child: children[index],
+          ),
         ),
-      );
-    },
+    ],
   );
 }
 

@@ -24,7 +24,7 @@ class _HrPayrollReadinessPageState extends State<HrPayrollReadinessPage> {
   List<Map<String, dynamic>> items = [];
   Map<String, String> names = {};
   Map<String, String> employeeCodes = {};
-  Map<String, int> approvedCalendarLeaveDays = {};
+  Map<String, double> approvedCalendarLeaveDays = {};
   String? leaveError;
   Map<String, Set<String>> paidLeaveDates = {};
   Map<String, Set<String>> unpaidLeaveDates = {};
@@ -39,7 +39,7 @@ class _HrPayrollReadinessPageState extends State<HrPayrollReadinessPage> {
 
 
 
-  Map<String, Map<String, int>> leaveByType = {};
+  Map<String, Map<String, double>> leaveByType = {};
   final Set<String> paidTypes = {'casual', 'sick', 'earned', 'comp_off'};
 
   String reviewFilter = 'all';
@@ -73,19 +73,18 @@ class _HrPayrollReadinessPageState extends State<HrPayrollReadinessPage> {
 
   Widget _summaryTile(String label, String number, IconData icon) {
     return Container(
-      constraints: const BoxConstraints(minWidth: 135),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surface,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: Theme.of(context).dividerColor),
       ),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(icon, size: 20), const SizedBox(width: 10),
-        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(number, style: Theme.of(context).textTheme.titleMedium),
-          Text(label, style: Theme.of(context).textTheme.bodySmall),
-        ]),
+      child: Row(children: [
+        Icon(icon, size: 19), const SizedBox(width: 8),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(number, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.titleMedium),
+          Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall),
+        ])),
       ]),
     );
   }
@@ -220,37 +219,54 @@ class _HrPayrollReadinessPageState extends State<HrPayrollReadinessPage> {
       }();
 
       final leaveFuture = () async {
-        final leaveDays = <String, Set<String>>{};
-        final typedDays = <String, Map<String, Set<String>>>{};
+        final leaveDays = <String, double>{};
+        final typedDays = <String, Map<String, double>>{};
         final dayTypes = <String, Map<String, Set<String>>>{};
         String? leaveLoadError;
+        var hasHalfDayCols = true;
         try {
           for (var offset = 0; ; offset += 500) {
-            final batch = await db.from('leave_requests')
-                .select('employee_id,start_date,end_date,leave_type')
-                .eq('status', 'approved')
-                .lte('start_date', dayKey(monthEndDay))
-                .gte('end_date', dayKey(start))
-                .order('employee_id').range(offset, offset + 499);
-            for (final r in batch) {
-              final id = r['employee_id']?.toString();
-              final first = DateTime.tryParse(r['start_date']?.toString() ?? '');
-              final last = DateTime.tryParse(r['end_date']?.toString() ?? '');
-              if (id == null || first == null || last == null || last.isBefore(first)) continue;
-              var d = first.isBefore(start) ? start : first;
-              final stop = last.isAfter(monthEndDay) ? monthEndDay : last;
-              while (!d.isAfter(stop)) {
-                final date = dayKey(d);
-                leaveDays.putIfAbsent(id, () => <String>{}).add(date);
-                final kind = r['leave_type']?.toString() ?? 'unknown';
-                dayTypes.putIfAbsent(id, () => {})
-                    .putIfAbsent(date, () => <String>{}).add(kind);
-                typedDays.putIfAbsent(id, () => {})
-                    .putIfAbsent(kind, () => <String>{}).add(date);
-                d = DateTime(d.year, d.month, d.day + 1);
+            try {
+              final batch = await db.from('leave_requests')
+                  .select(hasHalfDayCols
+                      ? 'id,employee_id,start_date,end_date,leave_type,day_fraction,half_day_period'
+                      : 'id,employee_id,start_date,end_date,leave_type')
+                  .eq('status', 'approved')
+                  .lte('start_date', dayKey(monthEndDay))
+                  .gte('end_date', dayKey(start))
+                  .order('employee_id').order('id').range(offset, offset + 499);
+              for (final r in batch) {
+                final id = r['employee_id']?.toString();
+                final first = DateTime.tryParse(r['start_date']?.toString() ?? '');
+                final last = DateTime.tryParse(r['end_date']?.toString() ?? '');
+                if (id == null || first == null || last == null || last.isBefore(first)) continue;
+                final frac = double.tryParse('${r['day_fraction'] ?? 1}') ?? 1.0;
+                final dayWeight = (frac > 0 && frac < 1.0) ? frac : 1.0;
+                var d = first.isBefore(start) ? start : first;
+                final stop = last.isAfter(monthEndDay) ? monthEndDay : last;
+                while (!d.isAfter(stop)) {
+                  final date = dayKey(d);
+                  leaveDays[id] = (leaveDays[id] ?? 0) + dayWeight;
+                  final kind = r['leave_type']?.toString() ?? 'unknown';
+                  dayTypes.putIfAbsent(id, () => {})
+                      .putIfAbsent(date, () => <String>{}).add(kind);
+                  final byType = typedDays.putIfAbsent(id, () => {});
+                  byType[kind] = (byType[kind] ?? 0) + dayWeight;
+                  d = DateTime(d.year, d.month, d.day + 1);
+                }
               }
+              if (batch.length < 500) break;
+            } on PostgrestException catch (pe) {
+              if (hasHalfDayCols && (pe.message.contains('day_fraction') || pe.code == '42703')) {
+                hasHalfDayCols = false;
+                leaveDays.clear();
+                typedDays.clear();
+                dayTypes.clear();
+                offset = -500;
+                continue;
+              }
+              rethrow;
             }
-            if (batch.length < 500) break;
           }
         } catch (e) {
           leaveLoadError = 'Approved leave details unavailable: ${smartHrErrorMessage(e)}';
@@ -346,7 +362,7 @@ class _HrPayrollReadinessPageState extends State<HrPayrollReadinessPage> {
       final runData = settled[0] as ({List<Map<String, dynamic>> runs, String? selected, List<Map<String, dynamic>> items});
       final displayNames = settled[1] as Map<String, String>;
       final codes = settled[2] as Map<String, String>;
-      final leaveData = settled[3] as ({Map<String, Set<String>> days, Map<String, Map<String, Set<String>>> typedDays, Map<String, Map<String, Set<String>>> dayTypes, String? error});
+      final leaveData = settled[3] as ({Map<String, double> days, Map<String, Map<String, double>> typedDays, Map<String, Map<String, Set<String>>> dayTypes, String? error});
       final covData = settled[4] as ({
         Map<String, Set<int>> weeklyOffs,
         Map<String, Set<String>> holidayDates,
@@ -368,11 +384,10 @@ class _HrPayrollReadinessPageState extends State<HrPayrollReadinessPage> {
         weeklyOffs = covData.weeklyOffs;
         holidayDates = covData.holidayDates;
         employeeBranches = covData.employeeBranches;
-        approvedCalendarLeaveDays = leaveData.days.map((k, v) => MapEntry(k, v.length));
+        approvedCalendarLeaveDays = leaveData.days;
         leaveError = leaveData.error;
         leaveTypesByDate = leaveData.dayTypes;
-        leaveByType = leaveData.typedDays.map((id, types) => MapEntry(id,
-          types.map((kind, days) => MapEntry(kind, days.length))));
+        leaveByType = leaveData.typedDays;
         _recomputeLeaveDates(leaveData.dayTypes);
       });
     } catch (e) {
@@ -489,9 +504,7 @@ class _HrPayrollReadinessPageState extends State<HrPayrollReadinessPage> {
     if (overlapDays(id) > 0) {
       warnings.add('Punch and approved paid leave overlap; manual review required');
     }
-    // The current leave schema does not supply reliable half-day fractions.
-    warnings.add('Half-day and overnight-shift proration not verified');
-    warnings.add('LOP amount and payable days not calculated');
+    warnings.add('Overnight-shift edge cases and final LOP rules should still be verified before approval');
     return warnings;
   }
 
@@ -659,21 +672,28 @@ class _HrPayrollReadinessPageState extends State<HrPayrollReadinessPage> {
         const SizedBox(height: 12),
         Text('Payroll overview', style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 8),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          _summaryTile('Employees', '${items.length}', Icons.people_outline),
-          _summaryTile('Needs review', '$flaggedCount', Icons.rule_outlined),
-          _summaryTile('No mismatch found', '$baselineCount', Icons.check_circle_outline),
-          _summaryTile('Run status', status.toUpperCase(), Icons.payments_outlined),
-        ]),
+        SmartHrResponsiveGrid(
+          mobileColumns: 2,
+          tabletColumns: 2,
+          desktopColumns: 4,
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _summaryTile('Employees', '${items.length}', Icons.people_outline),
+            _summaryTile('Needs review', '$flaggedCount', Icons.rule_outlined),
+            _summaryTile('No mismatch found', '$baselineCount', Icons.check_circle_outline),
+            _summaryTile('Run status', status.toUpperCase(), Icons.payments_outlined),
+          ],
+        ),
         const SizedBox(height: 16),
         Text('Employee review', style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 8),
         DropdownButtonFormField<String>(
           isExpanded: true, initialValue: items.any((r) => r['employee_id'].toString() == selectedEmployee) ? selectedEmployee : null,
           decoration: const InputDecoration(labelText: 'Select employee', prefixIcon: Icon(Icons.person_outline)),
-          items: [const DropdownMenuItem<String>(value: null, child: Text('All employees')),
+          items: [const DropdownMenuItem<String>(value: null, child: Text('All employees', maxLines: 1, overflow: TextOverflow.ellipsis)),
             for (final id in items.map((r) => r['employee_id'].toString()).toSet())
-              DropdownMenuItem(value: id, child: Text('${names[id] ?? "Employee"} • ${employeeCodes[id] ?? "ID unavailable"}', overflow: TextOverflow.ellipsis))],
+              DropdownMenuItem(value: id, child: Text('${names[id] ?? "Employee"} • ${employeeCodes[id] ?? "ID unavailable"}', maxLines: 1, overflow: TextOverflow.ellipsis))],
           onChanged: (v) => setState(() => selectedEmployee = v),
         ),
         const SizedBox(height: 8),
@@ -685,34 +705,53 @@ class _HrPayrollReadinessPageState extends State<HrPayrollReadinessPage> {
         ),
         const SizedBox(height: 8),
         DropdownButtonFormField<String>(
+          isExpanded: true,
           initialValue: reviewFilter,
           decoration: const InputDecoration(labelText: 'Review category'),
           items: const [
-            DropdownMenuItem(value: 'all', child: Text('All employees')),
-            DropdownMenuItem(value: 'data', child: Text('Data review required')),
-            DropdownMenuItem(value: 'manual', child: Text('Manual review required')),
+            DropdownMenuItem(value: 'all', child: Text('All employees', maxLines: 1, overflow: TextOverflow.ellipsis)),
+            DropdownMenuItem(value: 'data', child: Text('Data review required', maxLines: 1, overflow: TextOverflow.ellipsis)),
+            DropdownMenuItem(value: 'manual', child: Text('Manual review required', maxLines: 1, overflow: TextOverflow.ellipsis)),
           ],
           onChanged: (value) => setState(() => reviewFilter = value ?? 'all'),
         ),
         const SizedBox(height: 8),
         DropdownButtonFormField<String>(
+          isExpanded: true,
           initialValue: exceptionFilter,
           decoration: const InputDecoration(labelText: 'Exception category'),
           items: const [
-            DropdownMenuItem(value: 'all', child: Text('All exception categories')),
-            DropdownMenuItem(value: 'missing', child: Text('Missing / unverified data')),
-            DropdownMenuItem(value: 'mismatch', child: Text('Payroll / roster mismatch')),
-            DropdownMenuItem(value: 'overlap', child: Text('Leave / punch overlap')),
-            DropdownMenuItem(value: 'uncovered', child: Text('Uncovered scheduled dates')),
+            DropdownMenuItem(value: 'all', child: Text('All exception categories', maxLines: 1, overflow: TextOverflow.ellipsis)),
+            DropdownMenuItem(value: 'missing', child: Text('Missing / unverified data', maxLines: 1, overflow: TextOverflow.ellipsis)),
+            DropdownMenuItem(value: 'mismatch', child: Text('Payroll / roster mismatch', maxLines: 1, overflow: TextOverflow.ellipsis)),
+            DropdownMenuItem(value: 'overlap', child: Text('Leave / punch overlap', maxLines: 1, overflow: TextOverflow.ellipsis)),
+            DropdownMenuItem(value: 'uncovered', child: Text('Uncovered scheduled dates', maxLines: 1, overflow: TextOverflow.ellipsis)),
           ],
           onChanged: (value) => setState(() => exceptionFilter = value ?? 'all'),
         ),
         const SizedBox(height: 8),
         if (!loading && error == null && runId != null)
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            for (final category in const ['missing', 'mismatch', 'overlap', 'uncovered'])
-              Chip(label: Text('${{'missing': 'Missing records', 'mismatch': 'Data mismatch', 'overlap': 'Overlaps', 'uncovered': 'Uncovered days'}[category]}: ${items.where((item) => exceptionCategories(item).contains(category)).length}')),
-          ]),
+          SmartHrResponsiveGrid(
+            mobileColumns: 2,
+            tabletColumns: 4,
+            desktopColumns: 4,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final category in const [
+                ('missing', 'Missing records', Color(0xFFB45309)),
+                ('mismatch', 'Data mismatch', Color(0xFFDC2626)),
+                ('overlap', 'Overlaps', Color(0xFF7C3AED)),
+                ('uncovered', 'Uncovered days', Color(0xFF0284C7)),
+              ])
+                SmartHrCompactMetricChip(
+                  label: category.$2,
+                  value: '${items.where((item) => exceptionCategories(item).contains(category.$1)).length}',
+                  accent: category.$3,
+                  dotColor: category.$3,
+                ),
+            ],
+          ),
         Text('${filteredPayrollItems().length} employees shown'),
         OutlinedButton.icon(
           onPressed: loading || error != null || runId == null
@@ -758,16 +797,27 @@ class _HrPayrollReadinessPageState extends State<HrPayrollReadinessPage> {
                     child: Text('Attendance summary',
                       style: Theme.of(context).textTheme.titleSmall)),
                   const SizedBox(height: 8),
-                  Wrap(spacing: 8, runSpacing: 8, children: [
-                    _summaryTile('Recorded days', attended, Icons.fact_check_outlined),
-                    _summaryTile('Expected days', expected, Icons.calendar_month_outlined),
-                    _summaryTile('Roster days', rosterDays?.toString() ?? '—', Icons.event_note_outlined),
-                    _summaryTile('Covered roster days', covered?.toString() ?? '—', Icons.event_available_outlined),
-                    _summaryTile('Approved leave days',
-                      leaveError == null ? '${approvedCalendarLeaveDays[id] ?? 0}' : '—',
-                      Icons.beach_access_outlined),
-                    _summaryTile('OT minutes', value(item['approved_overtime_minutes']), Icons.timer_outlined),
-                  ]),
+                  SmartHrResponsiveGrid(
+                    mobileColumns: 2,
+                    tabletColumns: 3,
+                    desktopColumns: 6,
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      _summaryTile('Recorded days', attended, Icons.fact_check_outlined),
+                      _summaryTile('Expected days', expected, Icons.calendar_month_outlined),
+                      _summaryTile('Roster days', rosterDays?.toString() ?? '—', Icons.event_note_outlined),
+                      _summaryTile('Covered roster days', covered?.toString() ?? '—', Icons.event_available_outlined),
+                      _summaryTile('Approved leave days',
+                        leaveError == null
+                            ? ((approvedCalendarLeaveDays[id] ?? 0) == (approvedCalendarLeaveDays[id] ?? 0).roundToDouble()
+                                ? '${(approvedCalendarLeaveDays[id] ?? 0).round()}'
+                                : (approvedCalendarLeaveDays[id] ?? 0).toStringAsFixed(1))
+                            : '—',
+                        Icons.beach_access_outlined),
+                      _summaryTile('OT minutes', value(item['approved_overtime_minutes']), Icons.timer_outlined),
+                    ],
+                  ),
                   const SizedBox(height: 16),
                   Align(alignment: Alignment.centerLeft,
                     child: Text('What needs attention?',

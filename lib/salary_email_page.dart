@@ -76,7 +76,7 @@ class _SalaryEmailPageState extends State<SalaryEmailPage> {
         ];
         final enrichedPreview = await attachPayslipBreakupDetails(db, preview, month);
         if(mounted) setState(() {rows=enrichedPreview;configured=false;loaded=true;});
-      } catch (_) {if(mounted) setState(()=>message='Salary details are unavailable. Please try again.');}
+      } catch (e) {if(mounted) setState(()=>message=smartHrErrorMessageOr(e,'Salary details are unavailable. Please try again.'));}
     }
     finally {if(mounted) setState(()=>busy=false);}
   }
@@ -102,7 +102,7 @@ class _SalaryEmailPageState extends State<SalaryEmailPage> {
         final r=await db.functions.invoke('salary-email',body:{'run_id':runId,'item_id':row['id'],'confirmed_paid':true});
         final data=r.data as Map;
         if(mounted)setState(()=>row['status']=data['status']??'failed');
-      }catch(_){if(mounted)setState(()=>row['status']='failed');}
+      }catch(e){if(mounted)setState((){row['status']='failed';message=smartHrErrorMessageOr(e,'Unable to send salary email.');});}
     }
     if(mounted){setState(()=>busy=false);await load();}
   }
@@ -117,7 +117,7 @@ class _SalaryEmailPageState extends State<SalaryEmailPage> {
       if(selected==null||!mounted)return;
       setState((){runId='${selected['id']}';month='${selected['pay_month']}';});
       await load();
-    } catch(_){if(mounted)setState(()=>message='Unable to load payroll months. Please try again.');}
+    } catch(e){if(mounted)setState(()=>message=smartHrErrorMessageOr(e,'Unable to load payroll months. Please try again.'));}
   }
   Future<void> previewPayslip(Map<String,dynamic> r) async {
     try {
@@ -149,7 +149,7 @@ class _SalaryEmailPageState extends State<SalaryEmailPage> {
       );
     } catch(e){if(mounted)setState(()=>message='Unable to download payslip: ${smartHrErrorMessage(e)}');}
   }
-  Widget metric(String title,String value,IconData icon,Color color)=>SizedBox(width:170,child:Container(decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(15),border:Border.all(color:const Color(0xFFDCE7F5)),boxShadow:const [BoxShadow(color:Color(0x0A10294B),blurRadius:10,offset:Offset(0,3))]),child:ClipRRect(borderRadius:BorderRadius.circular(15),child:Container(padding:const EdgeInsets.fromLTRB(14,12,14,12),decoration:BoxDecoration(border:Border(left:BorderSide(color:color,width:4))),child:Row(children:[Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(value,style:const TextStyle(fontSize:22,fontWeight:FontWeight.w800,color:Color(0xFF10294B))),const SizedBox(height:4),Text(title,style:const TextStyle(fontSize:12,fontWeight:FontWeight.w600,color:Color(0xFF60758F)))])),Container(padding:const EdgeInsets.all(9),decoration:BoxDecoration(color:color.withValues(alpha:0.11),borderRadius:BorderRadius.circular(11)),child:Icon(icon,color:color,size:20))])))));
+  Widget metric(String title,String value,IconData icon,Color color)=>Container(decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(15),border:Border.all(color:const Color(0xFFDCE7F5)),boxShadow:const [BoxShadow(color:Color(0x0A10294B),blurRadius:10,offset:Offset(0,3))]),child:ClipRRect(borderRadius:BorderRadius.circular(15),child:Container(padding:const EdgeInsets.fromLTRB(14,12,14,12),decoration:BoxDecoration(border:Border(left:BorderSide(color:color,width:4))),child:Row(children:[Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(value,style:const TextStyle(fontSize:22,fontWeight:FontWeight.w800,color:Color(0xFF10294B))),const SizedBox(height:4),Text(title,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:12,fontWeight:FontWeight.w600,color:Color(0xFF60758F)))])),const SizedBox(width:6),Container(padding:const EdgeInsets.all(9),decoration:BoxDecoration(color:color.withValues(alpha:0.11),borderRadius:BorderRadius.circular(11)),child:Icon(icon,color:color,size:20))]))));
   String count(String status)=>configured?rows.where((r)=>r['status']==status).length.toString():'—';
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Salary Email Distribution')),body:ListView(padding:const EdgeInsets.all(18),children:[
     SmartHrSectionHeader(title:'Salary Distribution • $monthLabel',subtitle:'Send verified payslip emails and download PDFs',icon:Icons.mark_email_read_outlined),
@@ -157,41 +157,74 @@ class _SalaryEmailPageState extends State<SalaryEmailPage> {
     Align(alignment:Alignment.centerLeft,child:OutlinedButton.icon(onPressed:busy?null:chooseMonth,icon:const Icon(Icons.calendar_month),label:Text('Select month • $monthLabel'))),
     const SizedBox(height:8),
     if(!configured) Card(child:ListTile(leading:const Icon(Icons.mail_outline,color:Color(0xFF0866D9)),title:const Text('Email Setup Required'),subtitle:const Text('Company email is not connected or the email service is unavailable. Salary details can still be reviewed.'),trailing:TextButton(onPressed:()=>showDialog<void>(context:context,builder:(c)=>AlertDialog(title:const SmartHrDialogHeader(icon:Icons.mail_outline,title:'Company Email Settings'),content:const SmartHrDialogWidth(maxWidth:420,child:SmartHrDialogNotice(text:'Your administrator must configure a verified company sender and the secure email service before sending salary emails.')),actions:[FilledButton(onPressed:()=>Navigator.pop(c),child:const Text('Close'))])),child:const Text('Setup info')))),
-    Wrap(spacing:10,runSpacing:10,children:[metric('Employees',loaded?rows.length.toString():'—',Icons.groups,Colors.blue),metric('Sent',count('sent'),Icons.check_circle,Colors.green),metric('Pending',count('pending'),Icons.schedule,Colors.orange),metric('Failed',count('failed'),Icons.error_outline,Colors.red)]),
+    SmartHrResponsiveGrid(
+      mobileColumns: 2,
+      tabletColumns: 2,
+      desktopColumns: 4,
+      spacing: 10,
+      runSpacing: 10,
+      children: [
+        metric('Employees', loaded ? rows.length.toString() : '—', Icons.groups, Colors.blue),
+        metric('Sent', count('sent'), Icons.check_circle, Colors.green),
+        metric('Pending', count('pending'), Icons.schedule, Colors.orange),
+        metric('Failed', count('failed'), Icons.error_outline, Colors.red),
+      ],
+    ),
     const SizedBox(height:14),
-    Wrap(spacing:8,runSpacing:8,children:[FilledButton.icon(onPressed:busy||!rows.any(eligible)?null:()=>send(rows.where(eligible).toList()),icon:const Icon(Icons.send),label:const Text('Send all paid / pending emails')),OutlinedButton.icon(onPressed:busy?null:load,icon:const Icon(Icons.refresh),label:const Text('Refresh'))]),
+    SmartHrResponsiveGrid(
+      mobileColumns: 1,
+      tabletColumns: 2,
+      desktopColumns: 2,
+      spacing: 10,
+      runSpacing: 8,
+      children: [
+        FilledButton.icon(onPressed:busy||!rows.any(eligible)?null:()=>send(rows.where(eligible).toList()),icon:const Icon(Icons.send),label:const Text('Send all paid / pending emails')),
+        OutlinedButton.icon(onPressed:busy?null:load,icon:const Icon(Icons.refresh),label:const Text('Refresh')),
+      ],
+    ),
     if(busy)const Padding(padding:EdgeInsets.only(top:8),child:LinearProgressIndicator()),if(message!=null)Padding(padding:const EdgeInsets.only(top:8),child:Text(message!,style:const TextStyle(color:Colors.red))),
     const SizedBox(height:12),const SmartHrSectionTitle(title:'Employee Salary Details',icon:Icons.receipt_long_outlined),
     if(loaded&&rows.isEmpty)const SmartHrEmptyCard(icon:Icons.receipt_outlined,title:'No salary records for this month',subtitle:'Select an approved payroll run month above.'),
     for(final r in rows) Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-          Text('${r['name']}',style:const TextStyle(fontSize:16,fontWeight:FontWeight.w800,color:SmartHrTheme.ink)),
-          const SizedBox(height:2),
-          Text('${r['employee_code']??'Not assigned'} • ${r['email']??'Email unavailable'}',style:const TextStyle(fontSize:12.5,color:Color(0xFF64748B))),
-        ])),
-        Wrap(spacing:6,runSpacing:6,children:[
-          SmartHrStatusPill(r['paid']==true?'Paid':'Unpaid',color:r['paid']==true?const Color(0xFF16A34A):const Color(0xFFD97706)),
-          SmartHrStatusPill('Email: ${r['status'] ?? 'pending'}'),
-        ]),
+      Text('${r['name']}',style:const TextStyle(fontSize:16,fontWeight:FontWeight.w800,color:SmartHrTheme.ink)),
+      const SizedBox(height:2),
+      Text('${r['employee_code']??'Not assigned'} • ${r['email']??'Email unavailable'}',style:const TextStyle(fontSize:12.5,color:Color(0xFF64748B))),
+      const SizedBox(height:8),
+      Wrap(spacing:6,runSpacing:6,children:[
+        SmartHrStatusPill(r['paid']==true?'Paid':'Unpaid',color:r['paid']==true?const Color(0xFF16A34A):const Color(0xFFD97706)),
+        SmartHrStatusPill('Email: ${r['status'] ?? 'pending'}'),
       ]),
       const SizedBox(height:12),
       Container(
         width:double.infinity,
         padding:const EdgeInsets.symmetric(horizontal:14,vertical:10),
         decoration:BoxDecoration(color:const Color(0xFFF6F9FF),borderRadius:BorderRadius.circular(12),border:Border.all(color:const Color(0xFFDCE7F5))),
-        child:Wrap(spacing:24,runSpacing:8,children:[
-          Text('Gross: ${money(r['gross'])}',style:const TextStyle(fontWeight:FontWeight.w600)),
-          Text('Deductions: ${money(r['deductions'])}',style:const TextStyle(fontWeight:FontWeight.w600)),
-          Text('Net: ${money(r['net'])}',style:const TextStyle(fontWeight:FontWeight.w800,color:SmartHrTheme.primary)),
-        ]),
+        child:SmartHrResponsiveGrid(
+          mobileColumns: 2,
+          tabletColumns: 3,
+          desktopColumns: 3,
+          spacing: 10,
+          runSpacing: 8,
+          children: [
+            Text('Gross: ${money(r['gross'])}',style:const TextStyle(fontWeight:FontWeight.w600)),
+            Text('Deductions: ${money(r['deductions'])}',style:const TextStyle(fontWeight:FontWeight.w600)),
+            Text('Net: ${money(r['net'])}',style:const TextStyle(fontWeight:FontWeight.w800,color:SmartHrTheme.primary)),
+          ],
+        ),
       ),
       const SizedBox(height:12),
-      Wrap(spacing:8,runSpacing:8,children:[
-        OutlinedButton.icon(onPressed:busy?null:()=>previewPayslip(r),icon:const Icon(Icons.visibility_outlined,size:18),label:const Text('View payslip')),
-        OutlinedButton.icon(onPressed:busy?null:()=>downloadPayslip(r),icon:const Icon(Icons.picture_as_pdf_outlined,size:18),label:const Text('Download PDF')),
-        FilledButton.icon(onPressed:busy||!eligible(r)?null:()=>send([r]),icon:const Icon(Icons.send_outlined,size:18),label:Text(r['status']=='failed'?'Resend':'Send email')),
-      ]),
+      SmartHrResponsiveGrid(
+        mobileColumns: 2,
+        tabletColumns: 3,
+        desktopColumns: 3,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          OutlinedButton.icon(onPressed:busy?null:()=>previewPayslip(r),icon:const Icon(Icons.visibility_outlined,size:18),label:const Text('View payslip')),
+          OutlinedButton.icon(onPressed:busy?null:()=>downloadPayslip(r),icon:const Icon(Icons.picture_as_pdf_outlined,size:18),label:const Text('Download PDF')),
+          FilledButton.icon(onPressed:busy||!eligible(r)?null:()=>send([r]),icon:const Icon(Icons.send_outlined,size:18),label:Text(r['status']=='failed'?'Resend':'Send email')),
+        ],
+      ),
     ]))),
     ExpansionTile(title:const Text('More information'),children:[const Padding(padding:EdgeInsets.all(12),child:Text('Record completed bank payments in Salary Payment Management before sending. Sending status may require manual reconciliation; do not resend uncertain deliveries. Sent means accepted by the email service, not confirmed inbox delivery. Select another month from Payroll.'))]),
   ]));

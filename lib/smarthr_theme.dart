@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
@@ -1445,4 +1446,403 @@ class _SmartHrNewsTickerState extends State<SmartHrNewsTicker>
       ),
     );
   }
+}
+
+/// Responsive symmetric multi-column layout that prevents narrow half-empty
+/// rows on mobile while keeping side-by-side layout on tablet/desktop.
+class SmartHrResponsiveGrid extends StatelessWidget {
+  final List<Widget> children;
+  final int mobileColumns;
+  final int tabletColumns;
+  final int desktopColumns;
+  final double tabletBreakpoint;
+  final double desktopBreakpoint;
+  final double spacing;
+  final double runSpacing;
+  final bool stretchLastRow;
+  final WrapCrossAlignment crossAxisAlignment;
+
+  const SmartHrResponsiveGrid({
+    super.key,
+    required this.children,
+    this.mobileColumns = 2,
+    this.tabletColumns = 3,
+    this.desktopColumns = 4,
+    this.tabletBreakpoint = 580,
+    this.desktopBreakpoint = 920,
+    this.spacing = 10,
+    this.runSpacing = 10,
+    this.stretchLastRow = true,
+    this.crossAxisAlignment = WrapCrossAlignment.center,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (children.isEmpty) return const SizedBox.shrink();
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final rawCols = bounds.maxWidth >= desktopBreakpoint
+            ? desktopColumns
+            : bounds.maxWidth >= tabletBreakpoint
+                ? tabletColumns
+                : mobileColumns;
+        final cols = rawCols.clamp(1, children.length);
+        return Wrap(
+          spacing: spacing,
+          runSpacing: runSpacing,
+          crossAxisAlignment: crossAxisAlignment,
+          children: [
+            for (var i = 0; i < children.length; i++)
+              SizedBox(
+                width: () {
+                  final rowStart = (i ~/ cols) * cols;
+                  final itemsInRow = math.min(cols, children.length - rowStart);
+                  final effectiveCols = stretchLastRow ? itemsInRow : cols;
+                  return math.max(
+                    0.0,
+                    (bounds.maxWidth - spacing * (effectiveCols - 1)) /
+                        effectiveCols,
+                  );
+                }(),
+                child: children[i],
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Compact edge-to-edge metric pill with aligned label and right value.
+class SmartHrCompactMetricChip extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color accent;
+  final Color? dotColor;
+
+  const SmartHrCompactMetricChip({
+    super.key,
+    required this.label,
+    required this.value,
+    this.accent = SmartHrTheme.primary,
+    this.dotColor,
+  });
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+    decoration: BoxDecoration(
+      color: const Color(0xFFF5F8FE),
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: const Color(0xFFD8E4F5)),
+    ),
+    child: Row(
+      children: [
+        if (dotColor != null) ...[
+          Icon(Icons.circle, size: 8, color: dotColor),
+          const SizedBox(width: 6),
+        ],
+        Expanded(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF334155),
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w800,
+            color: accent,
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Symmetrical status legend chip for responsive grid rows.
+class SmartHrLegendChip extends StatelessWidget {
+  final String label;
+  final Color color;
+
+  const SmartHrLegendChip({
+    super.key,
+    required this.label,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+    decoration: BoxDecoration(
+      color: const Color(0xFFF5F8FE),
+      borderRadius: BorderRadius.circular(999),
+      border: Border.all(color: const Color(0xFFD8E4F5)),
+    ),
+    child: Row(
+      children: [
+        Icon(Icons.circle, size: 9, color: color),
+        const SizedBox(width: 7),
+        Expanded(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: SmartHrTheme.ink,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Single-row equal-width option selector where all options remain visible
+/// without awkward wrapping onto an orphan second line on phones.
+class SmartHrSegmentOption<T> {
+  final T value;
+  final String label;
+  final IconData? icon;
+  final Color? accent;
+  const SmartHrSegmentOption({
+    required this.value,
+    required this.label,
+    this.icon,
+    this.accent,
+  });
+}
+
+class SmartHrSingleRowSegmentBar<T> extends StatelessWidget {
+  final List<SmartHrSegmentOption<T>> options;
+  final T selected;
+  final ValueChanged<T>? onSelected;
+  final bool enabled;
+
+  const SmartHrSingleRowSegmentBar({
+    super.key,
+    required this.options,
+    required this.selected,
+    required this.onSelected,
+    this.enabled = true,
+  });
+
+  @override
+  Widget build(BuildContext context) => IntrinsicHeight(
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < options.length; i++) ...[
+          if (i > 0) const SizedBox(width: 6),
+          Expanded(
+            child: Builder(
+              builder: (context) {
+                final opt = options[i];
+                final active = opt.value == selected;
+                final accent = opt.accent ?? SmartHrTheme.primary;
+                return Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: enabled && onSelected != null
+                        ? () => onSelected!(opt.value)
+                        : null,
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      constraints: const BoxConstraints(minHeight: 42),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: active
+                            ? accent.withValues(alpha: 0.12)
+                            : const Color(0xFFF6F9FF),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: active ? accent : const Color(0xFFD6E3F5),
+                          width: active ? 1.3 : 1,
+                        ),
+                      ),
+                      child: Center(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (opt.icon != null) ...[
+                                Icon(
+                                  opt.icon,
+                                  size: 15,
+                                  color: active
+                                      ? accent
+                                      : const Color(0xFF475569),
+                                ),
+                                const SizedBox(width: 4),
+                              ] else if (active) ...[
+                                Icon(Icons.check_rounded, size: 15, color: accent),
+                                const SizedBox(width: 4),
+                              ],
+                              Text(
+                                opt.label,
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: active
+                                      ? FontWeight.w700
+                                      : FontWeight.w600,
+                                  color: active
+                                      ? accent
+                                      : SmartHrTheme.ink,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ],
+    ),
+  );
+}
+
+/// Search field + unit filters that give the search bar 100% width on phones
+/// and place dropdowns cleanly side-by-side in 50/50 pairs below it.
+class SmartHrSearchFilterPanel extends StatelessWidget {
+  final Widget search;
+  final List<Widget> filters;
+  final double desktopBreakpoint;
+  final double spacing;
+
+  const SmartHrSearchFilterPanel({
+    super.key,
+    required this.search,
+    required this.filters,
+    this.desktopBreakpoint = 740,
+    this.spacing = 10,
+  });
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) {
+      if (filters.isEmpty) return search;
+      if (bounds.maxWidth.isFinite && bounds.maxWidth >= desktopBreakpoint) {
+        return Row(
+          children: [
+            Expanded(flex: 3, child: search),
+            for (final filter in filters) ...[
+              SizedBox(width: spacing),
+              Expanded(flex: 2, child: filter),
+            ],
+          ],
+        );
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          search,
+          SizedBox(height: spacing),
+          SmartHrResponsiveGrid(
+            mobileColumns: filters.length >= 2 ? 2 : 1,
+            tabletColumns: filters.length >= 2 ? 2 : 1,
+            desktopColumns: filters.length,
+            spacing: spacing,
+            runSpacing: spacing,
+            children: filters,
+          ),
+        ],
+      );
+    },
+  );
+}
+
+/// Single-row Mon–Sun selector that fits all 7 days evenly on mobile screens.
+class SmartHrWeekdayChipRow extends StatelessWidget {
+  final List<String> labels;
+  final Set<int> selectedDays;
+  final void Function(int day, bool selected)? onToggle;
+  final bool enabled;
+
+  const SmartHrWeekdayChipRow({
+    super.key,
+    required this.labels,
+    required this.selectedDays,
+    required this.onToggle,
+    this.enabled = true,
+  });
+
+  @override
+  Widget build(BuildContext context) => IntrinsicHeight(
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < labels.length; i++) ...[
+          if (i > 0) const SizedBox(width: 4),
+          Expanded(
+            child: Builder(
+              builder: (context) {
+                final day = i + 1;
+                final active = selectedDays.contains(day);
+                return Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: enabled && onToggle != null
+                        ? () => onToggle!(day, !active)
+                        : null,
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 36),
+                      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+                      decoration: BoxDecoration(
+                        color: active
+                            ? const Color(0xFFDDEAFF)
+                            : const Color(0xFFF6F9FF),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: active
+                              ? SmartHrTheme.primary
+                              : const Color(0xFFD6E3F5),
+                          width: active ? 1.2 : 1,
+                        ),
+                      ),
+                      child: Center(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            labels[i],
+                            maxLines: 1,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                              color: active ? SmartHrTheme.primary : SmartHrTheme.ink,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ],
+    ),
+  );
 }

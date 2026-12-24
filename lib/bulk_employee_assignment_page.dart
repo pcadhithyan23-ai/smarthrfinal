@@ -129,13 +129,14 @@ class _BulkEmployeeAssignmentPageState
     List<Map<String, dynamic>> units,
   ) =>
       [
-        DropdownMenuItem(value: _keepValue, child: Text(keepLabel)),
-        const DropdownMenuItem(value: '', child: Text('Clear (Not assigned)')),
+        DropdownMenuItem(value: _keepValue, child: Text(keepLabel, maxLines: 1, overflow: TextOverflow.ellipsis)),
+        const DropdownMenuItem(value: '', child: Text('Clear (Not assigned)', maxLines: 1, overflow: TextOverflow.ellipsis)),
         ...units.map(
           (u) => DropdownMenuItem<String>(
             value: u['id'].toString(),
             child: Text(
               u['name']?.toString() ?? '-',
+              maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
           ),
@@ -380,135 +381,131 @@ class _BulkEmployeeAssignmentPageState
                             style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                           ),
                           const SizedBox(height: 12),
-                          Wrap(
+                          SmartHrResponsiveGrid(
+                            mobileColumns: 2,
+                            tabletColumns: 3,
+                            desktopColumns: 5,
                             spacing: 10,
                             runSpacing: 10,
                             children: [
-                              SizedBox(
-                                width: 225,
-                                child: DropdownButtonFormField<String>(
-                                  initialValue: _branchChoice,
-                                  isExpanded: true,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Branch',
-                                    isDense: true,
-                                  ),
-                                  items: _unitItems(
-                                    'Keep existing branch',
-                                    widget.branches,
-                                  ),
-                                  onChanged: _saving
-                                      ? null
-                                      : (v) => setState(
-                                            () => _branchChoice = v ?? _keepValue,
-                                          ),
+                              DropdownButtonFormField<String>(
+                                initialValue: _branchChoice,
+                                isExpanded: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Branch',
+                                  isDense: true,
                                 ),
+                                items: _unitItems(
+                                  'Keep existing branch',
+                                  widget.branches,
+                                ),
+                                onChanged: _saving
+                                    ? null
+                                    : (v) => setState(
+                                          () => _branchChoice = v ?? _keepValue,
+                                        ),
                               ),
-                              SizedBox(
-                                width: 225,
-                                child: DropdownButtonFormField<String>(
-                                  initialValue: _deptChoice,
-                                  isExpanded: true,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Department',
-                                    isDense: true,
-                                  ),
-                                  items: _unitItems(
-                                    'Keep existing department',
-                                    widget.departments,
-                                  ),
-                                  onChanged: _saving
-                                      ? null
-                                      : (v) => setState(
-                                            () => _deptChoice = v ?? _keepValue,
-                                          ),
+                              DropdownButtonFormField<String>(
+                                initialValue: _deptChoice,
+                                isExpanded: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Department',
+                                  isDense: true,
                                 ),
+                                items: _unitItems(
+                                  'Keep existing department',
+                                  widget.departments,
+                                ),
+                                onChanged: _saving
+                                    ? null
+                                    : (v) => setState(
+                                          () => _deptChoice = v ?? _keepValue,
+                                        ),
                               ),
-                              SizedBox(
-                                width: 225,
-                                child: DropdownButtonFormField<String>(
-                                  initialValue: _desigChoice,
-                                  isExpanded: true,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Designation',
-                                    isDense: true,
-                                  ),
-                                  items: _unitItems(
-                                    'Keep existing designation',
-                                    widget.designations,
-                                  ),
-                                  onChanged: _saving
-                                      ? null
-                                      : (v) => setState(
-                                            () => _desigChoice = v ?? _keepValue,
-                                          ),
+                              DropdownButtonFormField<String>(
+                                initialValue: _desigChoice,
+                                isExpanded: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Designation',
+                                  isDense: true,
                                 ),
+                                items: _unitItems(
+                                  'Keep existing designation',
+                                  widget.designations,
+                                ),
+                                onChanged: _saving
+                                    ? null
+                                    : (v) => setState(
+                                          () => _desigChoice = v ?? _keepValue,
+                                        ),
                               ),
-                              SizedBox(
-                                width: 225,
-                                child: DropdownButtonFormField<String>(
-                                  initialValue: _statusChoice,
-                                  isExpanded: true,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Employment status',
-                                    isDense: true,
-                                  ),
-                                  items: const [
-                                    DropdownMenuItem(
-                                      value: _keepValue,
-                                      child: Text('Keep existing status'),
-                                    ),
-                                    DropdownMenuItem(
-                                      value: 'onboarding',
-                                      child: Text('onboarding'),
-                                    ),
-                                    DropdownMenuItem(
-                                      value: 'active',
-                                      child: Text('active'),
-                                    ),
-                                    DropdownMenuItem(
-                                      value: 'on_leave',
-                                      child: Text('on_leave'),
-                                    ),
-                                    DropdownMenuItem(
-                                      value: 'resigned',
-                                      child: Text('resigned'),
-                                    ),
-                                    DropdownMenuItem(
-                                      value: 'terminated',
-                                      child: Text('terminated'),
-                                    ),
-                                  ],
-                                  onChanged: _saving
-                                      ? null
-                                      : (v) => setState(
-                                            () => _statusChoice = v ?? _keepValue,
-                                          ),
+                              DropdownButtonFormField<String>(
+                                initialValue: _statusChoice,
+                                isExpanded: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Employment status',
+                                  isDense: true,
                                 ),
+                                items: const [
+                                  DropdownMenuItem(
+                                    value: _keepValue,
+                                    child: Text('Keep existing status'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'onboarding',
+                                    child: Text('onboarding'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'active',
+                                    child: Text('active'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'on_leave',
+                                    child: Text('on_leave'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'resigned',
+                                    child: Text('resigned'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'terminated',
+                                    child: Text('terminated'),
+                                  ),
+                                ],
+                                onChanged: _saving
+                                    ? null
+                                    : (v) => setState(
+                                          () => _statusChoice = v ?? _keepValue,
+                                        ),
                               ),
                               Row(
-                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  OutlinedButton.icon(
-                                    onPressed: _saving
-                                        ? null
-                                        : () async {
-                                            final picked = await showDatePicker(
-                                              context: context,
-                                              initialDate:
-                                                  _bulkJoiningDate ?? DateTime.now(),
-                                              firstDate: DateTime(1980),
-                                              lastDate: DateTime(2100),
-                                            );
-                                            if (picked != null && mounted) {
-                                              setState(() => _bulkJoiningDate = picked);
-                                            }
-                                          },
-                                    icon: const Icon(Icons.event, size: 18),
-                                    label: Text(
-                                      _bulkJoiningDate == null
-                                          ? 'Joining date: Keep existing'
-                                          : 'Joining: ${_bulkJoiningDate!.toIso8601String().substring(0, 10)}',
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      onPressed: _saving
+                                          ? null
+                                          : () async {
+                                              final picked =
+                                                  await showDatePicker(
+                                                context: context,
+                                                initialDate: _bulkJoiningDate ??
+                                                    DateTime.now(),
+                                                firstDate: DateTime(1980),
+                                                lastDate: DateTime(2100),
+                                              );
+                                              if (picked != null && mounted) {
+                                                setState(
+                                                  () =>
+                                                      _bulkJoiningDate = picked,
+                                                );
+                                              }
+                                            },
+                                      icon: const Icon(Icons.event, size: 18),
+                                      label: Text(
+                                        _bulkJoiningDate == null
+                                            ? 'Joining date: Keep existing'
+                                            : 'Joining: ${_bulkJoiningDate!.toIso8601String().substring(0, 10)}',
+                                      ),
                                     ),
                                   ),
                                   if (_bulkJoiningDate != null)
@@ -526,17 +523,30 @@ class _BulkEmployeeAssignmentPageState
                             ],
                           ),
                           const SizedBox(height: 12),
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: FilledButton.icon(
-                              onPressed: _saving || filtered.isEmpty || !_hasAnyChange
-                                  ? null
-                                  : () => _applyToTarget(filtered),
-                              icon: const Icon(Icons.done_all, size: 18),
-                              label: Text(
-                                'Apply Changes to All Filtered (${filtered.length})',
-                              ),
-                            ),
+                          LayoutBuilder(
+                            builder: (context, bounds) {
+                              final btn = FilledButton.icon(
+                                onPressed: _saving ||
+                                        filtered.isEmpty ||
+                                        !_hasAnyChange
+                                    ? null
+                                    : () => _applyToTarget(filtered),
+                                icon: const Icon(Icons.done_all, size: 18),
+                                label: Text(
+                                  'Apply Changes to All Filtered (${filtered.length})',
+                                ),
+                              );
+                              if (bounds.maxWidth < 520) {
+                                return SizedBox(
+                                  width: double.infinity,
+                                  child: btn,
+                                );
+                              }
+                              return Align(
+                                alignment: Alignment.centerRight,
+                                child: btn,
+                              );
+                            },
                           ),
                         ],
                       ),
@@ -549,129 +559,118 @@ class _BulkEmployeeAssignmentPageState
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Wrap(
-                            spacing: 10,
-                            runSpacing: 10,
-                            children: [
-                              SizedBox(
-                                width: 240,
-                                child: SmartHrKeyboardField(
-                                  controller: _searchController,
-                                  decoration: InputDecoration(
-                                    labelText: 'Search employee name or ID',
-                                    prefixIcon: const Icon(Icons.search),
-                                    suffixIcon: _query.isEmpty
-                                        ? null
-                                        : IconButton(
-                                            icon: const Icon(Icons.clear),
-                                            onPressed: () {
-                                              _searchController.clear();
-                                              setState(() => _query = '');
-                                            },
-                                          ),
-                                  ),
-                                  onChanged: (v) => setState(
-                                    () => _query = v.trim().toLowerCase(),
-                                  ),
-                                ),
+                          SmartHrSearchFilterPanel(
+                            search: SmartHrKeyboardField(
+                              controller: _searchController,
+                              decoration: InputDecoration(
+                                labelText: 'Search employee name or ID',
+                                prefixIcon: const Icon(Icons.search),
+                                suffixIcon: _query.isEmpty
+                                    ? null
+                                    : IconButton(
+                                        icon: const Icon(Icons.clear),
+                                        onPressed: () {
+                                          _searchController.clear();
+                                          setState(() => _query = '');
+                                        },
+                                      ),
                               ),
-                              SizedBox(
-                                width: 195,
-                                child: DropdownButtonFormField<String>(
-                                  initialValue: _filterBranch,
-                                  isExpanded: true,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Filter branch',
-                                    isDense: true,
+                              onChanged: (v) => setState(
+                                () => _query = v.trim().toLowerCase(),
+                              ),
+                            ),
+                            filters: [
+                              DropdownButtonFormField<String>(
+                                initialValue: _filterBranch,
+                                isExpanded: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Filter branch',
+                                  isDense: true,
+                                ),
+                                items: [
+                                  const DropdownMenuItem(
+                                    value: 'all',
+                                    child: Text('All branches', maxLines: 1, overflow: TextOverflow.ellipsis),
                                   ),
-                                  items: [
-                                    const DropdownMenuItem(
-                                      value: 'all',
-                                      child: Text('All branches'),
-                                    ),
-                                    const DropdownMenuItem(
-                                      value: _unassignedFilter,
-                                      child: Text('Not assigned'),
-                                    ),
-                                    ...widget.branches.map(
-                                      (u) => DropdownMenuItem(
-                                        value: u['id'].toString(),
-                                        child: Text(
-                                          u['name']?.toString() ?? '-',
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
+                                  const DropdownMenuItem(
+                                    value: _unassignedFilter,
+                                    child: Text('Not assigned', maxLines: 1, overflow: TextOverflow.ellipsis),
+                                  ),
+                                  ...widget.branches.map(
+                                    (u) => DropdownMenuItem(
+                                      value: u['id'].toString(),
+                                      child: Text(
+                                        u['name']?.toString() ?? '-',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
-                                  ],
-                                  onChanged: (v) => setState(
-                                    () => _filterBranch = v ?? 'all',
                                   ),
+                                ],
+                                onChanged: (v) => setState(
+                                  () => _filterBranch = v ?? 'all',
                                 ),
                               ),
-                              SizedBox(
-                                width: 195,
-                                child: DropdownButtonFormField<String>(
-                                  initialValue: _filterDept,
-                                  isExpanded: true,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Filter dept',
-                                    isDense: true,
+                              DropdownButtonFormField<String>(
+                                initialValue: _filterDept,
+                                isExpanded: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Filter dept',
+                                  isDense: true,
+                                ),
+                                items: [
+                                  const DropdownMenuItem(
+                                    value: 'all',
+                                    child: Text('All departments', maxLines: 1, overflow: TextOverflow.ellipsis),
                                   ),
-                                  items: [
-                                    const DropdownMenuItem(
-                                      value: 'all',
-                                      child: Text('All departments'),
-                                    ),
-                                    const DropdownMenuItem(
-                                      value: _unassignedFilter,
-                                      child: Text('Not assigned'),
-                                    ),
-                                    ...widget.departments.map(
-                                      (u) => DropdownMenuItem(
-                                        value: u['id'].toString(),
-                                        child: Text(
-                                          u['name']?.toString() ?? '-',
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
+                                  const DropdownMenuItem(
+                                    value: _unassignedFilter,
+                                    child: Text('Not assigned', maxLines: 1, overflow: TextOverflow.ellipsis),
+                                  ),
+                                  ...widget.departments.map(
+                                    (u) => DropdownMenuItem(
+                                      value: u['id'].toString(),
+                                      child: Text(
+                                        u['name']?.toString() ?? '-',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
-                                  ],
-                                  onChanged: (v) => setState(
-                                    () => _filterDept = v ?? 'all',
                                   ),
+                                ],
+                                onChanged: (v) => setState(
+                                  () => _filterDept = v ?? 'all',
                                 ),
                               ),
-                              SizedBox(
-                                width: 195,
-                                child: DropdownButtonFormField<String>(
-                                  initialValue: _filterDesig,
-                                  isExpanded: true,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Filter designation',
-                                    isDense: true,
+                              DropdownButtonFormField<String>(
+                                initialValue: _filterDesig,
+                                isExpanded: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Filter designation',
+                                  isDense: true,
+                                ),
+                                items: [
+                                  const DropdownMenuItem(
+                                    value: 'all',
+                                    child: Text('All designations', maxLines: 1, overflow: TextOverflow.ellipsis),
                                   ),
-                                  items: [
-                                    const DropdownMenuItem(
-                                      value: 'all',
-                                      child: Text('All designations'),
-                                    ),
-                                    const DropdownMenuItem(
-                                      value: _unassignedFilter,
-                                      child: Text('Not assigned'),
-                                    ),
-                                    ...widget.designations.map(
-                                      (u) => DropdownMenuItem(
-                                        value: u['id'].toString(),
-                                        child: Text(
-                                          u['name']?.toString() ?? '-',
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
+                                  const DropdownMenuItem(
+                                    value: _unassignedFilter,
+                                    child: Text('Not assigned', maxLines: 1, overflow: TextOverflow.ellipsis),
+                                  ),
+                                  ...widget.designations.map(
+                                    (u) => DropdownMenuItem(
+                                      value: u['id'].toString(),
+                                      child: Text(
+                                        u['name']?.toString() ?? '-',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
-                                  ],
-                                  onChanged: (v) => setState(
-                                    () => _filterDesig = v ?? 'all',
                                   ),
+                                ],
+                                onChanged: (v) => setState(
+                                  () => _filterDesig = v ?? 'all',
                                 ),
                               ),
                             ],

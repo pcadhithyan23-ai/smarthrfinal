@@ -82,7 +82,8 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
       final date = _date(e);
       if (category != 'All' && _category(action) != category) return false;
       if (status != 'All' && _status(e) != status) return false;
-      if (range != null && (date == null || date.isBefore(range!.start) || !date.isBefore(range!.end.add(const Duration(days: 1))))) return false;
+      final endExclusive = DateTime(range!.end.year, range!.end.month, range!.end.day + 1);
+      if (range != null && (date == null || date.isBefore(range!.start) || !date.isBefore(endExclusive))) return false;
       if (q.isNotEmpty && !'${person(e['actor_id'])} ${person(e['target_user_id'])} ${e['actor_id']} ${e['target_user_id']} $action ${e['details']}'.toLowerCase().contains(q)) return false;
       return true;
     }).toList();
@@ -96,6 +97,8 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
           .gte('created_at', DateTime.now().toUtc().subtract(const Duration(days: 30)).toIso8601String())
           .order('created_at', ascending: false).limit(500);
       final loaded = List<Map<String, dynamic>>.from(data);
+      final nextNames = <String, String>{};
+      final nextCodes = <String, String>{};
       final ids = loaded.expand((e) => [e['actor_id'], e['target_user_id']]).whereType<String>().toSet().toList();
       final client = Supabase.instance.client;
       await Future.wait([
@@ -104,15 +107,26 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
             final batch = ids.skip(i).take(50).toList();
             try {
               final rows = await client.from('profiles').select('id,full_name').inFilter('id', batch);
-              for (final r in rows) { names['${r['id']}'] = '${r['full_name'] ?? ''}'; }
+              for (final r in rows) { nextNames['${r['id']}'] = '${r['full_name'] ?? ''}'; }
             } catch (_) { /* Restricted profiles retain ID fallback. */ }
             try {
               final rows = await client.from('employee_records').select('user_id,employee_code').inFilter('user_id', batch);
-              for (final r in rows) { codes['${r['user_id']}'] = '${r['employee_code'] ?? ''}'; }
+              for (final r in rows) { nextCodes['${r['user_id']}'] = '${r['employee_code'] ?? ''}'; }
             } catch (_) { /* Restricted records retain ID fallback. */ }
           }(),
       ]);
-      if (mounted) setState(() { events = loaded; page = 0; });
+      if (mounted) {
+        setState(() {
+          names
+            ..clear()
+            ..addAll(nextNames);
+          codes
+            ..clear()
+            ..addAll(nextCodes);
+          events = loaded;
+          page = 0;
+        });
+      }
     } catch (e) {
       if (mounted) setState(() => error = 'Unable to load audit events. Check your role and connection.\n${smartHrErrorMessage(e)}');
     } finally {
@@ -184,7 +198,7 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
       initialValue: value,
       isExpanded: true,
       decoration: InputDecoration(labelText: label, border: const OutlineInputBorder(), isDense: true),
-      items: options.map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
+      items: options.map((s) => DropdownMenuItem(value: s, child: Text(s, maxLines: 1, overflow: TextOverflow.ellipsis))).toList(),
       onChanged: changed,
     );
   }
@@ -239,14 +253,41 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
             subtitle: 'Track security-sensitive changes and approvals (last 30 days)',
             icon: Icons.policy_outlined,
           ),
-          const SizedBox(height: 6),
-          Wrap(spacing: 8, runSpacing: 6, children: [
-            SmartHrStatusPill('${events.length} total', color: SmartHrTheme.primary),
-            SmartHrStatusPill('${events.where((e) => _status(e) == 'Success').length} success', color: const Color(0xFF16A34A)),
-            SmartHrStatusPill('${events.where((e) => _status(e) == 'Failed').length} failed', color: const Color(0xFFDC2626)),
-            SmartHrStatusPill('${events.where((e) => _status(e) == 'Unknown').length} unknown', color: const Color(0xFF64748B)),
-          ]),
           const SizedBox(height: 8),
+          SmartHrResponsiveGrid(
+            mobileColumns: 2,
+            tabletColumns: 4,
+            desktopColumns: 4,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              SmartHrCompactMetricChip(
+                label: 'Total',
+                value: '${events.length}',
+                accent: SmartHrTheme.primary,
+                dotColor: SmartHrTheme.primary,
+              ),
+              SmartHrCompactMetricChip(
+                label: 'Success',
+                value: '${events.where((e) => _status(e) == 'Success').length}',
+                accent: const Color(0xFF16A34A),
+                dotColor: const Color(0xFF16A34A),
+              ),
+              SmartHrCompactMetricChip(
+                label: 'Failed',
+                value: '${events.where((e) => _status(e) == 'Failed').length}',
+                accent: const Color(0xFFDC2626),
+                dotColor: const Color(0xFFDC2626),
+              ),
+              SmartHrCompactMetricChip(
+                label: 'Unknown',
+                value: '${events.where((e) => _status(e) == 'Unknown').length}',
+                accent: const Color(0xFF64748B),
+                dotColor: const Color(0xFF64748B),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
           Row(children: [
             Expanded(child: SmartHrKeyboardField(controller: searchController, decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Search activity, name or ID', isDense: true, border: OutlineInputBorder()))),
             const SizedBox(width: 8),
@@ -254,15 +295,28 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
           ]),
           if (filtersOpen) ...[
             const SizedBox(height: 8),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              SizedBox(width: 170, child: _filter('Activity', category, categories, (v) => setState(() { category = v ?? 'All'; page = 0; }))),
-              SizedBox(width: 150, child: _filter('Status', status, const ['All', 'Success', 'Failed', 'Unknown'], (v) => setState(() { status = v ?? 'All'; page = 0; }))),
-              OutlinedButton.icon(onPressed: () async {
-                final selected = await showDateRangePicker(context: context, firstDate: DateTime(2020), lastDate: DateTime.now(), initialDateRange: range);
-                if (selected != null && mounted) setState(() { range = selected; page = 0; });
-              }, icon: const Icon(Icons.date_range), label: Text(range == null ? 'Date range' : '${range!.start.toString().substring(0,10)} – ${range!.end.toString().substring(0,10)}')),
-              TextButton(onPressed: () => setState(() { searchController.clear(); category = 'All'; status = 'All'; range = null; page = 0; }), child: const Text('Clear filters')),
-            ]),
+            SmartHrResponsiveGrid(
+              mobileColumns: 2,
+              tabletColumns: 4,
+              desktopColumns: 4,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                _filter('Activity', category, categories, (v) => setState(() { category = v ?? 'All'; page = 0; })),
+                _filter('Status', status, const ['All', 'Success', 'Failed', 'Unknown'], (v) => setState(() { status = v ?? 'All'; page = 0; })),
+                OutlinedButton.icon(onPressed: () async {
+                  final selected = await showDateRangePicker(context: context, firstDate: DateTime(2020), lastDate: DateTime.now(), initialDateRange: range);
+                  if (selected != null && mounted) setState(() { range = selected; page = 0; });
+                }, icon: const Icon(Icons.date_range, size: 18), label: Text(range == null ? 'Date range' : '${range!.start.toString().substring(0,10)} – ${range!.end.toString().substring(0,10)}')),
+                OutlinedButton(
+                  onPressed: () {
+                    searchController.clear();
+                    setState(() { category = 'All'; status = 'All'; range = null; page = 0; });
+                  },
+                  child: const Text('Clear filters'),
+                ),
+              ],
+            ),
           ],
           const SizedBox(height: 8),
           Text('${items.length} matching · Last 30 days · Unknown is not failure', style: Theme.of(context).textTheme.bodySmall),

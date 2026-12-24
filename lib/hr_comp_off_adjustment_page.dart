@@ -30,9 +30,22 @@ class _HrCompOffAdjustmentPageState extends State<HrCompOffAdjustmentPage> {
   Future<void> _loadEmployees() async {
     setState(() { _loading = true; _error = null; });
     try {
-      final data = await _client.from('profiles').select('id,full_name').order('full_name').limit(1000);
+      final list = <Map<String, dynamic>>[];
+      for (var offset = 0; ; offset += 500) {
+        final batch = List<Map<String, dynamic>>.from(
+          await _client
+              .from('profiles')
+              .select('id,full_name')
+              .eq('status', 'active')
+              .order('full_name')
+              .order('id')
+              .range(offset, offset + 499),
+        );
+        list.addAll(batch);
+        if (batch.length < 500) break;
+      }
       if (!mounted) return;
-      _employees = List<Map<String, dynamic>>.from(data);
+      _employees = list;
       final hasSelected = _employeeId != null &&
           _employees.any((e) => e['id'].toString() == _employeeId);
       if (!hasSelected) {
@@ -67,7 +80,7 @@ class _HrCompOffAdjustmentPageState extends State<HrCompOffAdjustmentPage> {
   Future<void> _save() async {
     final id = _employeeId;
     final amount = double.tryParse(_amount.text.trim());
-    if (id == null || amount == null || amount == 0 || amount * 2 != (amount * 2).roundToDouble()) {
+    if (id == null || amount == null || !amount.isFinite || amount == 0 || amount * 2 != (amount * 2).roundToDouble()) {
       setState(() => _error = 'Enter a non-zero adjustment in 0.5-day increments.'); return;
     }
     if (_reason.text.trim().length < 3) { setState(() => _error = 'Reason must contain at least 3 characters.'); return; }
@@ -101,7 +114,7 @@ class _HrCompOffAdjustmentPageState extends State<HrCompOffAdjustmentPage> {
           const SmartHrSectionTitle(title: 'HR Manual Balance Update', icon: Icons.account_balance_wallet_outlined),
           const SizedBox(height: 8),
           DropdownButtonFormField<String>(key: ValueKey('$_employeeId-${_employees.length}'), initialValue: _employees.any((e) => e['id'].toString() == _employeeId) ? _employeeId : null, isExpanded: true, decoration: const InputDecoration(labelText: 'Employee', border: OutlineInputBorder()),
-            items: _employees.map((e) => DropdownMenuItem(value: e['id'].toString(), child: Text((e['full_name']?.toString().trim().isNotEmpty == true) ? e['full_name'].toString() : 'Unnamed employee'))).toList(),
+            items: _employees.map((e) => DropdownMenuItem(value: e['id'].toString(), child: Text((e['full_name']?.toString().trim().isNotEmpty == true) ? e['full_name'].toString() : 'Unnamed employee', maxLines: 1, overflow: TextOverflow.ellipsis))).toList(),
             onChanged: _saving ? null : (v) async { setState(() { _employeeId = v; _balance = null; }); await _loadSelected(); }),
           const SizedBox(height: 12),
           Container(

@@ -49,6 +49,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
     final radiusController = TextEditingController(text: row?['geofence_radius_m']?.toString() ?? '');
     bool active = row?['active'] != false;
     bool saving = false;
+    String? dialogError;
     dynamic savedUnitId = row?['id'];
     await showDialog<void>(context: context, builder: (ctx) => StatefulBuilder(
       builder: (context, update) => AlertDialog(
@@ -60,25 +61,37 @@ class _OrganizationPageState extends State<OrganizationPage> {
               : 'Configure organization unit name and status',
         ),
         content: SmartHrDialogWidth(maxWidth: 450, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          SmartHrKeyboardField(controller: controller, maxLength: 100,
-            decoration: const InputDecoration(labelText: 'Name *', border: OutlineInputBorder())),
+          SmartHrKeyboardField(
+            controller: controller,
+            maxLength: 100,
+            onChanged: (_) { if (dialogError != null) update(() => dialogError = null); },
+            decoration: const InputDecoration(labelText: 'Name *', border: OutlineInputBorder()),
+          ),
           if (editingTable == 'branches') ...[
             const Divider(height: 24),
             const Text('GPS Geofence Settings', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: Color(0xFF10294B))),
             const SizedBox(height: 10),
             Row(children: [
-              Expanded(child: SmartHrKeyboardField(controller: latitudeController, decoration: const InputDecoration(labelText: 'Latitude', hintText: 'e.g. 9.9312', border: OutlineInputBorder()), keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true))),
+              Expanded(child: SmartHrKeyboardField(controller: latitudeController, onChanged: (_) { if (dialogError != null) update(() => dialogError = null); }, decoration: const InputDecoration(labelText: 'Latitude', hintText: 'e.g. 9.9312', border: OutlineInputBorder()), keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true))),
               const SizedBox(width: 10),
-              Expanded(child: SmartHrKeyboardField(controller: longitudeController, decoration: const InputDecoration(labelText: 'Longitude', hintText: 'e.g. 76.2673', border: OutlineInputBorder()), keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true))),
+              Expanded(child: SmartHrKeyboardField(controller: longitudeController, onChanged: (_) { if (dialogError != null) update(() => dialogError = null); }, decoration: const InputDecoration(labelText: 'Longitude', hintText: 'e.g. 76.2673', border: OutlineInputBorder()), keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true))),
             ]),
             const SizedBox(height: 10),
-            SmartHrKeyboardField(controller: radiusController, decoration: const InputDecoration(labelText: 'Geofence Radius (meters)', border: OutlineInputBorder()), keyboardType: TextInputType.number),
+            SmartHrKeyboardField(controller: radiusController, onChanged: (_) { if (dialogError != null) update(() => dialogError = null); }, decoration: const InputDecoration(labelText: 'Geofence Radius (meters)', border: OutlineInputBorder()), keyboardType: TextInputType.number),
             const SizedBox(height: 10),
             const SmartHrDialogNotice(text: 'Leave both coordinates empty to allow employee punches from anywhere. Otherwise set both coordinates and a positive radius.'),
           ],
           const SizedBox(height: 6),
           SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Active'), value: active,
             onChanged: saving ? null : (v) => update(() => active = v)),
+          if (dialogError != null) ...[
+            const SizedBox(height: 10),
+            SmartHrDialogNotice(
+              icon: Icons.error_outline_rounded,
+              accent: Colors.red.shade700,
+              text: dialogError!,
+            ),
+          ],
         ]))),
         actions: [
           OutlinedButton(onPressed: saving ? null : () => Navigator.pop(ctx), child: const Text('Cancel')),
@@ -95,25 +108,23 @@ class _OrganizationPageState extends State<OrganizationPage> {
               if (longitudeText.isNotEmpty) longitude = double.tryParse(longitudeText);
               if (radiusText.isNotEmpty) radius = int.tryParse(radiusText);
               if ((latitudeText.isEmpty) != (longitudeText.isEmpty) ||
-                  (latitudeText.isNotEmpty && (latitude == null || latitude < -90 || latitude > 90)) ||
-                  (longitudeText.isNotEmpty && (longitude == null || longitude < -180 || longitude > 180)) ||
+                  (latitudeText.isNotEmpty && (latitude == null || !latitude.isFinite || latitude < -90 || latitude > 90)) ||
+                  (longitudeText.isNotEmpty && (longitude == null || !longitude.isFinite || longitude < -180 || longitude > 180)) ||
                   (latitudeText.isNotEmpty && (radius == null || radius <= 0)) ||
                   (latitudeText.isEmpty && radiusText.isNotEmpty && (radius == null || radius <= 0))) {
-                ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('Enter valid latitude and longitude together, and a positive radius when GPS is configured.')));
+                update(() => dialogError = 'Enter valid latitude (-90..90) and longitude (-180..180) together, and a positive radius when GPS is configured.');
                 return;
               }
             }
             if (name.isEmpty) {
-              ScaffoldMessenger.of(ctx).showSnackBar(
-                const SnackBar(content: Text('Enter a unit name.')));
+              update(() => dialogError = 'Enter a unit name.');
               return;
             }
             final duplicate = rows.any((unit) =>
               unit['id'] != row?['id'] &&
               '${unit['name'] ?? ''}'.trim().toLowerCase() == name.toLowerCase());
             if (duplicate) {
-              ScaffoldMessenger.of(ctx).showSnackBar(
-                const SnackBar(content: Text('A unit with this name already exists.')));
+              update(() => dialogError = 'A unit with this name already exists.');
               return;
             }
             // Deactivation can affect employee assignment workflows.
@@ -181,10 +192,11 @@ class _OrganizationPageState extends State<OrganizationPage> {
               await refresh();
             } catch (e) {
               if (ctx.mounted) {
-                ScaffoldMessenger.of(ctx).showSnackBar(
-                SnackBar(content: Text('Save failed: ${smartHrErrorMessage(e)}')));
+                update(() {
+                  saving = false;
+                  dialogError = 'Save failed: ${smartHrErrorMessage(e)}';
+                });
               }
-              if (ctx.mounted) update(() => saving = false);
             }
           }, child: Text(saving ? 'Saving...' : 'Save')),
         ],
@@ -198,109 +210,143 @@ class _OrganizationPageState extends State<OrganizationPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Organization Management')),
-    body: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      SmartHrReveal(delayMs: 70, child: const SmartHrSectionHeader(title: 'Organization', subtitle: 'Manage branches, departments and designations', icon: Icons.account_tree_outlined)),
-      const SizedBox(height: 12),
-      Wrap(spacing: 8, runSpacing: 8, children: tables.keys.map((name) => ChoiceChip(
-        label: Text(name), selected: section == name, onSelected: (_) {
-          setState(() { section = name; rows = []; search = ''; statusFilter = 'All'; sortOrder = 'Name A–Z'; loading = true; }); refresh();
-        })).toList()),
-      const SizedBox(height: 12),
-      SmartHrKeyboardField(
-        decoration: const InputDecoration(
-          prefixIcon: Icon(Icons.search),
-          labelText: 'Search organization units',
-          border: OutlineInputBorder(),
-        ),
-        onChanged: (value) => setState(() => search = value.trim().toLowerCase()),
+  Widget build(BuildContext context) {
+    final visible = rows.where((row) =>
+      (statusFilter == 'All' || (statusFilter == 'Active' ? row['active'] != false : row['active'] == false)) &&
+      (search.isEmpty || '${row['name'] ?? ''}'.toLowerCase().contains(search))
+    ).toList();
+    visible.sort((a, b) {
+      final aName = '${a['name'] ?? ''}'.toLowerCase();
+      final bName = '${b['name'] ?? ''}'.toLowerCase();
+      final nameComparison = aName.compareTo(bName);
+      switch (sortOrder) {
+        case 'Name Z–A': return -nameComparison;
+        case 'Active first':
+          final activeComparison = (a['active'] == false ? 1 : 0)
+              .compareTo(b['active'] == false ? 1 : 0);
+          return activeComparison != 0 ? activeComparison : nameComparison;
+        case 'Inactive first':
+          final inactiveComparison = (a['active'] == false ? 0 : 1)
+              .compareTo(b['active'] == false ? 0 : 1);
+          return inactiveComparison != 0 ? inactiveComparison : nameComparison;
+        default: return nameComparison;
+      }
+    });
+    return Scaffold(
+      appBar: AppBar(title: const Text('Organization Management')),
+      body: CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SmartHrReveal(delayMs: 70, child: const SmartHrSectionHeader(title: 'Organization', subtitle: 'Manage branches, departments and designations', icon: Icons.account_tree_outlined)),
+                  const SizedBox(height: 12),
+                  SmartHrSingleRowSegmentBar<String>(
+                    selected: section,
+                    onSelected: (name) {
+                      setState(() { section = name; rows = []; search = ''; statusFilter = 'All'; sortOrder = 'Name A–Z'; loading = true; }); refresh();
+                    },
+                    options: [
+                      for (final name in tables.keys)
+                        SmartHrSegmentOption(value: name, label: name),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  SmartHrKeyboardField(
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.search),
+                      labelText: 'Search organization units',
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (value) => setState(() => search = value.trim().toLowerCase()),
+                  ),
+                  const SizedBox(height: 10),
+                  SmartHrSingleRowSegmentBar<String>(
+                    selected: statusFilter,
+                    onSelected: (status) => setState(() => statusFilter = status),
+                    options: const [
+                      SmartHrSegmentOption(value: 'All', label: 'All'),
+                      SmartHrSegmentOption(value: 'Active', label: 'Active'),
+                      SmartHrSegmentOption(value: 'Inactive', label: 'Inactive'),
+                    ],
+                  ),
+                  Row(children: [
+                    const Icon(Icons.sort, size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(child: DropdownButton<String>(
+                      isExpanded: true,
+                      value: sortOrder,
+                      items: ['Name A–Z', 'Name Z–A', 'Active first', 'Inactive first']
+                          .map((value) => DropdownMenuItem(value: value, child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis)))
+                          .toList(),
+                      onChanged: (value) { if (value != null) setState(() => sortOrder = value); },
+                    )),
+                  ]),
+                  Row(children: [
+                    Expanded(child: Text(
+                      '$section (${rows.where((unit) => unit['active'] != false).length} active / ${rows.length} total)',
+                      style: Theme.of(context).textTheme.titleMedium)),
+                    IconButton(tooltip: 'Refresh organization units', onPressed: loading ? null : refresh, icon: const Icon(Icons.refresh)),
+                    FilledButton.icon(onPressed: () => edit(), icon: const Icon(Icons.add), label: const Text('Add')),
+                  ]),
+                  if (error != null) Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: SelectableText(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (loading)
+            const SliverPadding(
+              padding: EdgeInsets.symmetric(horizontal: 16),
+              sliver: SliverToBoxAdapter(child: SmartHrSkeletonLoader.page(rows: 5, withMetrics: false)),
+            )
+          else if (visible.isEmpty)
+            const SliverPadding(
+              padding: EdgeInsets.symmetric(horizontal: 16, vertical: 32),
+              sliver: SliverToBoxAdapter(
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.search_off, size: 36),
+                  SizedBox(height: 8),
+                  Text('No matching organization units'),
+                ]),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+              sliver: SliverList.builder(
+                itemCount: visible.length,
+                itemBuilder: (context, i) {
+                  final row = visible[i];
+                  return Card(child: ListTile(
+                    dense: true, leading: CircleAvatar(radius: 18, backgroundColor: const Color(0xFFE3EDFF), child: Icon(section == 'Branches' ? Icons.business_outlined : Icons.account_tree_outlined, size: 19, color: const Color(0xFF0756B8))),
+                    title: Text('${row['name']}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                    subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                      Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(row['active'] == false ? Icons.pause_circle_outline : Icons.check_circle_outline,
+                          size: 16, color: row['active'] == false ? Colors.orange : Colors.green),
+                        const SizedBox(width: 6),
+                        Text(row['active'] == false ? 'Inactive' : 'Active'),
+                      ]),
+                      if (section == 'Branches') Text(
+                        row['latitude'] != null && row['longitude'] != null
+                            ? 'GPS geofence: ${row['geofence_radius_m'] ?? 'Radius not set'} m'
+                            : 'GPS geofence not configured',
+                        style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                    ]),
+                    trailing: const Tooltip(message: 'Open and edit organization unit', child: Icon(Icons.edit_outlined)),
+                    onTap: () => edit(row),
+                  ));
+                },
+              ),
+            ),
+        ],
       ),
-      const SizedBox(height: 8),
-      Wrap(spacing: 8, runSpacing: 8, children: ['All', 'Active', 'Inactive'].map((status) =>
-        ChoiceChip(
-          label: Text(status),
-          selected: statusFilter == status,
-          onSelected: (_) => setState(() => statusFilter = status),
-        ),
-      ).toList()),
-      Row(children: [
-        const Icon(Icons.sort, size: 20),
-        const SizedBox(width: 8),
-        Expanded(child: DropdownButton<String>(
-          isExpanded: true,
-          value: sortOrder,
-          items: ['Name A–Z', 'Name Z–A', 'Active first', 'Inactive first']
-              .map((value) => DropdownMenuItem(value: value, child: Text(value)))
-              .toList(),
-          onChanged: (value) { if (value != null) setState(() => sortOrder = value); },
-        )),
-      ]),
-      Row(children: [
-        Expanded(child: Text(
-          '$section (${rows.where((unit) => unit['active'] != false).length} active / ${rows.length} total)',
-          style: Theme.of(context).textTheme.titleMedium)),
-        IconButton(tooltip: 'Refresh organization units', onPressed: loading ? null : refresh, icon: const Icon(Icons.refresh)),
-        FilledButton.icon(onPressed: () => edit(), icon: const Icon(Icons.add), label: const Text('Add')),
-      ]),
-      if (error != null) Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: SelectableText(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-      ),
-      Expanded(child: loading ? const SmartHrSkeletonLoader.page(rows: 5, withMetrics: false) :
-        Builder(builder: (context) {
-          final visible = rows.where((row) =>
-            (statusFilter == 'All' || (statusFilter == 'Active' ? row['active'] != false : row['active'] == false)) &&
-            (search.isEmpty || '${row['name'] ?? ''}'.toLowerCase().contains(search))
-          ).toList();
-          visible.sort((a, b) {
-            final aName = '${a['name'] ?? ''}'.toLowerCase();
-            final bName = '${b['name'] ?? ''}'.toLowerCase();
-            final nameComparison = aName.compareTo(bName);
-            switch (sortOrder) {
-              case 'Name Z–A': return -nameComparison;
-              case 'Active first':
-                final activeComparison = (a['active'] == false ? 1 : 0)
-                    .compareTo(b['active'] == false ? 1 : 0);
-                return activeComparison != 0 ? activeComparison : nameComparison;
-              case 'Inactive first':
-                final inactiveComparison = (a['active'] == false ? 0 : 1)
-                    .compareTo(b['active'] == false ? 0 : 1);
-                return inactiveComparison != 0 ? inactiveComparison : nameComparison;
-              default: return nameComparison;
-            }
-          });
-          if (visible.isEmpty) {
-            return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-              const Icon(Icons.search_off, size: 36),
-              const SizedBox(height: 8),
-              const Text('No matching organization units'),
-            ]));
-          }
-          return ListView.builder(itemCount: visible.length, itemBuilder: (context, i) {
-          final row = visible[i];
-          return Card(child: ListTile(
-            dense: true, leading: CircleAvatar(radius: 18, backgroundColor: const Color(0xFFE3EDFF), child: Icon(section == 'Branches' ? Icons.business_outlined : Icons.account_tree_outlined, size: 19, color: const Color(0xFF0756B8))),
-            title: Text('${row['name']}', style: const TextStyle(fontWeight: FontWeight.w700)),
-            subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-              Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(row['active'] == false ? Icons.pause_circle_outline : Icons.check_circle_outline,
-                  size: 16, color: row['active'] == false ? Colors.orange : Colors.green),
-                const SizedBox(width: 6),
-                Text(row['active'] == false ? 'Inactive' : 'Active'),
-              ]),
-              if (section == 'Branches') Text(
-                row['latitude'] != null && row['longitude'] != null
-                    ? 'GPS geofence: ${row['geofence_radius_m'] ?? 'Radius not set'} m'
-                    : 'GPS geofence not configured',
-                style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
-            ]),
-            trailing: const Tooltip(message: 'Open and edit organization unit', child: Icon(Icons.edit_outlined)),
-            onTap: () => edit(row),
-          ));
-        });
-        }),
-      ),
-    ])),
-  );
+    );
+  }
 }

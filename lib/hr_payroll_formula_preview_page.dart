@@ -247,12 +247,34 @@ class _HrPayrollFormulaPreviewPageState extends State<HrPayrollFormulaPreviewPag
         const SizedBox(height: 8),
         Text('Exception summary (all loaded employees)',
           style: Theme.of(context).textTheme.titleMedium),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final category in ['Missing/invalid data', 'Gross mismatch',
-              'Net mismatch', 'Negative amount'])
-            Chip(label: Text('$category: ${rows.where((r) => reviewCategories(r).contains(category)).length}')),
-          Chip(label: Text('No arithmetic flags: ${rows.where((r) => reviewCategories(r).isEmpty).length}')),
-        ]),
+        const SizedBox(height: 8),
+        SmartHrResponsiveGrid(
+          mobileColumns: 2,
+          tabletColumns: 3,
+          desktopColumns: 5,
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final category in const [
+              ('Missing/invalid data', Color(0xFFB45309)),
+              ('Gross mismatch', Color(0xFFDC2626)),
+              ('Net mismatch', Color(0xFFDC2626)),
+              ('Negative amount', Color(0xFF7C3AED)),
+            ])
+              SmartHrCompactMetricChip(
+                label: category.$1,
+                value: '${rows.where((r) => reviewCategories(r).contains(category.$1)).length}',
+                accent: category.$2,
+                dotColor: category.$2,
+              ),
+            SmartHrCompactMetricChip(
+              label: 'No arithmetic flags',
+              value: '${rows.where((r) => reviewCategories(r).isEmpty).length}',
+              accent: const Color(0xFF047857),
+              dotColor: const Color(0xFF059669),
+            ),
+          ],
+        ),
         const SizedBox(height: 12),
         DropdownButtonFormField<String>(
           isExpanded: true, initialValue: selectedEmployee,
@@ -271,20 +293,63 @@ class _HrPayrollFormulaPreviewPageState extends State<HrPayrollFormulaPreviewPag
         const SizedBox(height: 8),
         Text('Visible employees: ${rows.where(matchesFilter).length} / ${rows.length}'),
       ],
-      if (!busy && error == null && rows.isNotEmpty)
-        Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          Text('Review flags: ${rows.where((r) => reviewCategories(r).isNotEmpty).length}'),
-          OutlinedButton.icon(onPressed: copyReviewCsv, icon: const Icon(Icons.copy),
-            label: const Text('Copy review CSV')),
-          ChoiceChip(label: const Text('All'), selected: filter == 'All',
-            onSelected: (_) => setState(() => filter = 'All')),
-          ChoiceChip(label: const Text('Review only'), selected: filter == 'Review',
-            onSelected: (_) => setState(() => filter = 'Review')),
-          for (final category in ['Missing/invalid data', 'Gross mismatch',
-              'Net mismatch', 'Negative amount'])
-            ChoiceChip(label: Text(category), selected: filter == category,
-              onSelected: (_) => setState(() => filter = category)),
-        ]),
+      if (!busy && error == null && rows.isNotEmpty) ...[
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Review flags: ${rows.where((r) => reviewCategories(r).isNotEmpty).length}',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+            OutlinedButton.icon(
+              onPressed: copyReviewCsv,
+              icon: const Icon(Icons.copy, size: 18),
+              label: const Text('Copy review CSV'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        SmartHrResponsiveGrid(
+          mobileColumns: 2,
+          tabletColumns: 3,
+          desktopColumns: 6,
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final option in const [
+              ('All', 'All'),
+              ('Review', 'Review only'),
+              ('Missing/invalid data', 'Missing/invalid data'),
+              ('Gross mismatch', 'Gross mismatch'),
+              ('Net mismatch', 'Net mismatch'),
+              ('Negative amount', 'Negative amount'),
+            ])
+              OutlinedButton(
+                onPressed: () => setState(() => filter = option.$1),
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: filter == option.$1
+                      ? SmartHrTheme.primary.withValues(alpha: 0.12)
+                      : const Color(0xFFF6F9FF),
+                  foregroundColor: filter == option.$1
+                      ? SmartHrTheme.primary
+                      : SmartHrTheme.ink,
+                  side: BorderSide(
+                    color: filter == option.$1
+                        ? SmartHrTheme.primary
+                        : const Color(0xFFD6E3F5),
+                  ),
+                ),
+                child: Text(
+                  option.$2,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+      ],
       if (!busy && error == null && rows.isEmpty)
         const Padding(padding: EdgeInsets.all(16),
           child: Text('No payroll items for this month. Generate a payroll run '

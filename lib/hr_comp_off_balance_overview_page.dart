@@ -80,22 +80,29 @@ class _HrCompOffBalanceOverviewPageState extends State<HrCompOffBalanceOverviewP
             ]),
           ),
           const SizedBox(height: 14),
-          Wrap(spacing: 10, runSpacing: 10, children: [
-            FilledButton.icon(
-              onPressed: () => Navigator.push(context, MaterialPageRoute(
-                builder: (_) => const HrCompOffAdjustmentPage(),
-              )).then((_) { if (mounted) load(); }),
-              icon: const Icon(Icons.tune_rounded),
-              label: const Text('Adjust Comp Off balance'),
-            ),
-            OutlinedButton.icon(
-              onPressed: () => Navigator.push(context, MaterialPageRoute(
-                builder: (_) => const HrCompOffHistoryPage(),
-              )).then((_) { if (mounted) load(); }),
-              icon: const Icon(Icons.history_rounded),
-              label: const Text('History & reports'),
-            ),
-          ]),
+          SmartHrResponsiveGrid(
+            mobileColumns: 2,
+            tabletColumns: 2,
+            desktopColumns: 2,
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              FilledButton.icon(
+                onPressed: () => Navigator.push(context, MaterialPageRoute(
+                  builder: (_) => const HrCompOffAdjustmentPage(),
+                )).then((_) { if (mounted) load(); }),
+                icon: const Icon(Icons.tune_rounded, size: 18),
+                label: const Text('Adjust balance', maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.push(context, MaterialPageRoute(
+                  builder: (_) => const HrCompOffHistoryPage(),
+                )).then((_) { if (mounted) load(); }),
+                icon: const Icon(Icons.history_rounded, size: 18),
+                label: const Text('History & reports', maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
+            ],
+          ),
           const SizedBox(height: 14),
           TextField(
             controller: searchController,
@@ -148,11 +155,18 @@ class _HrCompOffBalanceOverviewPageState extends State<HrCompOffBalanceOverviewP
                       color: const Color(0xFFF6F9FF),
                       borderRadius: BorderRadius.circular(12),
                     ),
-                    child: Wrap(spacing: 22, runSpacing: 8, children: [
-                      _detail('Credits', amount(r, 'total_credits')),
-                      _detail('Used', amount(r, 'total_used')),
-                      _detail('Adjustments', amount(r, 'manual_adjustments'), signed: true),
-                    ]),
+                    child: SmartHrResponsiveGrid(
+                      mobileColumns: 3,
+                      tabletColumns: 3,
+                      desktopColumns: 3,
+                      spacing: 10,
+                      runSpacing: 8,
+                      children: [
+                        _detail('Credits', amount(r, 'total_credits')),
+                        _detail('Used', amount(r, 'total_used')),
+                        _detail('Adjustments', amount(r, 'manual_adjustments'), signed: true),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 8),
                   const Text('Tap to view employee ledger', style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),

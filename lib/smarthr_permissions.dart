@@ -163,7 +163,6 @@ const List<String> _managerPresetModules = [
   'OT',
   'Timesheets',
   'Holidays',
-  'Reports',
   'Announcements & Events',
 ];
 

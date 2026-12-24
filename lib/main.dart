@@ -65,11 +65,10 @@ Future<void> _setPendingRecovery(bool active) async {
   } catch (_) {}
 }
 
-Future<bool> _consumeFreshPendingRecovery() async {
+Future<bool> _hasFreshPendingRecovery() async {
   try {
     final prefs = await SharedPreferences.getInstance();
     final ts = prefs.getInt(_kPendingRecoveryPref);
-    await prefs.remove(_kPendingRecoveryPref);
     if (ts == null) return false;
     final ageMs = DateTime.now().millisecondsSinceEpoch - ts;
     return ageMs >= 0 && ageMs <= const Duration(minutes: 60).inMilliseconds;
@@ -136,7 +135,7 @@ class _SmartHrStartupState extends State<SmartHrStartup> {
       } catch (_) {}
     }
 
-    final pendingRecoveryBeforeInit = await _consumeFreshPendingRecovery();
+    final pendingRecoveryBeforeInit = await _hasFreshPendingRecovery();
 
     if (kIsWeb) {
       try {
@@ -175,6 +174,7 @@ class _SmartHrStartupState extends State<SmartHrStartup> {
           _passwordRecoveryMode.value = true;
           _smarthrNavigatorKey.currentState?.popUntil((r) => r.isFirst);
         }
+        unawaited(_setPendingRecovery(false));
       }),
       Future<void>.delayed(const Duration(milliseconds: 1600)),
     ]);
@@ -182,6 +182,7 @@ class _SmartHrStartupState extends State<SmartHrStartup> {
       push.loadLibrary().then((_) => push.SmartHrPush.start(
         key: _smarthrMessengerKey,
         navigatorKey: _smarthrNavigatorKey,
+        isRecoveryActive: () => _passwordRecoveryMode.value,
       )).catchError((_) {}),
     );
   }
@@ -605,6 +606,19 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   Future<void> signIn() async {
+    final targetEmail = email.text.trim();
+    if (targetEmail.isEmpty) {
+      setState(() => error = 'Enter your work email address.');
+      return;
+    }
+    if (!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]{2,}$').hasMatch(targetEmail)) {
+      setState(() => error = 'Please enter a valid work email address (for example, name@company.com).');
+      return;
+    }
+    if (password.text.isEmpty) {
+      setState(() => error = 'Enter your password.');
+      return;
+    }
     setState(() {
       busy = true;
       error = null;
@@ -612,12 +626,14 @@ class _LoginPageState extends State<LoginPage> {
     try {
       await _setPendingRecovery(false);
       await Supabase.instance.client.auth.signInWithPassword(
-          email: email.text.trim(), password: password.text);
+          email: targetEmail, password: password.text);
       TextInput.finishAutofillContext();
     } catch (e) {
       if (mounted) {
-        setState(() =>
-            error = e is AuthException ? smartHrErrorMessage(e) : 'Unable to sign in.');
+        setState(() => error = smartHrErrorMessageOr(
+          e,
+          'Unable to sign in. Check your email and password and try again.',
+        ));
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -675,11 +691,15 @@ class _LoginPageState extends State<LoginPage> {
       SizedBox(height: 48, child: FilledButton.icon(onPressed: busy ? null : signIn,
         icon: const Icon(Icons.login_rounded), label: Text(busy ? 'Signing in...' : 'Sign in'))),
       const SizedBox(height: 14),
-      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-        const Text('New employee?', style: TextStyle(color: Color(0xFF64748B))),
-        TextButton(onPressed: busy ? null : () => Navigator.push(context,
-          MaterialPageRoute(builder: (_) => const RegisterPage())), child: const Text('Create account')),
-      ]),
+      Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          const Text('New employee?', style: TextStyle(color: Color(0xFF64748B))),
+          TextButton(onPressed: busy ? null : () => Navigator.push(context,
+            MaterialPageRoute(builder: (_) => const RegisterPage())), child: const Text('Create account')),
+        ],
+      ),
     ],
   );
 }
@@ -700,6 +720,7 @@ class _RegisterPageState extends State<RegisterPage> {
   bool hideConfirm = true;
   String? message;
   bool success = false;
+  bool alreadyRegistered = false;
 
   @override
   void dispose() {
@@ -710,19 +731,55 @@ class _RegisterPageState extends State<RegisterPage> {
   Future<void> register() async {
     final n = name.text.trim();
     final e = email.text.trim();
-    if (n.isEmpty || !e.contains('@') || password.text.length < 8 ||
-        password.text != confirm.text) {
-      setState(() { success = false; message =
-          'Enter your name, valid email, matching passwords (at least 8 characters).'; });
+    if (n.isEmpty) {
+      setState(() { success = false; alreadyRegistered = false; message = 'Enter your full name.'; });
       return;
     }
-    setState(() { busy = true; message = null; });
+    if (!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]{2,}$').hasMatch(e)) {
+      setState(() {
+        success = false;
+        alreadyRegistered = false;
+        message = 'Please enter a valid work email address (for example, name@company.com).';
+      });
+      return;
+    }
+    if (password.text.length < 8) {
+      setState(() {
+        success = false;
+        alreadyRegistered = false;
+        message = 'Password must be at least 8 characters.';
+      });
+      return;
+    }
+    if (password.text != confirm.text) {
+      setState(() {
+        success = false;
+        alreadyRegistered = false;
+        message = 'Passwords do not match.';
+      });
+      return;
+    }
+    setState(() { busy = true; message = null; alreadyRegistered = false; });
     try {
       final result = await Supabase.instance.client.auth.signUp(
         email: e, password: password.text,
         data: {'full_name': n},
       );
-      if (result.user == null) throw const AuthException('Registration was not completed.');
+      final user = result.user;
+      if (user == null) throw const AuthException('Registration was not completed.');
+      // Supabase hides duplicate sign-ups by returning a user with empty identities.
+      final identities = user.identities;
+      if (identities == null || identities.isEmpty) {
+        if (mounted) {
+          setState(() {
+            success = false;
+            alreadyRegistered = true;
+            message =
+                'An account with this email ($e) already exists. Please sign in instead, or use Forgot password if you need to reset your password.';
+          });
+        }
+        return;
+      }
       TextInput.finishAutofillContext();
       // Never grant a role or active status from the client.
       // Database trigger must create a pending employee profile.
@@ -732,13 +789,37 @@ class _RegisterPageState extends State<RegisterPage> {
       if (mounted) {
         setState(() {
         success = true;
+        alreadyRegistered = false;
         message = 'Registration submitted. Verify your email if requested, then wait for administrator approval.';
       });
       }
     } on AuthException catch (e) {
-      if (mounted) setState(() { success = false; message = smartHrErrorMessage(e); });
-    } catch (_) {
-      if (mounted) setState(() { success = false; message = 'Unable to create your account. Please try again.'; });
+      final raw = e.toString().toLowerCase();
+      final isDuplicate = raw.contains('already registered') ||
+          raw.contains('already been registered') ||
+          raw.contains('user_already_exists') ||
+          raw.contains('email_exists') ||
+          raw.contains('already exists');
+      if (mounted) {
+        setState(() {
+          success = false;
+          alreadyRegistered = isDuplicate;
+          message = isDuplicate
+              ? 'An account already exists with this email. Please sign in instead, or use Forgot password to reset it.'
+              : smartHrErrorMessageOr(e, 'Unable to create your account. Please try again.');
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          success = false;
+          alreadyRegistered = false;
+          message = smartHrErrorMessageOr(
+            e,
+            'Unable to create your account right now. Check your connection and try again.',
+          );
+        });
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -790,7 +871,20 @@ class _RegisterPageState extends State<RegisterPage> {
         ),
       ),
       if (message != null) Padding(padding: const EdgeInsets.symmetric(vertical: 12),
-        child: Text(message!, style: TextStyle(color: success ? const Color(0xFF14803C) : Theme.of(context).colorScheme.error))),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(message!, style: TextStyle(color: success ? const Color(0xFF14803C) : Theme.of(context).colorScheme.error)),
+            if (alreadyRegistered) ...[
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.login_rounded, size: 18),
+                label: const Text('Go to Sign in'),
+              ),
+            ],
+          ],
+        )),
       const SizedBox(height: 20),
       SizedBox(height: 48, child: FilledButton.icon(onPressed: busy || success ? null : register,
         icon: const Icon(Icons.person_add_alt_1_rounded),
@@ -822,10 +916,17 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
     super.dispose();
   }
 
+  static final RegExp _emailPattern =
+      RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]{2,}$');
+
   Future<void> sendReset() async {
     final target = email.text.trim();
-    if (!target.contains('@')) {
-      setState(() { isError = true; message = 'Enter a valid email address.'; });
+    if (!_emailPattern.hasMatch(target)) {
+      setState(() {
+        isError = true;
+        message =
+            'Please enter a valid work email address (for example, name@company.com).';
+      });
       return;
     }
     setState(() { busy = true; message = null; isError = false; });
@@ -845,19 +946,51 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
           showOtpEntry = true;
           isError = false;
           message =
-              'Reset code sent to $target. Check your inbox or spam folder and enter the 6–8 digit code below.';
+              'If an active account exists for $target, a reset code has been sent. Check your inbox or spam folder and enter the 6–8 digit code below.';
         });
       }
     } on AuthException catch (e) {
-      var friendly = smartHrErrorMessage(e);
-      if (friendly.startsWith('Something went wrong')) {
-        final code = (e.statusCode ?? '').trim();
+      final raw = e.toString().toLowerCase();
+      String friendly;
+      if (raw.contains('over_email_send_rate_limit') ||
+          raw.contains('rate limit') ||
+          raw.contains('only request this after') ||
+          raw.contains('once every') ||
+          raw.contains('too many requests') ||
+          raw.contains('429')) {
+        friendly = 'Too many requests. Please wait 60 seconds and try again.';
+      } else if (raw.contains('email_address_invalid') ||
+          raw.contains('unable to validate email') ||
+          raw.contains('invalid email') ||
+          raw.contains('validation_failed')) {
         friendly =
-            'Email reset request failed${code.isNotEmpty ? ' (HTTP $code)' : ''}. Check Supabase Custom SMTP settings and Auth Logs.';
+            'Please enter a valid work email address (for example, name@company.com).';
+      } else if (raw.contains('user_not_found') ||
+          raw.contains('user not found')) {
+        friendly =
+            'No account found with this work email. Please check the spelling or contact your HR administrator.';
+      } else if (raw.contains('socketexception') ||
+          raw.contains('failed host lookup') ||
+          raw.contains('network') ||
+          raw.contains('xmlhttprequest') ||
+          raw.contains('timeout') ||
+          raw.contains('timed out')) {
+        friendly = smartHrErrorMessage(e);
+      } else {
+        friendly =
+            'Unable to send a reset code to this email. Check that your work email address is correct or contact your HR administrator.';
       }
       if (mounted) setState(() { isError = true; message = friendly; });
-    } catch (_) {
-      if (mounted) setState(() { isError = true; message = 'Could not send reset email. Try again.'; });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          isError = true;
+          message = smartHrErrorMessageOr(
+            e,
+            'Unable to send a reset code right now. Please check your work email and try again.',
+          );
+        });
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -866,10 +999,18 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
   Future<void> verifyRecoveryCode() async {
     final target = email.text.trim();
     final code = recoveryCode.text.replaceAll(RegExp(r'[\s-]+'), '');
-    if (!target.contains('@') || !RegExp(r'^\d{6,10}$').hasMatch(code)) {
+    if (!_emailPattern.hasMatch(target)) {
       setState(() {
         isError = true;
-        message = 'Enter your email and the 6–8 digit reset code from your email.';
+        message =
+            'Please enter a valid work email address (for example, name@company.com).';
+      });
+      return;
+    }
+    if (!RegExp(r'^\d{6,10}$').hasMatch(code)) {
+      setState(() {
+        isError = true;
+        message = 'Enter the 6–8 digit reset code sent to your email.';
       });
       return;
     }
@@ -891,20 +1032,24 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
       var friendly = smartHrErrorMessage(e);
       final raw = e.toString().toLowerCase();
       if (friendly.startsWith('Something went wrong') ||
+          friendly.startsWith('The server could not complete') ||
           friendly.startsWith('You do not have permission') ||
           raw.contains('403') ||
           raw.contains('otp') ||
           raw.contains('token')) {
         friendly =
-            'Invalid, already used, or expired reset code. Request a fresh code and enter the newest code without clicking any email link.';
+            'Invalid email or reset code, or the code has expired. Check your email address and enter the latest code without clicking any email link.';
       }
       if (mounted) setState(() { isError = true; message = friendly; });
-    } catch (_) {
+    } catch (e) {
       _passwordRecoveryMode.value = false;
       if (mounted) {
         setState(() {
           isError = true;
-          message = 'Invalid or expired reset code. Request a new code and try again.';
+          message = smartHrErrorMessageOr(
+            e,
+            'Invalid email or reset code, or the code has expired. Request a new code and try again.',
+          );
         });
       }
     } finally {
@@ -915,7 +1060,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
   @override
   Widget build(BuildContext context) => SmartHrAuthShell(
     title: 'Reset your password',
-    subtitle: 'Reset using an email verification code (works on mobile & web)',
+    subtitle: 'Reset using an email verification code',
     children: [
       TextField(controller: email, keyboardType: TextInputType.emailAddress,
         textInputAction: showOtpEntry ? TextInputAction.next : TextInputAction.done,
@@ -1013,9 +1158,9 @@ class _ResetPasswordPageState extends State<ResetPasswordPage> {
         const SnackBar(content: Text('Password updated successfully.')),
       );
     } on AuthException catch (e) {
-      if (mounted) setState(() => error = smartHrErrorMessage(e));
-    } catch (_) {
-      if (mounted) setState(() => error = 'Unable to reset password. Request a new reset link and try again.');
+      if (mounted) setState(() => error = smartHrErrorMessageOr(e, 'Unable to reset password. Request a new reset code and try again.'));
+    } catch (e) {
+      if (mounted) setState(() => error = smartHrErrorMessageOr(e, 'Unable to reset password. Request a new reset code and try again.'));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -1023,10 +1168,10 @@ class _ResetPasswordPageState extends State<ResetPasswordPage> {
 
   Future<void> _cancelRecovery() async {
     await _setPendingRecovery(false);
-    _passwordRecoveryMode.value = false;
     try {
-      await Supabase.instance.client.auth.signOut();
+      await Supabase.instance.client.auth.signOut(scope: SignOutScope.local);
     } catch (_) {}
+    _passwordRecoveryMode.value = false;
   }
 
   @override
@@ -1419,9 +1564,9 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
         clockedInNow = activeOpenSessions?.length;
         pendingAccounts = pending;
       });
-    } catch (_) {
+    } catch (e) {
       if (mounted && seq == _statsSeq) {
-        setState(() { statsError = 'Unable to load some dashboard details. Please refresh.'; });
+        setState(() { statsError = smartHrErrorMessageOr(e, 'Unable to load some dashboard details. Please refresh.'); });
       }
     } finally {
       if (mounted && seq == _statsSeq) setState(() { statsLoading = false; });
@@ -1453,6 +1598,8 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
   Future<List<Map<String, dynamic>>> _fetchActiveAnnouncements(
     SupabaseClient client,
   ) async {
+    final nowUtc = DateTime.now().toUtc();
+    final nowIso = nowUtc.toIso8601String();
     List<dynamic> rawRows;
     try {
       final rows = await client
@@ -1461,6 +1608,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
             'id,title,message,item_type,event_date,event_time,venue,created_at,display_days,expires_at',
           )
           .eq('is_published', true)
+          .or('expires_at.is.null,expires_at.gt.$nowIso')
           .order('created_at', ascending: false)
           .limit(15)
           .timeout(const Duration(seconds: 8));
@@ -1483,7 +1631,6 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
         rethrow;
       }
     }
-    final nowUtc = DateTime.now().toUtc();
     final active = <Map<String, dynamic>>[];
     for (final raw in rawRows) {
       final item = Map<String, dynamic>.from(raw as Map);
@@ -1620,6 +1767,8 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
       SmartHrCelebrationConfig? nextDecoration;
       bool updateDecoration = false;
       final prefs = await SharedPreferences.getInstance();
+      String? pendingSeenDecoKey;
+      String? pendingSeenDecoActId;
       if (celebrationCfg != null) {
         if (!celebrationCfg.isActive) {
           nextDecoration = null;
@@ -1633,7 +1782,8 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
               ? celebrationCfg.activationId
               : '${celebrationCfg.themeKey}_${celebrationCfg.durationSeconds}';
           if (prefs.getString(seenDecoKey) != actId) {
-            await prefs.setString(seenDecoKey, actId);
+            pendingSeenDecoKey = seenDecoKey;
+            pendingSeenDecoActId = actId;
             nextDecoration = celebrationCfg;
             updateDecoration = true;
           }
@@ -1650,15 +1800,24 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
       }
 
       if (!mounted) return;
+      final isCurrentRoute = ModalRoute.of(context)?.isCurrent ?? true;
+      final applyDecoration =
+          updateDecoration && (nextDecoration == null || isCurrentRoute);
       setState(() {
         _tickerItems = nextItems;
         _tickerLoaded = true;
-        if (updateDecoration) {
+        if (applyDecoration) {
           _activeDecoration = nextDecoration;
         }
       });
+      if (applyDecoration &&
+          pendingSeenDecoKey != null &&
+          pendingSeenDecoActId != null) {
+        await prefs.setString(pendingSeenDecoKey, pendingSeenDecoActId);
+      }
 
-      if (uid != null &&
+      if (mounted &&
+          uid != null &&
           profile?['status'] == 'active' &&
           announcementsList.isNotEmpty &&
           !_popupShowing &&
@@ -1763,11 +1922,11 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     _openingRoute = true;
     try {
       await loadLib();
-    } catch (_) {
+    } catch (e) {
       _openingRoute = false;
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Unable to load screen. Check your connection and try again.')),
+          SnackBar(content: Text(smartHrErrorMessageOr(e, 'Unable to load screen. Check your connection and try again.'))),
         );
       }
       return;
@@ -2331,17 +2490,15 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                             admin ? (pendingAccounts?.toString() ?? '—') : 'Admin only',
                             Icons.pending_actions_rounded, const Color(0xFFE18A07)),
                         ];
-                        return GridView.builder(
-                          itemCount: statCards.length,
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: cols,
-                            crossAxisSpacing: 12,
-                            mainAxisSpacing: 12,
-                            mainAxisExtent: cols == 1 ? 96 : 118,
-                          ),
-                          itemBuilder: (_, i) => statCards[i],
+                        return SmartHrResponsiveGrid(
+                          mobileColumns: cols == 1 ? 1 : 2,
+                          tabletColumns: cols,
+                          desktopColumns: cols,
+                          spacing: 12,
+                          runSpacing: 12,
+                          stretchLastRow: false,
+                          crossAxisAlignment: WrapCrossAlignment.start,
+                          children: statCards,
                         );
                       }),
                       const SizedBox(height: 8),

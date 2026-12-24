@@ -80,7 +80,7 @@ class _PayrollPaymentPageState extends State<PayrollPaymentPage>{
     item['code'] = codeMap[empId];
    }
    if(mounted)setState((){payMonth=resolvedMonth;runStatus=resolvedStatus;rows=enriched;paid=confirmations;selected.removeWhere((id)=>confirmations.contains(id));});
-  }catch(_){if(mounted)setState(()=>error='Payment records are unavailable. Complete setup or try again.');}finally{if(mounted)setState(()=>busy=false);}
+  }catch(e){if(mounted)setState(()=>error=smartHrErrorMessageOr(e,'Payment records are unavailable. Complete setup or try again.'));}finally{if(mounted)setState(()=>busy=false);}
  }
 
  Future<void> downloadPayslip(Map<String, dynamic> item) async {
@@ -123,7 +123,7 @@ class _PayrollPaymentPageState extends State<PayrollPaymentPage>{
   ));
   if(yes!=true||!mounted)return;
   setState(()=>busy=true);
-  try{await db.rpc('confirm_payroll_payment',params:{'p_item_id':item['id']});if(mounted)await load();}catch(_){if(mounted){setState(()=>busy=false);ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Unable to confirm payment. Please try again.')));}}
+  try{await db.rpc('confirm_payroll_payment',params:{'p_item_id':item['id']});if(mounted)await load();}catch(e){if(mounted){setState(()=>busy=false);ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(smartHrErrorMessageOr(e,'Unable to confirm payment. Please try again.'))));}}
  }
  Future<void> confirmSelected() async {
   final target=rows.where((r)=>selected.contains('${r['id']}') && !paid.contains('${r['id']}')).toList();
@@ -152,7 +152,7 @@ class _PayrollPaymentPageState extends State<PayrollPaymentPage>{
    if (!mounted) return;
    await load();
    if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$succeeded of ${target.length} payment confirmations saved.')));
-  }catch(_){if(mounted)setState(()=>error='Unable to refresh payment confirmations.');}
+  }catch(e){if(mounted)setState(()=>error=smartHrErrorMessageOr(e,'Unable to refresh payment confirmations.'));}
   finally{if(mounted)setState(()=>busy=false);}
  }
  @override Widget build(BuildContext context){
@@ -174,20 +174,68 @@ class _PayrollPaymentPageState extends State<PayrollPaymentPage>{
     FilledButton.icon(onPressed:busy||selected.isEmpty?null:confirmSelected,icon:const Icon(Icons.check_circle_outline),label:const Text('Mark selected as paid')),
    ]),
    if(busy)const LinearProgressIndicator(),if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),
-   for(final r in visible)Card(child:ListTile(
-    leading:Checkbox(value:paid.contains('${r['id']}')?true:selected.contains('${r['id']}'),onChanged:busy||paid.contains('${r['id']}')||(double.tryParse('${r['net']}')??0)<=0?null:(v)=>setState((){if(v==true){selected.add('${r['id']}');}else{selected.remove('${r['id']}');}})),
-    title:Text('${r['name']}',style:const TextStyle(fontWeight:FontWeight.w700)),subtitle:Text('${r['code']??'ID not assigned'} • INR ${r['net']}'),
-    trailing:Row(mainAxisSize:MainAxisSize.min,children:[
-     IconButton(
-      tooltip:'Download payslip PDF',
-      onPressed:busy?null:()=>downloadPayslip(r),
-      icon:const Icon(Icons.picture_as_pdf_outlined,color:Color(0xFF0B438A)),
-     ),
-     if(paid.contains('${r['id']}'))
-      Container(padding:const EdgeInsets.symmetric(horizontal:10,vertical:5),decoration:BoxDecoration(color:const Color(0xFFDCFCE7),borderRadius:BorderRadius.circular(999),border:Border.all(color:const Color(0xFFBBF7D0))),child:const Text('Paid',style:TextStyle(color:Color(0xFF15803D),fontWeight:FontWeight.w700,fontSize:12)))
-     else
-      OutlinedButton(onPressed:busy||(double.tryParse('${r['net']}')??0)<=0?null:()=>confirm(r),child:const Text('Confirm paid')),
-    ]))),
+   for(final r in visible)Card(child:Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Checkbox(
+              value: paid.contains('${r['id']}') ? true : selected.contains('${r['id']}'),
+              onChanged: busy || paid.contains('${r['id']}') || (double.tryParse('${r['net']}') ?? 0) <= 0
+                  ? null
+                  : (v) => setState(() {
+                        if (v == true) {
+                          selected.add('${r['id']}');
+                        } else {
+                          selected.remove('${r['id']}');
+                        }
+                      }),
+            ),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('${r['name']}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                  const SizedBox(height: 2),
+                  Text('${r['code'] ?? 'ID not assigned'} • INR ${r['net']}', style: const TextStyle(fontSize: 12.5, color: Color(0xFF60758F))),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            OutlinedButton.icon(
+              onPressed: busy ? null : () => downloadPayslip(r),
+              icon: const Icon(Icons.picture_as_pdf_outlined, size: 18, color: Color(0xFF0B438A)),
+              label: const Text('PDF'),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: paid.contains('${r['id']}')
+                  ? Container(
+                      alignment: Alignment.center,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFDCFCE7),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: const Color(0xFFBBF7D0)),
+                      ),
+                      child: const Text('Paid', style: TextStyle(color: Color(0xFF15803D), fontWeight: FontWeight.w700, fontSize: 12.5)),
+                    )
+                  : OutlinedButton(
+                      onPressed: busy || (double.tryParse('${r['net']}') ?? 0) <= 0 ? null : () => confirm(r),
+                      child: const Text('Confirm paid'),
+                    ),
+            ),
+          ],
+        ),
+      ],
+    ),
+   )),
   ]));
  }
 }

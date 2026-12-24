@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'phase19_theme.dart';
 import 'smarthr_dialog_utils.dart';
 import 'smarthr_permissions.dart';
@@ -303,6 +304,7 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
+                    isExpanded: true,
                     initialValue: role,
                     decoration: const InputDecoration(
                       labelText: 'Role',
@@ -312,7 +314,7 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
                     items: roleLabels.entries
                         .map((e) => DropdownMenuItem(
                               value: e.key,
-                              child: Text('${e.value} (${e.key})'),
+                              child: Text('${e.value} (${e.key})', maxLines: 1, overflow: TextOverflow.ellipsis),
                             ))
                         .toList(),
                     onChanged: (v) {
@@ -340,7 +342,7 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
                     items: const [
                       DropdownMenuItem(
                         value: 'active',
-                        child: Text('active (can sign in immediately)'),
+                        child: Text('active (can sign in immediately)', maxLines: 1, overflow: TextOverflow.ellipsis),
                       ),
                       DropdownMenuItem(
                         value: 'pending',
@@ -488,6 +490,19 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     } catch (e) {
       if (mounted) {
         final raw = '$e';
+        String? detailMsg;
+        if (e is FunctionException) {
+          var details = e.details;
+          if (details is String) {
+            try {
+              details = jsonDecode(details);
+            } catch (_) {}
+          }
+          if (details is Map && details['message'] != null) {
+            final m = details['message'].toString().trim();
+            if (m.isNotEmpty) detailMsg = m;
+          }
+        }
         String msg;
         if (raw.contains('NOT_FOUND') ||
             raw.contains('Requested function was not found') ||
@@ -496,6 +511,8 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
               'Deploy the admin-create-user Edge Function in Supabase Dashboard first (Edge Functions -> Deploy a new function).';
         } else if (raw.contains('already exists') || raw.contains('409')) {
           msg = 'An account with this email already exists.';
+        } else if (detailMsg != null) {
+          msg = detailMsg;
         } else {
           msg = smartHrErrorMessage(e);
         }
@@ -1109,10 +1126,12 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
           ),
         ),
         const SizedBox(height: 12),
-        Wrap(
+        SmartHrResponsiveGrid(
+          mobileColumns: 1,
+          tabletColumns: 2,
+          desktopColumns: 2,
           spacing: 10,
           runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             FilledButton.icon(
               onPressed: loading || saving || error != null ? null : createUserDialog,
@@ -1141,25 +1160,45 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Wrap(
+                SmartHrResponsiveGrid(
+                  mobileColumns: 2,
+                  tabletColumns: 4,
+                  desktopColumns: 4,
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    ChoiceChip(
-                      label: Text('ALL (${users.length})'),
-                      selected: statusFilter == 'all',
-                      onSelected: (_) => setState(() => statusFilter = 'all'),
-                    ),
-                    for (final item in [
-                      ('pending', pendingCount),
-                      ('active', activeCount),
-                      ('inactive', inactiveCount),
+                    for (final entry in [
+                      ('all', 'ALL (${users.length})'),
+                      ('pending', 'PENDING ($pendingCount)'),
+                      ('active', 'ACTIVE ($activeCount)'),
+                      ('inactive', 'INACTIVE ($inactiveCount)'),
                     ])
-                      ChoiceChip(
-                        label: Text('${item.$1.toUpperCase()} (${item.$2})'),
-                        selected: statusFilter == item.$1,
-                        onSelected: (_) => setState(() =>
-                            statusFilter = statusFilter == item.$1 ? 'all' : item.$1),
+                      OutlinedButton(
+                        onPressed: () => setState(() {
+                          statusFilter =
+                              statusFilter == entry.$1 && entry.$1 != 'all'
+                                  ? 'all'
+                                  : entry.$1;
+                        }),
+                        style: OutlinedButton.styleFrom(
+                          backgroundColor: statusFilter == entry.$1
+                              ? SmartHrTheme.primary.withValues(alpha: 0.12)
+                              : const Color(0xFFF6F9FF),
+                          foregroundColor: statusFilter == entry.$1
+                              ? SmartHrTheme.primary
+                              : SmartHrTheme.ink,
+                          side: BorderSide(
+                            color: statusFilter == entry.$1
+                                ? SmartHrTheme.primary
+                                : const Color(0xFFD6E3F5),
+                            width: statusFilter == entry.$1 ? 1.3 : 1,
+                          ),
+                        ),
+                        child: Text(
+                          entry.$2,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                   ],
                 ),
@@ -1176,6 +1215,7 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
                       onChanged: (v) => setState(() => search = v),
                     );
                     final roleDropdown = DropdownButtonFormField<String>(
+                      isExpanded: true,
                       initialValue: roleFilter,
                       decoration: const InputDecoration(
                         labelText: 'Filter by role',
@@ -1184,7 +1224,11 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
                       items: const ['all', 'employee', 'manager', 'hr', 'super_admin']
                           .map((v) => DropdownMenuItem(
                                 value: v,
-                                child: Text(v == 'all' ? 'All roles' : _roleDisplay(v)),
+                                child: Text(
+                                  v == 'all' ? 'All roles' : _roleDisplay(v),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ))
                           .toList(),
                       onChanged: (v) {

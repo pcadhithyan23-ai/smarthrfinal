@@ -87,13 +87,22 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
       _error = null;
     });
     try {
+      final active = <Map<String, dynamic>>[];
+      for (var offset = 0; ; offset += 500) {
+        final batch = List<Map<String, dynamic>>.from(
+          await db
+              .from('profiles')
+              .select('id,full_name')
+              .eq('status', 'active')
+              .order('full_name')
+              .order('id')
+              .range(offset, offset + 499),
+        );
+        active.addAll(batch);
+        if (batch.length < 500) break;
+      }
       final settled = await Future.wait<dynamic>([
-        db
-            .from('profiles')
-            .select('id,full_name')
-            .eq('status', 'active')
-            .order('full_name')
-            .limit(500),
+        Future.value(active),
         db
             .from('branches')
             .select('id,name')
@@ -110,7 +119,6 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
             .catchError((_) => <Map<String, dynamic>>[]),
       ]);
 
-      final active = List<Map<String, dynamic>>.from(settled[0] as List);
       final branches = settled[1] as List<Map<String, dynamic>>;
       final departments = settled[2] as List<Map<String, dynamic>>;
       final ids = active.map((e) => e['id'].toString()).toList();
@@ -594,23 +602,22 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
                                   ),
                                 ]),
                                 const SizedBox(height: 14),
-                                Wrap(
+                                SmartHrResponsiveGrid(
+                                  mobileColumns: 1,
+                                  tabletColumns: 2,
+                                  desktopColumns: 2,
                                   spacing: 10,
                                   runSpacing: 10,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
-                                    SizedBox(
-                                      width: 240,
-                                      child: SmartHrKeyboardField(
-                                        controller: _commonRateController,
-                                        keyboardType: const TextInputType.numberWithOptions(
-                                          decimal: true,
-                                        ),
-                                        decoration: const InputDecoration(
-                                          labelText: 'Common Daily Rate (INR)',
-                                          hintText: 'e.g. 650 or 0',
-                                          prefixIcon: Icon(Icons.currency_rupee),
-                                        ),
+                                    SmartHrKeyboardField(
+                                      controller: _commonRateController,
+                                      keyboardType: const TextInputType.numberWithOptions(
+                                        decimal: true,
+                                      ),
+                                      decoration: const InputDecoration(
+                                        labelText: 'Common Daily Rate (INR)',
+                                        hintText: 'e.g. 650 or 0',
+                                        prefixIcon: Icon(Icons.currency_rupee),
                                       ),
                                     ),
                                     OutlinedButton.icon(
@@ -618,25 +625,29 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
                                       icon: const Icon(Icons.fact_check_outlined, size: 18),
                                       label: Text('Apply to Selected (${_selectedIds.length})'),
                                     ),
-                                    FilledButton.icon(
-                                      onPressed: _savingBulk || filtered.isEmpty
-                                          ? null
-                                          : () => _updateCommonForAllFiltered(filtered),
-                                      icon: _savingBulk
-                                          ? const SizedBox(
-                                              width: 16,
-                                              height: 16,
-                                              child: CircularProgressIndicator(
-                                                strokeWidth: 2,
-                                                color: Colors.white,
-                                              ),
-                                            )
-                                          : const Icon(Icons.done_all, size: 18),
-                                      label: Text(
-                                        'Update Common Rate for All (${filtered.length})',
-                                      ),
-                                    ),
                                   ],
+                                ),
+                                const SizedBox(height: 10),
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: FilledButton.icon(
+                                    onPressed: _savingBulk || filtered.isEmpty
+                                        ? null
+                                        : () => _updateCommonForAllFiltered(filtered),
+                                    icon: _savingBulk
+                                        ? const SizedBox(
+                                            width: 16,
+                                            height: 16,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: Colors.white,
+                                            ),
+                                          )
+                                        : const Icon(Icons.done_all, size: 18),
+                                    label: Text(
+                                      'Update Common Rate for All (${filtered.length})',
+                                    ),
+                                  ),
                                 ),
                               ],
                             ),
@@ -649,122 +660,121 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Wrap(
-                                  spacing: 10,
-                                  runSpacing: 10,
-                                  children: [
-                                    SizedBox(
-                                      width: 260,
-                                      child: SmartHrKeyboardField(
-                                        controller: _searchController,
-                                        decoration: InputDecoration(
-                                          labelText: 'Search employee name or ID',
-                                          prefixIcon: const Icon(Icons.search),
-                                          suffixIcon: _query.isEmpty
-                                              ? null
-                                              : IconButton(
-                                                  icon: const Icon(Icons.clear),
-                                                  onPressed: () {
-                                                    _searchController.clear();
-                                                    setState(() => _query = '');
-                                                  },
-                                                ),
-                                        ),
-                                        onChanged: (v) => setState(
-                                          () => _query = v.trim().toLowerCase(),
-                                        ),
-                                      ),
-                                    ),
-                                    SizedBox(
-                                      width: 200,
-                                      child: DropdownButtonFormField<String>(
-                                        initialValue: _branchFilter == 'all' ||
-                                                _branchFilter == '__none__' ||
-                                                _branchNames.containsKey(_branchFilter)
-                                            ? _branchFilter
-                                            : 'all',
-                                        isExpanded: true,
-                                        decoration: const InputDecoration(
-                                          labelText: 'Branch',
-                                          isDense: true,
-                                        ),
-                                        items: [
-                                          const DropdownMenuItem(
-                                            value: 'all',
-                                            child: Text('All branches'),
-                                          ),
-                                          const DropdownMenuItem(
-                                            value: '__none__',
-                                            child: Text('Unassigned branch'),
-                                          ),
-                                          for (final b in _branchNames.entries)
-                                            DropdownMenuItem(
-                                              value: b.key,
-                                              child: Text(
-                                                b.value,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
+                                SmartHrSearchFilterPanel(
+                                  search: SmartHrKeyboardField(
+                                    controller: _searchController,
+                                    decoration: InputDecoration(
+                                      labelText: 'Search employee name or ID',
+                                      prefixIcon: const Icon(Icons.search),
+                                      suffixIcon: _query.isEmpty
+                                          ? null
+                                          : IconButton(
+                                              icon: const Icon(Icons.clear),
+                                              onPressed: () {
+                                                _searchController.clear();
+                                                setState(() => _query = '');
+                                              },
                                             ),
-                                        ],
-                                        onChanged: (v) =>
-                                            setState(() => _branchFilter = v ?? 'all'),
-                                      ),
                                     ),
-                                    SizedBox(
-                                      width: 200,
-                                      child: DropdownButtonFormField<String>(
-                                        initialValue: _departmentFilter == 'all' ||
-                                                _departmentFilter == '__none__' ||
-                                                _departmentNames.containsKey(_departmentFilter)
-                                            ? _departmentFilter
-                                            : 'all',
-                                        isExpanded: true,
-                                        decoration: const InputDecoration(
-                                          labelText: 'Department',
-                                          isDense: true,
-                                        ),
-                                        items: [
-                                          const DropdownMenuItem(
-                                            value: 'all',
-                                            child: Text('All departments'),
-                                          ),
-                                          const DropdownMenuItem(
-                                            value: '__none__',
-                                            child: Text('Unassigned department'),
-                                          ),
-                                          for (final d in _departmentNames.entries)
-                                            DropdownMenuItem(
-                                              value: d.key,
-                                              child: Text(
-                                                d.value,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                            ),
-                                        ],
-                                        onChanged: (v) =>
-                                            setState(() => _departmentFilter = v ?? 'all'),
+                                    onChanged: (v) => setState(
+                                      () => _query = v.trim().toLowerCase(),
+                                    ),
+                                  ),
+                                  filters: [
+                                    DropdownButtonFormField<String>(
+                                      initialValue: _branchFilter == 'all' ||
+                                              _branchFilter == '__none__' ||
+                                              _branchNames.containsKey(_branchFilter)
+                                          ? _branchFilter
+                                          : 'all',
+                                      isExpanded: true,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Branch',
+                                        isDense: true,
                                       ),
+                                      items: [
+                                        const DropdownMenuItem(
+                                          value: 'all',
+                                          child: Text('All branches', maxLines: 1, overflow: TextOverflow.ellipsis),
+                                        ),
+                                        const DropdownMenuItem(
+                                          value: '__none__',
+                                          child: Text('Unassigned branch', maxLines: 1, overflow: TextOverflow.ellipsis),
+                                        ),
+                                        for (final b in _branchNames.entries)
+                                          DropdownMenuItem(
+                                            value: b.key,
+                                            child: Text(
+                                              b.value,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                      ],
+                                      onChanged: (v) =>
+                                          setState(() => _branchFilter = v ?? 'all'),
+                                    ),
+                                    DropdownButtonFormField<String>(
+                                      initialValue: _departmentFilter == 'all' ||
+                                              _departmentFilter == '__none__' ||
+                                              _departmentNames.containsKey(_departmentFilter)
+                                          ? _departmentFilter
+                                          : 'all',
+                                      isExpanded: true,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Department',
+                                        isDense: true,
+                                      ),
+                                      items: [
+                                        const DropdownMenuItem(
+                                          value: 'all',
+                                          child: Text('All departments', maxLines: 1, overflow: TextOverflow.ellipsis),
+                                        ),
+                                        const DropdownMenuItem(
+                                          value: '__none__',
+                                          child: Text('Unassigned department', maxLines: 1, overflow: TextOverflow.ellipsis),
+                                        ),
+                                        for (final d in _departmentNames.entries)
+                                          DropdownMenuItem(
+                                            value: d.key,
+                                            child: Text(
+                                              d.value,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                      ],
+                                      onChanged: (v) =>
+                                          setState(() => _departmentFilter = v ?? 'all'),
                                     ),
                                   ],
                                 ),
                                 const SizedBox(height: 10),
+                                SmartHrSingleRowSegmentBar<String>(
+                                  selected: _modeFilter,
+                                  options: [
+                                    SmartHrSegmentOption(
+                                      value: 'all',
+                                      label: 'All (${_people.length})',
+                                    ),
+                                    SmartHrSegmentOption(
+                                      value: 'daily',
+                                      label: 'Daily ($dailyCount)',
+                                    ),
+                                    SmartHrSegmentOption(
+                                      value: 'fixed',
+                                      label: 'Fixed ($fixedCount)',
+                                    ),
+                                  ],
+                                  onSelected: (v) =>
+                                      setState(() => _modeFilter = v),
+                                ),
+                                const SizedBox(height: 8),
                                 Wrap(
                                   spacing: 8,
-                                  runSpacing: 8,
+                                  runSpacing: 6,
                                   crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
-                                    for (final opt in [
-                                      ('all', 'All (${_people.length})'),
-                                      ('daily', 'Daily Wage ($dailyCount)'),
-                                      ('fixed', 'Monthly Fixed ($fixedCount)'),
-                                    ])
-                                      ChoiceChip(
-                                        label: Text(opt.$2),
-                                        selected: _modeFilter == opt.$1,
-                                        onSelected: (_) =>
-                                            setState(() => _modeFilter = opt.$1),
-                                      ),
-                                    const SizedBox(width: 8),
                                     TextButton.icon(
                                       onPressed: filtered.isEmpty
                                           ? null

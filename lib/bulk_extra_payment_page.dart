@@ -382,35 +382,35 @@ class _BulkExtraPaymentPageState extends State<BulkExtraPaymentPage> {
                             ),
                           ),
                           const SizedBox(height: 12),
-                          Wrap(
+                          SmartHrResponsiveGrid(
+                            mobileColumns: 2,
+                            tabletColumns: 3,
+                            desktopColumns: 3,
                             spacing: 10,
                             runSpacing: 10,
-                            crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
-                              SizedBox(
-                                width: 170,
-                                child: DropdownButtonFormField<String>(
-                                  initialValue: _mode,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Payment mode',
-                                    isDense: true,
-                                  ),
-                                  items: const [
-                                    DropdownMenuItem(
-                                      value: 'Separate',
-                                      child: Text('Separate'),
-                                    ),
-                                    DropdownMenuItem(
-                                      value: 'With salary',
-                                      child: Text('With salary'),
-                                    ),
-                                  ],
-                                  onChanged: _savingBulk
-                                      ? null
-                                      : (v) => setState(
-                                            () => _mode = v ?? 'Separate',
-                                          ),
+                              DropdownButtonFormField<String>(
+                                isExpanded: true,
+                                initialValue: _mode,
+                                decoration: const InputDecoration(
+                                  labelText: 'Payment mode',
+                                  isDense: true,
                                 ),
+                                items: const [
+                                  DropdownMenuItem(
+                                    value: 'Separate',
+                                    child: Text('Separate', maxLines: 1, overflow: TextOverflow.ellipsis),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'With salary',
+                                    child: Text('With salary', maxLines: 1, overflow: TextOverflow.ellipsis),
+                                  ),
+                                ],
+                                onChanged: _savingBulk
+                                    ? null
+                                    : (v) => setState(
+                                          () => _mode = v ?? 'Separate',
+                                        ),
                               ),
                               OutlinedButton.icon(
                                 onPressed: _savingBulk
@@ -429,23 +429,30 @@ class _BulkExtraPaymentPageState extends State<BulkExtraPaymentPage> {
                                         }
                                       },
                                 icon: const Icon(Icons.event, size: 18),
-                                label: Text('Period: ${_periodLabel()}'),
+                                label: Text('Period: ${_periodLabel()}', maxLines: 1, overflow: TextOverflow.ellipsis),
                               ),
-                              SizedBox(
-                                width: 220,
-                                child: SmartHrKeyboardField(
-                                  controller: _commonAmountController,
-                                  keyboardType:
-                                      const TextInputType.numberWithOptions(
-                                    decimal: true,
-                                  ),
-                                  decoration: const InputDecoration(
-                                    labelText: 'Common amount (INR)',
-                                    prefixIcon: Icon(Icons.currency_rupee),
-                                    isDense: true,
-                                  ),
+                              SmartHrKeyboardField(
+                                controller: _commonAmountController,
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                  decimal: true,
+                                ),
+                                decoration: const InputDecoration(
+                                  labelText: 'Common amount (INR)',
+                                  prefixIcon: Icon(Icons.currency_rupee),
+                                  isDense: true,
                                 ),
                               ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          SmartHrResponsiveGrid(
+                            mobileColumns: 1,
+                            tabletColumns: 2,
+                            desktopColumns: 2,
+                            spacing: 10,
+                            runSpacing: 10,
+                            children: [
                               OutlinedButton.icon(
                                 onPressed: _savingBulk || _chosenIds.isEmpty
                                     ? null
@@ -477,96 +484,87 @@ class _BulkExtraPaymentPageState extends State<BulkExtraPaymentPage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Wrap(
-                            spacing: 10,
-                            runSpacing: 10,
-                            children: [
-                              SizedBox(
-                                width: 240,
-                                child: SmartHrKeyboardField(
-                                  controller: _searchController,
-                                  decoration: InputDecoration(
-                                    labelText: 'Search employee name or ID',
-                                    prefixIcon: const Icon(Icons.search),
-                                    suffixIcon: _query.isEmpty
-                                        ? null
-                                        : IconButton(
-                                            icon: const Icon(Icons.clear),
-                                            onPressed: () {
-                                              _searchController.clear();
-                                              setState(() => _query = '');
-                                            },
-                                          ),
-                                  ),
-                                  onChanged: (v) => setState(
-                                    () => _query = v.trim().toLowerCase(),
-                                  ),
-                                ),
+                          SmartHrSearchFilterPanel(
+                            search: SmartHrKeyboardField(
+                              controller: _searchController,
+                              decoration: InputDecoration(
+                                labelText: 'Search employee name or ID',
+                                prefixIcon: const Icon(Icons.search),
+                                suffixIcon: _query.isEmpty
+                                    ? null
+                                    : IconButton(
+                                        icon: const Icon(Icons.clear),
+                                        onPressed: () {
+                                          _searchController.clear();
+                                          setState(() => _query = '');
+                                        },
+                                      ),
                               ),
-                              SizedBox(
-                                width: 200,
-                                child: DropdownButtonFormField<String>(
-                                  initialValue: _branch == 'All' ||
-                                          widget.branchLabels
-                                              .containsKey(_branch)
-                                      ? _branch
-                                      : 'All',
-                                  isExpanded: true,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Branch',
-                                    isDense: true,
+                              onChanged: (v) => setState(
+                                () => _query = v.trim().toLowerCase(),
+                              ),
+                            ),
+                            filters: [
+                              DropdownButtonFormField<String>(
+                                initialValue: _branch == 'All' ||
+                                        widget.branchLabels
+                                            .containsKey(_branch)
+                                    ? _branch
+                                    : 'All',
+                                isExpanded: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Branch',
+                                  isDense: true,
+                                ),
+                                items: [
+                                  const DropdownMenuItem(
+                                    value: 'All',
+                                    child: Text('All branches', maxLines: 1, overflow: TextOverflow.ellipsis),
                                   ),
-                                  items: [
-                                    const DropdownMenuItem(
-                                      value: 'All',
-                                      child: Text('All branches'),
-                                    ),
-                                    ...widget.branchLabels.entries.map(
-                                      (e) => DropdownMenuItem(
-                                        value: e.key,
-                                        child: Text(
-                                          e.value,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
+                                  ...widget.branchLabels.entries.map(
+                                    (e) => DropdownMenuItem(
+                                      value: e.key,
+                                      child: Text(
+                                        e.value,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
-                                  ],
-                                  onChanged: (v) => setState(
-                                    () => _branch = v ?? 'All',
                                   ),
+                                ],
+                                onChanged: (v) => setState(
+                                  () => _branch = v ?? 'All',
                                 ),
                               ),
-                              SizedBox(
-                                width: 200,
-                                child: DropdownButtonFormField<String>(
-                                  initialValue: _department == 'All' ||
-                                          widget.departmentLabels
-                                              .containsKey(_department)
-                                      ? _department
-                                      : 'All',
-                                  isExpanded: true,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Department',
-                                    isDense: true,
+                              DropdownButtonFormField<String>(
+                                initialValue: _department == 'All' ||
+                                        widget.departmentLabels
+                                            .containsKey(_department)
+                                    ? _department
+                                    : 'All',
+                                isExpanded: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Department',
+                                  isDense: true,
+                                ),
+                                items: [
+                                  const DropdownMenuItem(
+                                    value: 'All',
+                                    child: Text('All departments', maxLines: 1, overflow: TextOverflow.ellipsis),
                                   ),
-                                  items: [
-                                    const DropdownMenuItem(
-                                      value: 'All',
-                                      child: Text('All departments'),
-                                    ),
-                                    ...widget.departmentLabels.entries.map(
-                                      (e) => DropdownMenuItem(
-                                        value: e.key,
-                                        child: Text(
-                                          e.value,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
+                                  ...widget.departmentLabels.entries.map(
+                                    (e) => DropdownMenuItem(
+                                      value: e.key,
+                                      child: Text(
+                                        e.value,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
-                                  ],
-                                  onChanged: (v) => setState(
-                                    () => _department = v ?? 'All',
                                   ),
+                                ],
+                                onChanged: (v) => setState(
+                                  () => _department = v ?? 'All',
                                 ),
                               ),
                             ],

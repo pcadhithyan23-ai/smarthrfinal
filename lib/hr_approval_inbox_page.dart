@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'csv_export.dart';
 import 'smarthr_keyboard_field.dart';
 import 'smarthr_error_messages.dart';
+import 'smarthr_permissions.dart';
 import 'smarthr_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -44,6 +45,9 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
   bool leaveOtLookupFailed = false;
   bool preferencesLoaded = false;
   bool canReviewRequests = false;
+  bool canReviewLeave = false;
+  bool canReviewOt = false;
+  bool canManageCompOff = false;
   String? preferencesWarning;
   Map<String, String> employeeNames = {};
   Map<String, String> employeeCodes = {};
@@ -117,6 +121,9 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
       loading = true;
       error = null;
       canReviewRequests = false;
+      canReviewLeave = false;
+      canReviewOt = false;
+      canManageCompOff = false;
       accountLookupFailed = false;
       leaveOtLookupFailed = false;
       // Never display prior snapshot as if it belonged to the new refresh.
@@ -152,11 +159,22 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
       }
       // The inbox must never pass review privileges to an employee.
       final actor = await db.from('profiles')
-          .select('role').eq('id', db.auth.currentUser!.id).maybeSingle();
+          .select('role,status').eq('id', db.auth.currentUser!.id).maybeSingle();
       final actorRole = actor?['role']?.toString().toLowerCase() ?? '';
-      final reviewer = const ['super_admin', 'hr', 'manager'].contains(actorRole);
+      final actorStatus = actor?['status']?.toString().toLowerCase() ?? '';
+      final customModules = actorRole == 'super_admin'
+          ? null
+          : await fetchMyCustomModules(db);
+      final leaveAllowed = actorStatus == 'active' &&
+          canManageModule(actorRole, customModules, 'Leave');
+      final otAllowed = actorStatus == 'active' &&
+          canManageModule(actorRole, customModules, 'OT');
+      final compOffAllowed = actorStatus == 'active' &&
+          canManageModule(actorRole, customModules, 'Comp Off');
+      final reviewer = actorStatus == 'active' &&
+          (actorRole == 'super_admin' || leaveAllowed || otAllowed);
       if (!reviewer) {
-        throw StateError('Only authorized HR, managers or administrators can review requests.');
+        throw StateError('Only authorized active HR, managers or administrators can review requests.');
       }
       final accountsFuture = () async {
         // Account approvals are restricted to Super Admin by the existing UI/RLS.
@@ -216,6 +234,9 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
       }
       setState(() {
         canReviewRequests = reviewer;
+        canReviewLeave = leaveAllowed;
+        canReviewOt = otAllowed;
+        canManageCompOff = compOffAllowed;
         registrations = pendingAccounts;
         accountLookupFailed = accountsUnavailable;
         employeeNames = dirData.names;
@@ -254,22 +275,38 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
   Future<void> openRequests(bool isLeave) async {
     if (!canReviewRequests || db.auth.currentUser == null) return;
     final userId = db.auth.currentUser!.id;
+    var leaveOk = false;
+    var otOk = false;
+    var compOffOk = false;
     try {
       final profile = await db.from('profiles')
-          .select('role').eq('id', userId).maybeSingle();
+          .select('role,status').eq('id', userId).maybeSingle();
       final role = profile?['role']?.toString().toLowerCase() ?? '';
+      final status = profile?['status']?.toString().toLowerCase() ?? '';
+      final customModules = role == 'super_admin'
+          ? null
+          : await fetchMyCustomModules(db);
       if (!mounted || db.auth.currentUser?.id != userId) return;
-      if (!const ['super_admin', 'hr', 'manager'].contains(role)) {
-        setState(() => canReviewRequests = false);
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Approval access is no longer available.'),
+      leaveOk = status == 'active' && canManageModule(role, customModules, 'Leave');
+      otOk = status == 'active' && canManageModule(role, customModules, 'OT');
+      compOffOk = status == 'active' && canManageModule(role, customModules, 'Comp Off');
+      final allowed = isLeave ? leaveOk : otOk;
+      if (!allowed) {
+        setState(() {
+          canReviewLeave = leaveOk;
+          canReviewOt = otOk;
+          canManageCompOff = compOffOk;
+          canReviewRequests = leaveOk || otOk || role == 'super_admin';
+        });
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('${isLeave ? 'Leave' : 'OT'} approval access is not enabled for your account.'),
         ));
         return;
       }
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Could not verify approval access. Try again.'),
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(smartHrErrorMessageOr(e, 'Could not verify approval access. Try again.')),
       ));
       }
       return;
@@ -277,8 +314,8 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
     if (!mounted) return;
     await Navigator.push(context, MaterialPageRoute(
       builder: (_) => isLeave
-          ? const LeavePage(canReview: true)
-          : const OvertimePage(canReview: true),
+          ? LeavePage(canReview: leaveOk, canManageCompOff: compOffOk)
+          : OvertimePage(canReview: otOk),
     ));
     if (mounted) await refresh();
   }
@@ -310,10 +347,10 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
         return;
       }
       await openRequests(isLeave);
-    } catch (_) {
+    } catch (e) {
       if (!mounted || db.auth.currentUser?.id != userId) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Could not verify request status. Please retry.'),
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(smartHrErrorMessageOr(e, 'Could not verify request status. Please retry.')),
       ));
     }
   }
@@ -364,10 +401,10 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
       // refresh() manages its own loading state and generation.
       setState(() => loading = false);
       await refresh();
-    } catch (_) {
+    } catch (e) {
       if (!mounted || db.auth.currentUser?.id != userId) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Verification incomplete. Check connectivity and permissions.'),
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(smartHrErrorMessageOr(e, 'Verification incomplete. Check connectivity and permissions.')),
       ));
     } finally {
       if (mounted && db.auth.currentUser?.id == userId) {
@@ -630,19 +667,27 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
             title: const Text('Some requests could not be loaded'),
             trailing: TextButton(onPressed: loading ? null : refresh, child: const Text('Retry'))),
         if (atLimit) const Text('Showing the latest 200 requests per category.'),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          Chip(avatar: const Icon(Icons.inbox_outlined, size: 16), label: Text('${view == 'pending' ? 'Pending' : 'History'}: ${leave.length + overtime.length + registrations.length}')),
-          Chip(avatar: const Icon(Icons.event_available_outlined, size: 16), label: Text('Leave: ${leave.length}')),
-          Chip(avatar: const Icon(Icons.more_time, size: 16), label: Text('OT: ${overtime.length}')),
-        ]),
+        SmartHrResponsiveGrid(
+          mobileColumns: 3,
+          tabletColumns: 3,
+          desktopColumns: 3,
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            SmartHrCompactMetricChip(label: view == 'pending' ? 'Pending' : 'History', value: '${leave.length + overtime.length + registrations.length}'),
+            SmartHrCompactMetricChip(label: 'Leave', value: '${leave.length}', accent: const Color(0xFF0284C7)),
+            SmartHrCompactMetricChip(label: 'OT', value: '${overtime.length}', accent: const Color(0xFFD97706)),
+          ],
+        ),
         const SizedBox(height: 8),
         DropdownButtonFormField<String>(
+          isExpanded: true,
           key: ValueKey('view-$view'),
           initialValue: view,
           decoration: const InputDecoration(labelText: 'Request status'),
           items: const [
-            DropdownMenuItem(value: 'pending', child: Text('Pending requests')),
-            DropdownMenuItem(value: 'history', child: Text('Non-pending history')),
+            DropdownMenuItem(value: 'pending', child: Text('Pending requests', maxLines: 1, overflow: TextOverflow.ellipsis)),
+            DropdownMenuItem(value: 'history', child: Text('Non-pending history', maxLines: 1, overflow: TextOverflow.ellipsis)),
           ],
           onChanged: (value) {
             if (value != null && value != view) {
@@ -662,14 +707,15 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
         ),
         const SizedBox(height: 12),
         DropdownButtonFormField<String>(
+          isExpanded: true,
           key: ValueKey('type-$filter'),
           initialValue: filter,
           decoration: const InputDecoration(labelText: 'Request type'),
           items: const [
-            DropdownMenuItem(value: 'all', child: Text('All types')),
-            DropdownMenuItem(value: 'accounts', child: Text('Employee accounts')),
-            DropdownMenuItem(value: 'leave', child: Text('Leave only')),
-            DropdownMenuItem(value: 'overtime', child: Text('OT only')),
+            DropdownMenuItem(value: 'all', child: Text('All types', maxLines: 1, overflow: TextOverflow.ellipsis)),
+            DropdownMenuItem(value: 'accounts', child: Text('Employee accounts', maxLines: 1, overflow: TextOverflow.ellipsis)),
+            DropdownMenuItem(value: 'leave', child: Text('Leave only', maxLines: 1, overflow: TextOverflow.ellipsis)),
+            DropdownMenuItem(value: 'overtime', child: Text('OT only', maxLines: 1, overflow: TextOverflow.ellipsis)),
           ],
           onChanged: (value) { if (value != null) setState(() => filter = value); },
         ),
@@ -681,51 +727,64 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
         const SizedBox(height: 12),
         Text('Request date',
             style: Theme.of(context).textTheme.titleMedium),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          OutlinedButton.icon(
-            onPressed: () async {
-              final picked = await showDatePicker(
-                context: context,
-                initialDate: createdFrom ?? DateTime.now(),
-                firstDate: DateTime(2000),
-                lastDate: DateTime.now().add(const Duration(days: 1)),
-              );
-              if (picked != null && mounted) setState(() => createdFrom = picked);
-            },
-            icon: const Icon(Icons.event),
-            label: Text(createdFrom == null
-                ? 'From date' : 'From ${createdFrom!.year}-${createdFrom!.month}-${createdFrom!.day}'),
-          ),
-          OutlinedButton.icon(
-            onPressed: () async {
-              final picked = await showDatePicker(
-                context: context,
-                initialDate: createdThrough ?? DateTime.now(),
-                firstDate: DateTime(2000),
-                lastDate: DateTime.now().add(const Duration(days: 1)),
-              );
-              if (picked != null && mounted) setState(() => createdThrough = picked);
-            },
-            icon: const Icon(Icons.event_available),
-            label: Text(createdThrough == null
-                ? 'Through date' : 'Through ${createdThrough!.year}-${createdThrough!.month}-${createdThrough!.day}'),
-          ),
-          TextButton.icon(
-            onPressed: () => setState(() {
-              createdFrom = null;
-              createdThrough = null;
-              ageFilter = 'all';
-              historyStatus = 'all';
-              filter = 'all';
-              sortOrder = 'newest';
-              search = '';
-              searchController.clear();
-              batchPage = 0;
-            }),
-            icon: const Icon(Icons.filter_alt_off_outlined),
-            label: const Text('Reset all filters'),
-          ),
-        ]),
+        SmartHrResponsiveGrid(
+          mobileColumns: 2,
+          tabletColumns: 3,
+          desktopColumns: 3,
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            OutlinedButton.icon(
+              onPressed: () async {
+                final picked = await showDatePicker(
+                  context: context,
+                  initialDate: createdFrom ?? DateTime.now(),
+                  firstDate: DateTime(2000),
+                  lastDate: DateTime.now().add(const Duration(days: 1)),
+                );
+                if (picked != null && mounted) setState(() => createdFrom = picked);
+              },
+              icon: const Icon(Icons.event, size: 18),
+              label: Text(
+                createdFrom == null ? 'From date' : '${createdFrom!.year}-${createdFrom!.month}-${createdFrom!.day}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final picked = await showDatePicker(
+                  context: context,
+                  initialDate: createdThrough ?? DateTime.now(),
+                  firstDate: DateTime(2000),
+                  lastDate: DateTime.now().add(const Duration(days: 1)),
+                );
+                if (picked != null && mounted) setState(() => createdThrough = picked);
+              },
+              icon: const Icon(Icons.event_available, size: 18),
+              label: Text(
+                createdThrough == null ? 'Through date' : '${createdThrough!.year}-${createdThrough!.month}-${createdThrough!.day}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => setState(() {
+                createdFrom = null;
+                createdThrough = null;
+                ageFilter = 'all';
+                historyStatus = 'all';
+                filter = 'all';
+                sortOrder = 'newest';
+                search = '';
+                searchController.clear();
+                batchPage = 0;
+              }),
+              icon: const Icon(Icons.filter_alt_off_outlined, size: 18),
+              label: const Text('Reset all filters', maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+          ],
+        ),
         if (createdFrom != null && createdThrough != null &&
             createdFrom!.isAfter(createdThrough!))
           const Text('Date range is reversed; no requests will match.'),
@@ -786,16 +845,17 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
           
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
+            isExpanded: true,
             key: ValueKey('age-$ageFilter'),
             initialValue: ageFilter,
             decoration: const InputDecoration(labelText: 'Request age (leave / OT only)'),
             items: const [
-              DropdownMenuItem(value: 'all', child: Text('Any age')),
-              DropdownMenuItem(value: 'under3', child: Text('Under 3 days')),
-              DropdownMenuItem(value: '3to6', child: Text('3–6 days')),
-              DropdownMenuItem(value: '3', child: Text('3+ days pending')),
-              DropdownMenuItem(value: '7', child: Text('7+ days pending')),
-              DropdownMenuItem(value: 'unknown', child: Text('Unknown / future creation date')),
+              DropdownMenuItem(value: 'all', child: Text('Any age', maxLines: 1, overflow: TextOverflow.ellipsis)),
+              DropdownMenuItem(value: 'under3', child: Text('Under 3 days', maxLines: 1, overflow: TextOverflow.ellipsis)),
+              DropdownMenuItem(value: '3to6', child: Text('3–6 days', maxLines: 1, overflow: TextOverflow.ellipsis)),
+              DropdownMenuItem(value: '3', child: Text('3+ days pending', maxLines: 1, overflow: TextOverflow.ellipsis)),
+              DropdownMenuItem(value: '7', child: Text('7+ days pending', maxLines: 1, overflow: TextOverflow.ellipsis)),
+              DropdownMenuItem(value: 'unknown', child: Text('Unknown / future creation date', maxLines: 1, overflow: TextOverflow.ellipsis)),
             ],
             onChanged: (value) {
               if (value != null) setState(() => ageFilter = value);
@@ -807,14 +867,15 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
         if (view == 'history') ...[
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
+            isExpanded: true,
             key: ValueKey('history-$historyStatus'),
             initialValue: historyStatus,
             decoration: const InputDecoration(labelText: 'History status'),
             items: const [
-              DropdownMenuItem(value: 'all', child: Text('All non-pending statuses')),
-              DropdownMenuItem(value: 'approved', child: Text('Approved')),
-              DropdownMenuItem(value: 'rejected', child: Text('Rejected')),
-              DropdownMenuItem(value: 'cancelled', child: Text('Cancelled')),
+              DropdownMenuItem(value: 'all', child: Text('All non-pending statuses', maxLines: 1, overflow: TextOverflow.ellipsis)),
+              DropdownMenuItem(value: 'approved', child: Text('Approved', maxLines: 1, overflow: TextOverflow.ellipsis)),
+              DropdownMenuItem(value: 'rejected', child: Text('Rejected', maxLines: 1, overflow: TextOverflow.ellipsis)),
+              DropdownMenuItem(value: 'cancelled', child: Text('Cancelled', maxLines: 1, overflow: TextOverflow.ellipsis)),
             ],
             onChanged: (value) {
               if (value != null) setState(() => historyStatus = value);
@@ -823,12 +884,13 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
         ],
         const SizedBox(height: 12),
         DropdownButtonFormField<String>(
+          isExpanded: true,
           key: ValueKey('sort-$sortOrder'),
           initialValue: sortOrder,
           decoration: const InputDecoration(labelText: 'Sort by date'),
           items: const [
-            DropdownMenuItem(value: 'newest', child: Text('Newest first')),
-            DropdownMenuItem(value: 'oldest', child: Text('Oldest first (pending triage)')),
+            DropdownMenuItem(value: 'newest', child: Text('Newest first', maxLines: 1, overflow: TextOverflow.ellipsis)),
+            DropdownMenuItem(value: 'oldest', child: Text('Oldest first (pending triage)', maxLines: 1, overflow: TextOverflow.ellipsis)),
           ],
           onChanged: (value) { if (value != null) setState(() => sortOrder = value); },
         ),
@@ -939,22 +1001,38 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
           const SizedBox(height: 8),
           Text('Pending request triage (loaded leave / OT only)',
               style: Theme.of(context).textTheme.titleMedium),
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            for (final category in const ['7+ days', '3-6 days',
-                'Under 3 days', 'Date unknown'])
-              Chip(label: Text('$category: '
-                  '${[...leave, ...overtime].where((r) => triageLabel(r) == category).length}')),
-          ]),
+          SmartHrResponsiveGrid(
+            mobileColumns: 2,
+            tabletColumns: 4,
+            desktopColumns: 4,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final category in const ['7+ days', '3-6 days', 'Under 3 days', 'Date unknown'])
+                SmartHrCompactMetricChip(
+                  label: category,
+                  value: '${[...leave, ...overtime].where((r) => triageLabel(r) == category).length}',
+                ),
+            ],
+          ),
           const Text('Age categories are informational only; no SLA, automatic escalation or notification is configured.'),
         ],
         Text('Matching visible items: $visibleCount'),
         if (view == 'history' && !loading && lastUpdated != null)
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            for (final status in const ['approved', 'rejected', 'cancelled'])
-              Chip(label: Text('$status: '
-                '${[...leave, ...overtime].where((r) =>
-                  r['status']?.toString().toLowerCase() == status).length}')),
-          ]),
+          SmartHrResponsiveGrid(
+            mobileColumns: 3,
+            tabletColumns: 3,
+            desktopColumns: 3,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final status in const ['approved', 'rejected', 'cancelled'])
+                SmartHrCompactMetricChip(
+                  label: status[0].toUpperCase() + status.substring(1),
+                  value: '${[...leave, ...overtime].where((r) => r['status']?.toString().toLowerCase() == status).length}',
+                ),
+            ],
+          ),
 
         if (view == 'pending') ...[
           const SizedBox(height: 12),
@@ -971,13 +1049,14 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
             } : null,
           ),
           DropdownButtonFormField<int>(
+            isExpanded: true,
             key: ValueKey('attention-$attentionThresholdDays'),
             initialValue: attentionThresholdDays,
             decoration: const InputDecoration(labelText: 'Attention threshold'),
             items: const [
-              DropdownMenuItem(value: 1, child: Text('1+ day pending')),
-              DropdownMenuItem(value: 3, child: Text('3+ days pending')),
-              DropdownMenuItem(value: 7, child: Text('7+ days pending')),
+              DropdownMenuItem(value: 1, child: Text('1+ day pending', maxLines: 1, overflow: TextOverflow.ellipsis)),
+              DropdownMenuItem(value: 3, child: Text('3+ days pending', maxLines: 1, overflow: TextOverflow.ellipsis)),
+              DropdownMenuItem(value: 7, child: Text('7+ days pending', maxLines: 1, overflow: TextOverflow.ellipsis)),
             ],
             onChanged: (value) {
               if (value != null && preferencesLoaded) {
@@ -1074,11 +1153,18 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
           const SizedBox(height: 8),
           Text('Attention summary (loaded leave / OT only)',
               style: Theme.of(context).textTheme.titleMedium),
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            Chip(label: Text('$attentionThresholdDays+ days: $thresholdCount')),
-            Chip(label: Text('7+ days: $overdueSeven')),
-            Chip(label: Text('Unknown age: $unknownAge')),
-          ]),
+          SmartHrResponsiveGrid(
+            mobileColumns: 3,
+            tabletColumns: 3,
+            desktopColumns: 3,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              SmartHrCompactMetricChip(label: '$attentionThresholdDays+ d', value: '$thresholdCount'),
+              SmartHrCompactMetricChip(label: '7+ d', value: '$overdueSeven', accent: const Color(0xFFDC2626)),
+              SmartHrCompactMetricChip(label: 'Unknown', value: '$unknownAge', accent: const Color(0xFF64748B)),
+            ],
+          ),
           const Text('These are on-screen indicators, not delivered notifications. '
               'Age is based on device time and available creation timestamps.'),
           Align(
