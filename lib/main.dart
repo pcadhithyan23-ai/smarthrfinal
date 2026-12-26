@@ -184,7 +184,8 @@ class _SmartHrStartupState extends State<SmartHrStartup> {
         }
         unawaited(_setPendingRecovery(false));
       }),
-      Future<void>.delayed(const Duration(milliseconds: 1600)),
+      SmartHrThemeController.init(),
+      SmartHrAppLockController.init(),
     ]);
     unawaited(
       push.loadLibrary().then((_) => push.SmartHrPush.start(
@@ -222,7 +223,7 @@ class _SmartHrStartupState extends State<SmartHrStartup> {
                   ),
                   child: TweenAnimationBuilder<double>(
                     tween: Tween(begin: 0.0, end: 1.0),
-                    duration: const Duration(milliseconds: 1100),
+                    duration: const Duration(milliseconds: 450),
                     curve: Curves.easeOutCubic,
                     builder: (context, value, child) => Opacity(
                       opacity: value,
@@ -748,7 +749,7 @@ class _LoginPageState extends State<LoginPage> {
         ),
       ),
       if (error != null) Padding(padding: const EdgeInsets.only(top: 12),
-        child: Text(error!, style: const TextStyle(color: Color(0xFFB42318)))),
+        child: SmartHrErrorBanner(error!, margin: EdgeInsets.zero)),
       Align(alignment: Alignment.centerRight, child: TextButton(
         onPressed: busy ? null : () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ForgotPasswordPage())),
         child: const Text('Forgot password?'))),
@@ -939,7 +940,10 @@ class _RegisterPageState extends State<RegisterPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(message!, style: TextStyle(color: success ? const Color(0xFF14803C) : Theme.of(context).colorScheme.error)),
+            if (success)
+              Text(message!, style: const TextStyle(color: Color(0xFF14803C)))
+            else
+              SmartHrErrorBanner(message!, margin: EdgeInsets.zero),
             if (alreadyRegistered) ...[
               const SizedBox(height: 10),
               OutlinedButton.icon(
@@ -1149,10 +1153,12 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
       if (message != null)
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 14),
-          child: Text(
-            message!,
-            style: TextStyle(color: isError ? Theme.of(context).colorScheme.error : const Color(0xFF14803C)),
-          ),
+          child: isError
+              ? SmartHrErrorBanner(message!, margin: EdgeInsets.zero)
+              : Text(
+                  message!,
+                  style: const TextStyle(color: Color(0xFF14803C)),
+                ),
         ),
       const SizedBox(height: 16),
       SizedBox(height: 48, child: FilledButton.icon(
@@ -1280,7 +1286,7 @@ class _ResetPasswordPageState extends State<ResetPasswordPage> {
       if (error != null)
         Padding(
           padding: const EdgeInsets.only(top: 12),
-          child: Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          child: SmartHrErrorBanner(error!, margin: EdgeInsets.zero),
         ),
       const SizedBox(height: 20),
       SizedBox(
@@ -1827,8 +1833,12 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
             .timeout(const Duration(seconds: 15)),
         fetchMyCustomModules(client),
         SmartHrUpdateTagTracker.ensureLoaded(user.id),
-        SmartHrLiveFeatureTags.syncFromServer(client),
       ]);
+      unawaited(
+        SmartHrLiveFeatureTags.syncFromServer(client).then((_) {
+          if (mounted) setState(() {});
+        }).catchError((Object _) {}),
+      );
       if (!mounted) return;
       final row = boot[0] as Map<String, dynamic>?;
       final loadedModules = row?['status'] == 'active'
@@ -2413,8 +2423,9 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     } catch (e) {
       _openingRoute = false;
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(smartHrErrorMessageOr(e, 'Unable to load screen. Check your connection and try again.'))),
+        showSmartHrErrorSnackBar(
+          context,
+          smartHrErrorMessageOr(e, 'Unable to load screen. Check your connection and try again.'),
         );
       }
       return;
@@ -2544,8 +2555,9 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     if (action != null) {
       action();
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('$m is not available for your account access.')),
+      showSmartHrErrorSnackBar(
+        context,
+        '$m is not available for your account access.',
       );
     }
   }
@@ -2784,8 +2796,9 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                 _employeeTheme.value = false;
               } catch (e) {
                 if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Sign out failed: ${smartHrErrorMessage(e)}')),
+                  showSmartHrErrorSnackBar(
+                    context,
+                    'Sign out failed: ${smartHrErrorMessage(e)}',
                   );
                 }
               }
@@ -2847,9 +2860,9 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
           ? Center(child: Padding(
               padding: const EdgeInsets.all(16),
               child: Column(mainAxisSize: MainAxisSize.min, children: [
-                const Icon(Icons.wifi_off_outlined, size: 42),
+                const Icon(Icons.wifi_off_outlined, size: 42, color: Color(0xFFDC2626)),
                 const SizedBox(height: 12),
-                SelectableText(failure!, textAlign: TextAlign.center),
+                SmartHrErrorBanner(failure!, margin: EdgeInsets.zero),
                 const SizedBox(height: 16),
                 FilledButton.icon(
                   onPressed: () {
@@ -3077,11 +3090,9 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                     const SizedBox(height: 8),
                     if (showOrgOverview) ...[
                       if (statsLoading) const LinearProgressIndicator(),
-                      if (statsError != null) Text(statsError!,
-                        style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                      if (statsError != null) SmartHrErrorBanner(statsError!),
                       if (attendanceSummaryError != null)
-                        Text(attendanceSummaryError!,
-                          style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                        SmartHrErrorBanner(attendanceSummaryError!),
                       LayoutBuilder(builder: (context, size) {
                         final cols = size.maxWidth >= 860 ? 3 : (size.maxWidth >= 340 ? 2 : 1);
                         final statCards = <Widget>[

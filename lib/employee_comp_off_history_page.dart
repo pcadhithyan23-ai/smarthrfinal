@@ -90,7 +90,7 @@ class _EmployeeCompOffHistoryPageState extends State<EmployeeCompOffHistoryPage>
             const SizedBox(height: 16),
             const SmartHrSectionTitle(title: 'Transaction History', icon: Icons.history_rounded),
             if (loading) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
-            if (error != null) Card(child: Padding(padding: const EdgeInsets.all(14), child: Text('Unable to load history: $error', style: const TextStyle(color: Colors.red)))),
+            if (error != null) SmartHrErrorBanner(error!),
             if (!loading && error == null && entries.isEmpty)
               const SmartHrEmptyCard(
                 icon: Icons.event_note_outlined,
@@ -99,7 +99,7 @@ class _EmployeeCompOffHistoryPageState extends State<EmployeeCompOffHistoryPage>
               ),
             ...entries.map(_entryCard),
             const SizedBox(height: 20),
-            const Center(child: Text('Developed by Vignesh', style: TextStyle(fontSize: 11, color: Colors.grey))),
+            const Center(child: Text('Developed by Adhithyan', style: TextStyle(fontSize: 11, color: Colors.grey))),
           ],
         ),
       ),

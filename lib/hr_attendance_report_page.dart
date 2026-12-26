@@ -874,9 +874,10 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Review failed: ${smartHrErrorMessage(e)}')),
-      );
+        showSmartHrErrorSnackBar(
+          context,
+          'Review failed: ${smartHrErrorMessage(e)}',
+        );
       }
     }
   }
@@ -1007,8 +1008,10 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
                   try { await exportAudit(); }
                   catch (e) {
                     if (dialogContext.mounted) {
-                      ScaffoldMessenger.of(dialogContext).showSnackBar(
-                      SnackBar(content: Text('Export failed: ${smartHrErrorMessage(e)}')));
+                      showSmartHrErrorSnackBar(
+                        dialogContext,
+                        'Export failed: ${smartHrErrorMessage(e)}',
+                      );
                     }
                   }
                 }),
@@ -1017,8 +1020,10 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
         }));
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Cannot load audit history: ${smartHrErrorMessage(e)}')));
+        showSmartHrErrorSnackBar(
+          context,
+          'Cannot load audit history: ${smartHrErrorMessage(e)}',
+        );
       }
     }
   }
@@ -1035,8 +1040,10 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
       for (final r in rows) { reviews[r['work_date'].toString()] = Map<String, dynamic>.from(r); }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Review status unavailable: ${smartHrErrorMessage(e)}')));
+        showSmartHrErrorSnackBar(
+          context,
+          'Review status unavailable: ${smartHrErrorMessage(e)}',
+        );
       }
     }
     if (!mounted) return;
@@ -1191,8 +1198,10 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('$format export failed: ${smartHrErrorMessage(e)}')));
+        showSmartHrErrorSnackBar(
+          context,
+          '$format export failed: ${smartHrErrorMessage(e)}',
+        );
       }
     } finally {
       if (mounted) setState(() => exporting = false);
@@ -1377,7 +1386,7 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
       ]),
       const SizedBox(height: 8),
       if (loading) const LinearProgressIndicator(),
-      if (error != null) SelectableText('Report unavailable: $error', style: TextStyle(color: Theme.of(context).colorScheme.error)),
+      if (error != null) SmartHrErrorBanner('Report unavailable: $error'),
       const SizedBox(height: 4),
       if (!loading && error == null && visible.isEmpty)
         const Padding(

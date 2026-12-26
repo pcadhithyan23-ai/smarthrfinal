@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'smarthr_dialog_utils.dart';
+import 'smarthr_error_messages.dart';
 import 'smarthr_new_tag.dart';
 import 'smarthr_theme.dart';
 
@@ -162,9 +163,7 @@ class _AdminFeatureTagsDialogState extends State<_AdminFeatureTagsDialog> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not update tag: $e')),
-        );
+        showSmartHrErrorSnackBar(context, smartHrErrorMessage(e));
       }
     } finally {
       if (mounted) setState(() => _busyKey = null);

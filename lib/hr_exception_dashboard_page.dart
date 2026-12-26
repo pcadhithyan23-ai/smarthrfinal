@@ -405,11 +405,13 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
       if (mounted) setState(() => bulkSaving = false);
     }
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+    showSmartHrSnackBar(
+      context,
+      '$success reviewed; ${failures.length} failed.'
+      '${failures.isEmpty ? '' : ' First failure: ${failures.first}'}',
+      isError: failures.isNotEmpty,
       duration: const Duration(seconds: 8),
-      content: Text('$success reviewed; ${failures.length} failed.'
-        '${failures.isEmpty ? '' : ' First failure: ${failures.first}'}'),
-    ));
+    );
     await refresh();
   }
 
@@ -716,19 +718,21 @@ class _HrExceptionDashboardPageState extends State<HrExceptionDashboardPage> {
             try { await printAnalyticsPdf(visible); }
             catch (e) {
               if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('PDF report failed: ${smartHrErrorMessage(e)}')));
+                showSmartHrErrorSnackBar(
+                  context,
+                  'PDF report failed: ${smartHrErrorMessage(e)}',
+                );
               }
             }
           }, icon: const Icon(Icons.picture_as_pdf_outlined)),
         IconButton(tooltip: 'Export filtered CSV', onPressed: loading || bulkSaving || visible.isEmpty ? null : () async {
           try { await exportVisible(visible); }
-          catch (e) { if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('CSV export failed: ${smartHrErrorMessage(e)}'))); }
+          catch (e) { if (context.mounted) showSmartHrErrorSnackBar(context, 'CSV export failed: ${smartHrErrorMessage(e)}'); }
         }, icon: const Icon(Icons.download_outlined)),
         IconButton(tooltip: 'Refresh', onPressed: loading || bulkSaving ? null : refresh, icon: const Icon(Icons.refresh)),
       ]),
       body: loading ? const SmartHrSkeletonLoader.page(rows: 6) :
-      error != null ? Center(child: SelectableText('Unable to load dashboard: $error')) :
+      error != null ? Center(child: Padding(padding: const EdgeInsets.all(16), child: SmartHrErrorBanner('Unable to load dashboard: $error'))) :
       ListView(padding: const EdgeInsets.all(16), children: [
         SmartHrReveal(delayMs: 70, child: SmartHrReveal(delayMs: 65, child: const SmartHrSectionHeader(title: 'Attendance Exceptions', subtitle: 'Investigate late arrivals and early departures', icon: Icons.fact_check_outlined))),
         const SizedBox(height: 16),

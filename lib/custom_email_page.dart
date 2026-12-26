@@ -181,16 +181,18 @@ class _CustomEmailPageState extends State<CustomEmailPage> {
     });
 
     if (invalid.isNotEmpty && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Skipped invalid email(s): ${invalid.join(', ')}')),
+      showSmartHrErrorSnackBar(
+        context,
+        'Skipped invalid email(s): ${invalid.join(', ')}',
       );
     }
   }
 
   Future<void> _pickAttachments() async {
     if (attachments.length >= 5) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Maximum 5 documents allowed per email.')),
+      showSmartHrErrorSnackBar(
+        context,
+        'Maximum 5 documents allowed per email.',
       );
       return;
     }
@@ -250,28 +252,30 @@ class _CustomEmailPageState extends State<CustomEmailPage> {
     final msg = messageCtrl.text.trim();
 
     if (selectedIds.isEmpty && customEmails.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Select at least one employee or add an email recipient.'),
-        ),
+      showSmartHrErrorSnackBar(
+        context,
+        'Select at least one employee or add an email recipient.',
       );
       return;
     }
     if (subj.length < 2) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter an email subject (minimum 2 characters).')),
+      showSmartHrErrorSnackBar(
+        context,
+        'Enter an email subject (minimum 2 characters).',
       );
       return;
     }
     if (msg.length < 3) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter a message (minimum 3 characters).')),
+      showSmartHrErrorSnackBar(
+        context,
+        'Enter a message (minimum 3 characters).',
       );
       return;
     }
     if (selectedIds.length + customEmails.length > 200) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Maximum 200 total recipients per batch.')),
+      showSmartHrErrorSnackBar(
+        context,
+        'Maximum 200 total recipients per batch.',
       );
       return;
     }
@@ -370,9 +374,7 @@ class _CustomEmailPageState extends State<CustomEmailPage> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(smartHrErrorMessage(e))),
-        );
+        showSmartHrErrorSnackBar(context, smartHrErrorMessage(e));
       }
     } finally {
       if (mounted) setState(() => sending = false);

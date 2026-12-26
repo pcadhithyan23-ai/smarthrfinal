@@ -119,9 +119,7 @@ class _ScheduledReportsPageState extends State<ScheduledReportsPage> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(smartHrErrorMessage(e))),
-        );
+        showSmartHrErrorSnackBar(context, smartHrErrorMessage(e));
       }
     } finally {
       if (mounted) setState(() => saving = false);
@@ -132,9 +130,7 @@ class _ScheduledReportsPageState extends State<ScheduledReportsPage> {
     if (sendingDigest) return;
     final recipients = _parsedEmails();
     if (recipients.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Add at least one recipient email first.')),
-      );
+      showSmartHrErrorSnackBar(context, 'Add at least one recipient email first.');
       return;
     }
     setState(() => sendingDigest = true);
@@ -190,8 +186,9 @@ class _ScheduledReportsPageState extends State<ScheduledReportsPage> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not send digest: ${smartHrErrorMessage(e)}')),
+        showSmartHrErrorSnackBar(
+          context,
+          'Could not send digest: ${smartHrErrorMessage(e)}',
         );
       }
     } finally {
@@ -292,16 +289,7 @@ class _ScheduledReportsPageState extends State<ScheduledReportsPage> {
             icon: Icons.schedule_send_outlined,
           ),
           if (loading || saving || sendingDigest) const LinearProgressIndicator(),
-          if (error != null)
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Text(
-                  'Digest settings unavailable ($error). Run PHASE131 SQL migration in Supabase SQL Editor.',
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ),
-            ),
+          if (error != null) SmartHrErrorBanner(error!),
           const SizedBox(height: 12),
           Card(
             child: Padding(

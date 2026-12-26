@@ -401,7 +401,7 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
                       icon: Icons.info_outline_rounded,
                       accent: Colors.amber.shade800,
                       text:
-                          'Run PHASE126 SQL in Supabase to store expiry days in database.',
+                          'Expiry duration settings are temporarily unavailable. Contact your administrator.',
                     ),
                   ],
                   if (failure != null) ...[
@@ -559,7 +559,7 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
                       icon: Icons.warning_amber_rounded,
                       accent: Colors.amber.shade800,
                       text:
-                          'Run PHASE126_DECORATIONS_AND_ANNOUNCEMENT_EXPIRY.sql in Supabase SQL Editor first to save decorations for all users.',
+                          'Company-wide celebration themes are temporarily unavailable. Contact your administrator.',
                     ),
                     const SizedBox(height: 12),
                   ],
@@ -940,9 +940,7 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Delete failed: ${smartHrErrorMessage(e)}')),
-        );
+        showSmartHrErrorSnackBar(context, 'Delete failed: ${smartHrErrorMessage(e)}');
       }
     } finally {
       if (mounted) setState(() => saving = false);
@@ -1018,10 +1016,7 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
                   ? Center(
                       child: Padding(
                         padding: const EdgeInsets.all(20),
-                        child: Text(
-                          error!,
-                          textAlign: TextAlign.center,
-                        ),
+                        child: SmartHrErrorBanner(error!),
                       ),
                     )
                   : RefreshIndicator(

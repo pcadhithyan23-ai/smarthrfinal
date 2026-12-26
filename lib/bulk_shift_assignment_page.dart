@@ -234,8 +234,9 @@ class _BulkShiftAssignmentPageState extends State<BulkShiftAssignmentPage> {
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Shift save failed: ${smartHrErrorMessage(e)}')),
+        showSmartHrErrorSnackBar(
+          context,
+          'Shift save failed: ${smartHrErrorMessage(e)}',
         );
       }
     } finally {
@@ -359,14 +360,12 @@ class _BulkShiftAssignmentPageState extends State<BulkShiftAssignmentPage> {
             _selectedIds.remove(id);
           }
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              failures.isEmpty
-                  ? 'Saved $saved ${_recurring ? 'recurring ' : ''}shift assignment(s).'
-                  : '$saved saved; ${failures.length} failed (${failures.first}).',
-            ),
-          ),
+        showSmartHrSnackBar(
+          context,
+          failures.isEmpty
+              ? 'Saved $saved ${_recurring ? 'recurring ' : ''}shift assignment(s).'
+              : '$saved saved; ${failures.length} failed (${failures.first}).',
+          isError: failures.isNotEmpty,
         );
       }
     }

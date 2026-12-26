@@ -676,6 +676,7 @@ class _ShiftsPageState extends State<ShiftsPage> {
                       api: api,
                       employees: employees,
                       canManage: widget.canManage,
+                      onChanged: refresh,
                     ),
                   if (_activeSection == 0) ...[
 

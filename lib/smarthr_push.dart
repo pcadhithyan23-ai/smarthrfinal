@@ -79,37 +79,8 @@ class SmartHrPush {
     final dedupKey = (key != null && key.isNotEmpty)
         ? key
         : (message.messageId ?? '$title|$body');
-    final eventType = message.data['event_type']?.toString().trim() ?? '';
     unawaited(SmartHrSound.playNotification(dedupKey: dedupKey));
     showBrowserPushNotice(title.isEmpty ? 'SmartHr' : title, body);
-
-    final messenger = messengerKey.currentState;
-    if (messenger == null) return;
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 6),
-          action: eventType.isNotEmpty && navigatorKey != null
-              ? SnackBarAction(
-                  label: 'Open',
-                  textColor: const Color(0xFF93C5FD),
-                  onPressed: () {
-                    unawaited(_openPushMessage(message));
-                  },
-                )
-              : null,
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (title.isNotEmpty) Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
-              if (body.isNotEmpty) Text(body),
-            ],
-          ),
-        ),
-      );
   }
 
   static Future<void> start({

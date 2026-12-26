@@ -2855,3 +2855,155 @@ class SmartHrSwitchTile extends StatelessWidget {
     );
   }
 }
+
+/// Consistent red alert card for inline error messages in Light & Dark modes.
+class SmartHrErrorBanner extends StatelessWidget {
+  final String message;
+  final bool selectable;
+  final EdgeInsetsGeometry? margin;
+
+  const SmartHrErrorBanner(
+    this.message, {
+    super.key,
+    this.selectable = true,
+    this.margin,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = SmartHrTheme.isDark(context);
+    final fg = isDark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C);
+    final bg = isDark ? const Color(0xFF33181C) : const Color(0xFFFEF2F2);
+    final border = isDark ? const Color(0xFF7F1D1D) : const Color(0xFFFECACA);
+    return Container(
+      margin: margin ?? const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: border),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.error_outline_rounded, size: 19, color: fg),
+          const SizedBox(width: 10),
+          Expanded(
+            child: selectable
+                ? SelectableText(
+                    message,
+                    style: TextStyle(
+                      color: fg,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      height: 1.4,
+                    ),
+                  )
+                : Text(
+                    message,
+                    style: TextStyle(
+                      color: fg,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      height: 1.4,
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Heuristic classifier so dynamic SnackBar helpers style errors in crimson red.
+bool smartHrLooksLikeError(String text) {
+  final s = text.trim().toLowerCase();
+  if (s.isEmpty) return false;
+  return s.contains('fail') ||
+      s.contains('unable') ||
+      s.contains('could not') ||
+      s.contains('error') ||
+      s.contains('invalid') ||
+      s.contains('unavailable') ||
+      s.contains('required') ||
+      s.contains('must ') ||
+      s.contains('cannot') ||
+      s.contains("can't") ||
+      s.contains('blocked') ||
+      s.contains('denied') ||
+      s.contains('expired') ||
+      s.contains('already exists') ||
+      s.contains('not found') ||
+      s.contains('not authorized') ||
+      s.contains('not permitted') ||
+      s.contains('not available') ||
+      s.contains('missing') ||
+      s.contains('enter a ') ||
+      s.contains('enter valid') ||
+      s.contains('select ') ||
+      s.contains('choose ') ||
+      s.contains('at least ') ||
+      s.contains('try again') ||
+      s.contains('offline') ||
+      s.contains('contact your hr') ||
+      s.contains('contact your administrator') ||
+      s.contains('exceed') ||
+      s.contains('unsupported') ||
+      s.contains('incorrect');
+}
+
+/// Consistent crimson-red floating SnackBar for all app error messages.
+SnackBar smartHrErrorSnackBar(
+  String message, {
+  Duration duration = const Duration(seconds: 4),
+}) =>
+    SnackBar(
+      behavior: SnackBarBehavior.floating,
+      duration: duration,
+      backgroundColor: const Color(0xFFDC2626),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      content: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          const Icon(Icons.error_outline_rounded, color: Colors.white, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+void showSmartHrErrorSnackBar(
+  BuildContext context,
+  String message, {
+  Duration duration = const Duration(seconds: 4),
+}) {
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(smartHrErrorSnackBar(message, duration: duration));
+}
+
+void showSmartHrSnackBar(
+  BuildContext context,
+  String message, {
+  bool? isError,
+  Duration duration = const Duration(seconds: 4),
+}) {
+  if (!context.mounted) return;
+  final errorMode = isError ?? smartHrLooksLikeError(message);
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      errorMode
+          ? smartHrErrorSnackBar(message, duration: duration)
+          : SnackBar(duration: duration, content: Text(message)),
+    );
+}

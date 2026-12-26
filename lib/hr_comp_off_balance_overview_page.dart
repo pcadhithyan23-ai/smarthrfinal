@@ -118,7 +118,7 @@ class _HrCompOffBalanceOverviewPageState extends State<HrCompOffBalanceOverviewP
           const SizedBox(height: 12),
           const SmartHrSectionTitle(title: 'Employee Balances', icon: Icons.groups_outlined),
           if (loading) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
-          if (error != null) Card(child: Padding(padding: const EdgeInsets.all(14), child: Text('Unable to load balances: $error', style: const TextStyle(color: Colors.red)))),
+          if (error != null) SmartHrErrorBanner(error!),
           if (!loading && error == null && list.isEmpty)
             const SmartHrEmptyCard(
               icon: Icons.event_busy_outlined,
@@ -175,7 +175,7 @@ class _HrCompOffBalanceOverviewPageState extends State<HrCompOffBalanceOverviewP
             ));
           }),
           const SizedBox(height: 20),
-          const Center(child: Text('Developed by Vignesh', style: TextStyle(fontSize: 11, color: Colors.grey))),
+          const Center(child: Text('Developed by Adhithyan', style: TextStyle(fontSize: 11, color: Colors.grey))),
         ],
       )),
     );

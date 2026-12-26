@@ -584,16 +584,33 @@ BEGIN
   IF v_shift_id IS NOT NULL THEN RETURN v_shift_id; END IF;
 
   IF to_regclass('public.employee_default_shift_history') IS NOT NULL THEN
-    EXECUTE 'SELECT shift_id FROM public.employee_default_shift_history WHERE employee_id = $1 AND effective_from <= $2 ORDER BY effective_from DESC, replaced_at DESC NULLS LAST LIMIT 1'
+    EXECUTE $q$
+      SELECT s.shift_id
+      FROM (
+        SELECT eds.shift_id, eds.effective_from, 1 AS rnk, null::timestamptz AS ts
+          FROM public.employee_default_shifts eds
+         WHERE eds.employee_id = $1 AND eds.effective_from <= $2
+        UNION ALL
+        SELECT h.shift_id, h.effective_from, 0 AS rnk,
+               coalesce(
+                 (to_jsonb(h) ->> 'replaced_at')::timestamptz,
+                 (to_jsonb(h) ->> 'changed_at')::timestamptz
+               ) AS ts
+          FROM public.employee_default_shift_history h
+         WHERE h.employee_id = $1 AND h.effective_from <= $2
+      ) s
+      ORDER BY s.effective_from DESC, s.rnk DESC, s.ts DESC NULLS LAST
+      LIMIT 1
+    $q$
       INTO v_shift_id
       USING p_employee_id, p_date;
-    IF v_shift_id IS NOT NULL THEN RETURN v_shift_id; END IF;
+  ELSE
+    SELECT eds.shift_id INTO v_shift_id
+    FROM public.employee_default_shifts eds
+    WHERE eds.employee_id = p_employee_id AND eds.effective_from <= p_date
+    ORDER BY eds.effective_from DESC
+    LIMIT 1;
   END IF;
-
-  SELECT eds.shift_id INTO v_shift_id
-  FROM public.employee_default_shifts eds
-  WHERE eds.employee_id = p_employee_id AND eds.effective_from <= p_date
-  LIMIT 1;
 
   RETURN v_shift_id;
 END;
@@ -685,12 +702,23 @@ BEGIN
     INSERT INTO public.shift_assignments (employee_id, shift_id, work_date)
     VALUES (v_req.requester_id, v_tgt_shift, v_req.work_date)
     ON CONFLICT (employee_id, work_date) DO UPDATE
-      SET shift_id = excluded.shift_id, assigned_at = now();
+      SET shift_id = excluded.shift_id;
 
     INSERT INTO public.shift_assignments (employee_id, shift_id, work_date)
     VALUES (v_req.target_employee_id, v_req_shift, v_req.work_date)
     ON CONFLICT (employee_id, work_date) DO UPDATE
-      SET shift_id = excluded.shift_id, assigned_at = now();
+      SET shift_id = excluded.shift_id;
+
+    IF EXISTS (
+      SELECT 1
+        FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND table_name = 'shift_assignments'
+         AND column_name = 'assigned_at'
+    ) THEN
+      EXECUTE 'UPDATE public.shift_assignments SET assigned_at = now() WHERE work_date = $1 AND employee_id IN ($2, $3)'
+        USING v_req.work_date, v_req.requester_id, v_req.target_employee_id;
+    END IF;
   END IF;
 
   UPDATE public.shift_swap_requests

@@ -160,7 +160,10 @@ class SmartHrAppLockController {
       }
       return (ok: false, error: 'Authentication cancelled or did not match.');
     } catch (e) {
-      return (ok: false, error: 'Unlock failed: $e');
+      return (
+        ok: false,
+        error: 'Device authentication failed. Use your SmartHr password instead.',
+      );
     }
   }
 
@@ -741,12 +744,9 @@ class _SmartHrSecurityAppearanceCardState
         final check = await SmartHrAppLockController.authenticateWithDevice();
         if (!check.ok) {
           if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                check.error ?? 'Verify using device lock or fingerprint to enable.',
-              ),
-            ),
+          showSmartHrErrorSnackBar(
+            context,
+            check.error ?? 'Verify using device lock or fingerprint to enable.',
           );
           return;
         }

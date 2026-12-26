@@ -78,7 +78,8 @@ class _PayrollPageState extends State<PayrollPage> {
       setState(() {
         _monthUnlockChecked = true;
         _monthUnlocked = false;
-        _monthUnlockError = 'Monthly payroll unlock setup is required. Apply Phase 21 SQL and refresh.';
+        _monthUnlockError =
+          'Monthly payroll schedule status is currently unavailable. Contact your administrator.';
       });
     }
   }
@@ -220,8 +221,10 @@ class _PayrollPageState extends State<PayrollPage> {
       ));
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('Unable to load the salary preview. Please try again.')));
+        showSmartHrErrorSnackBar(
+          context,
+          'Unable to load the salary preview. Please try again.',
+        );
       }
     }
   }
@@ -231,10 +234,14 @@ class _PayrollPageState extends State<PayrollPage> {
     // Never silently fall back to punch-only salary proration.
     try {
       final version = await db.rpc('payroll_paid_day_integration_version');
-      if (version != 2) throw StateError('Apply migration 032 for daily-wage support');
+      if (version != 2) {
+        throw StateError('Payroll configuration needs administrator attention.');
+      }
     } catch (e) {
-      throw StateError('Payroll generation blocked until migration 032 is applied '
-          'and tested on staging: ${smartHrErrorMessage(e)}');
+      if (e is StateError) rethrow;
+      throw StateError(
+        'Payroll generation is currently unavailable. Contact your administrator.',
+      );
     }
   }
 
@@ -245,8 +252,10 @@ class _PayrollPageState extends State<PayrollPage> {
     await checkMonthUnlock();
     if (!mounted || requestedMonth != selectedMonthKey) return;
     if (!_monthUnlocked) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
-          _monthUnlockError ?? 'Payroll will be available from ${_monthUnlockDate ?? 'the first of next month'}.' )));
+      showSmartHrErrorSnackBar(
+        context,
+        _monthUnlockError ?? 'Payroll will be available from ${_monthUnlockDate ?? 'the first of next month'}.',
+      );
       return;
     }
     await action(() async {
@@ -273,8 +282,10 @@ class _PayrollPageState extends State<PayrollPage> {
     await checkMonthUnlock();
     if (!mounted || requestedMonth != selectedMonthKey) return;
     if (!_monthUnlocked) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
-          _monthUnlockError ?? 'Payroll will be available from ${_monthUnlockDate ?? 'the first of next month'}.')));
+      showSmartHrErrorSnackBar(
+        context,
+        _monthUnlockError ?? 'Payroll will be available from ${_monthUnlockDate ?? 'the first of next month'}.',
+      );
       return;
     }
     final confirmed = await showDialog<bool>(
@@ -320,7 +331,9 @@ class _PayrollPageState extends State<PayrollPage> {
         final msg = '$e';
         if (msg.contains('payroll_regenerate_draft') &&
             (msg.contains('PGRST202') || msg.contains('Could not find') || msg.contains('does not exist'))) {
-          throw StateError('Run PHASE119_REGENERATE_DRAFT_PAYROLL.sql in Supabase SQL Editor first to regenerate draft payroll.');
+          throw StateError(
+          'Draft payroll recalculation is currently unavailable. Contact your administrator.',
+        );
         }
         rethrow;
       }
@@ -655,9 +668,10 @@ class _PayrollPageState extends State<PayrollPage> {
   }
   Future<void> bulkPayrollAdjustments() async {
     if (items.isEmpty || selectedStatus != 'draft') {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Generate or select a draft payroll run first.'),
-      ));
+      showSmartHrErrorSnackBar(
+        context,
+        'Generate or select a draft payroll run first.',
+      );
       return;
     }
     final changed = await Navigator.push<bool>(
@@ -830,8 +844,10 @@ class _PayrollPageState extends State<PayrollPage> {
           .select('status,pay_month').eq('id', runId).single();
       if (currentRun['status'] != 'approved') {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Payroll is not approved. Refresh and try again.')));
+          showSmartHrErrorSnackBar(
+            context,
+            'Payroll is not approved. Refresh and try again.',
+          );
         }
         return;
       }
@@ -849,7 +865,9 @@ class _PayrollPageState extends State<PayrollPage> {
       await csv_export.saveCsv(bytes, 'smarthr_bank_payment_$exportMonth.csv');
     } catch (e, stack) {
       assert(() { debugPrint('SmartHr bank export error: $e\n$stack'); return true; }());
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Export failed: ${smartHrErrorMessage(e)}')));
+      if (mounted) {
+        showSmartHrErrorSnackBar(context, 'Export failed: ${smartHrErrorMessage(e)}');
+      }
     }
   }
 
@@ -873,7 +891,12 @@ class _PayrollPageState extends State<PayrollPage> {
         filename: 'smarthr_payslip_${safeEmployeeCodeFilename(assignedCode)}_$payrollMonth.pdf',
       );
     } catch(e) {
-      if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Payslip export failed: ${smartHrErrorMessage(e)}')));
+      if (mounted) {
+        showSmartHrErrorSnackBar(
+          context,
+          'Payslip export failed: ${smartHrErrorMessage(e)}',
+        );
+      }
     }
   }
 
@@ -891,7 +914,7 @@ class _PayrollPageState extends State<PayrollPage> {
         SmartHrKeyboardField(controller:notes,decoration:const InputDecoration(labelText:'Notes (optional)',helperText:'Optional notes for this employee loan')),
         Text('Recovery starts ${month.year}-${month.month.toString().padLeft(2,'0')}. No money is disbursed.'),
       ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),
-      FilledButton(onPressed:busy?null:()async{final a=double.tryParse(principal.text),b=double.tryParse(installment.text);if(a==null||b==null||a<=0||b<=0||b>a){if(ctx.mounted)ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content:Text('Enter valid loan and installment amounts')));return;}try{await db.rpc('payroll_create_loan',params:{'p_employee':employee,'p_principal':a,'p_installment':b,'p_start':'${month.year}-${month.month.toString().padLeft(2,'0')}-01','p_notes':notes.text});if(ctx.mounted)Navigator.pop(ctx);if(mounted)await load();}catch(e){if(ctx.mounted)ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content:Text(smartHrErrorMessage(e))));}},child:const Text('Save loan'))],
+      FilledButton(onPressed:busy?null:()async{final a=double.tryParse(principal.text),b=double.tryParse(installment.text);if(a==null||b==null||a<=0||b<=0||b>a){if(ctx.mounted)showSmartHrErrorSnackBar(ctx,'Enter valid loan and installment amounts');return;}try{await db.rpc('payroll_create_loan',params:{'p_employee':employee,'p_principal':a,'p_installment':b,'p_start':'${month.year}-${month.month.toString().padLeft(2,'0')}-01','p_notes':notes.text});if(ctx.mounted)Navigator.pop(ctx);if(mounted)await load();}catch(e){if(ctx.mounted)showSmartHrErrorSnackBar(ctx,smartHrErrorMessage(e));}},child:const Text('Save loan'))],
     )));
     smarthrDisposeLater([principal,installment,notes]);
   }
@@ -899,8 +922,8 @@ class _PayrollPageState extends State<PayrollPage> {
     try {
       final rows=await db.from('employee_loans').select('id,employee_id,principal,monthly_installment,status,start_month,loan_repayments(amount)').order('created_at',ascending:false).limit(300);
       if(!mounted)return;
-      await showDialog<void>(context:context,builder:(ctx)=>_PayrollDialog(title:const Text('Employee loans'),content:SizedBox(width:(MediaQuery.of(ctx).size.width-64).clamp(260.0,550.0).toDouble(),child:ListView(shrinkWrap:true,children:[for(final l in rows)Builder(builder:(_){final rep=l['loan_repayments'] as List? ?? [];final paid=rep.fold<double>(0,(s,r)=>s+numValue(r['amount']));return ListTile(title:Text(employeeName('${l['employee_id']}')),subtitle:Text('Principal ${money(l['principal'])} | Repaid ${money(paid)} | Balance ${money((numValue(l['principal'])-paid).clamp(0,double.infinity))} | ${l['status']}'),trailing:PopupMenuButton<String>(onSelected:(v)async{try{await db.rpc('payroll_set_loan_status',params:{'p_loan':l['id'],'p_status':v});if(ctx.mounted)Navigator.pop(ctx);if(mounted)await loanOverview();}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(smartHrErrorMessage(e))));}},itemBuilder:(_)=>['active','paused','closed'].map((s)=>PopupMenuItem(value:s,child:Text(s))).toList()));})])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close'))]));
-    }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Loan report failed: ${smartHrErrorMessage(e)}')));}
+      await showDialog<void>(context:context,builder:(ctx)=>_PayrollDialog(title:const Text('Employee loans'),content:SizedBox(width:(MediaQuery.of(ctx).size.width-64).clamp(260.0,550.0).toDouble(),child:ListView(shrinkWrap:true,children:[for(final l in rows)Builder(builder:(_){final rep=l['loan_repayments'] as List? ?? [];final paid=rep.fold<double>(0,(s,r)=>s+numValue(r['amount']));return ListTile(title:Text(employeeName('${l['employee_id']}')),subtitle:Text('Principal ${money(l['principal'])} | Repaid ${money(paid)} | Balance ${money((numValue(l['principal'])-paid).clamp(0,double.infinity))} | ${l['status']}'),trailing:PopupMenuButton<String>(onSelected:(v)async{try{await db.rpc('payroll_set_loan_status',params:{'p_loan':l['id'],'p_status':v});if(ctx.mounted)Navigator.pop(ctx);if(mounted)await loanOverview();}catch(e){if(mounted)showSmartHrErrorSnackBar(context,smartHrErrorMessage(e));}},itemBuilder:(_)=>['active','paused','closed'].map((s)=>PopupMenuItem(value:s,child:Text(s))).toList()));})])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close'))]));
+    }catch(e){if(mounted)showSmartHrErrorSnackBar(context,'Loan report failed: ${smartHrErrorMessage(e)}');}
   }
   // Export the complete selected payroll run, never just the visible table page.
   Future<List<Map<String, dynamic>>> _allPayrollExportRows(String runId) async {
@@ -956,8 +979,10 @@ class _PayrollPageState extends State<PayrollPage> {
     } catch (e, stack) {
       assert(() { debugPrint('SmartHr CSV export: $e\n$stack'); return true; }());
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('CSV export failed: ${smartHrErrorMessage(e)}')));
+        showSmartHrErrorSnackBar(
+          context,
+          'CSV export failed: ${smartHrErrorMessage(e)}',
+        );
       }
     }
   }
@@ -1002,8 +1027,10 @@ class _PayrollPageState extends State<PayrollPage> {
     } catch (e, stack) {
       assert(() { debugPrint('SmartHr XLSX export: $e\n$stack'); return true; }());
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('XLSX export failed: ${smartHrErrorMessage(e)}')));
+        showSmartHrErrorSnackBar(
+          context,
+          'XLSX export failed: ${smartHrErrorMessage(e)}',
+        );
       }
     }
   }
@@ -1024,8 +1051,9 @@ class _PayrollPageState extends State<PayrollPage> {
       await csv_export.saveCsv(bytes, 'smarthr_payroll_analytics.csv');
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Analytics CSV export failed: ${smartHrErrorMessage(e)}')),
+        showSmartHrErrorSnackBar(
+          context,
+          'Analytics CSV export failed: ${smartHrErrorMessage(e)}',
         );
       }
     }
@@ -1135,8 +1163,10 @@ class _PayrollPageState extends State<PayrollPage> {
       ));
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Analytics failed: ${smartHrErrorMessage(e)}')));
+        showSmartHrErrorSnackBar(
+          context,
+          'Analytics failed: ${smartHrErrorMessage(e)}',
+        );
       }
     }
   }
@@ -1359,8 +1389,10 @@ class _PayrollPageState extends State<PayrollPage> {
       await csv_export.saveCsv(bytes, 'smarthr_payroll_audit.csv');
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Audit export failed: ${smartHrErrorMessage(e)}')));
+        showSmartHrErrorSnackBar(
+          context,
+          'Audit export failed: ${smartHrErrorMessage(e)}',
+        );
       }
     }
   }
@@ -1428,8 +1460,10 @@ class _PayrollPageState extends State<PayrollPage> {
       ));
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Audit history unavailable: ${smartHrErrorMessage(e)}')));
+        showSmartHrErrorSnackBar(
+          context,
+          'Audit history unavailable: ${smartHrErrorMessage(e)}',
+        );
       }
     }
   }
@@ -1866,8 +1900,10 @@ class _PayrollPageState extends State<PayrollPage> {
         filename: 'smarthr_payroll_register_${run['pay_month']}.pdf');
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('Payroll PDF export failed: ${smartHrErrorMessage(e)}')));
+        showSmartHrErrorSnackBar(
+          context,
+          'Payroll PDF export failed: ${smartHrErrorMessage(e)}',
+        );
       }
     }
   }
@@ -1905,8 +1941,10 @@ class _PayrollPageState extends State<PayrollPage> {
       await shareExtraPaymentPdf(row);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(smartHrErrorMessageOr(e, 'Unable to download payment slip.'))));
+        showSmartHrErrorSnackBar(
+          context,
+          smartHrErrorMessageOr(e, 'Unable to download payment slip.'),
+        );
       }
     }
   }
@@ -2031,8 +2069,7 @@ class _PayrollPageState extends State<PayrollPage> {
       ),
     ])),
     if (widget.admin && _monthUnlockError != null && !selectedMonthHasRun)
-      Padding(padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Text(_monthUnlockError!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
+      SmartHrErrorBanner(_monthUnlockError!),
     if(widget.admin && selectedStatus=='approved' && items.isNotEmpty)Padding(padding:const EdgeInsets.symmetric(vertical:8),child:OutlinedButton.icon(onPressed:busy?null:exportBankSheet,icon:const Icon(Icons.file_download),label:const Text('Export bank payment CSV'))),
     if(widget.admin && !selectedMonthHasRun && !busy)
       const Padding(
@@ -2067,7 +2104,7 @@ class _PayrollPageState extends State<PayrollPage> {
         ),
       ),
     if(busy)const LinearProgressIndicator(),
-    if(error!=null)Padding(padding:const EdgeInsets.all(12),child:SelectableText(error!,style:const TextStyle(color:Colors.red))),
+    if (error != null) SmartHrErrorBanner(error!),
     if(!widget.admin && runs.isNotEmpty)
       DropdownButtonFormField<String>(
         isExpanded: true,
@@ -2124,7 +2161,7 @@ class _PayrollPageState extends State<PayrollPage> {
       ],
     )),
     if(widget.admin && selectedRun!=null && selectedStatus=='approved')
-      Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: OutlinedButton.icon(icon: const Icon(Icons.payments_outlined), label: const Text('Salary payment management'), onPressed: busy ? null : () async { final runId = selectedRun; if (runId == null) return; final user=db.auth.currentUser; if(user==null)return; try { final p=await db.from('profiles').select('role,status').eq('id',user.id).single(); if(!context.mounted)return; if(p['role']=='super_admin' && p['status']=='active') Navigator.push(context, MaterialPageRoute(builder:(_)=>PayrollPaymentPage(runId:runId))); } catch (e) { if(context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(smartHrErrorMessageOr(e,'Unable to open payment management.')))); } })),
+      Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: OutlinedButton.icon(icon: const Icon(Icons.payments_outlined), label: const Text('Salary payment management'), onPressed: busy ? null : () async { final runId = selectedRun; if (runId == null) return; final user=db.auth.currentUser; if(user==null)return; try { final p=await db.from('profiles').select('role,status').eq('id',user.id).single(); if(!context.mounted)return; if(p['role']=='super_admin' && p['status']=='active') Navigator.push(context, MaterialPageRoute(builder:(_)=>PayrollPaymentPage(runId:runId))); } catch (e) { if(context.mounted) showSmartHrErrorSnackBar(context, smartHrErrorMessageOr(e,'Unable to open payment management.')); } })),
     if(widget.admin && widget.canDistributeSalary && selectedRun != null && selectedStatus == 'approved')
       Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: OutlinedButton.icon(
         onPressed: busy ? null : () async {
@@ -2136,10 +2173,10 @@ class _PayrollPageState extends State<PayrollPage> {
             final p = await db.from('profiles').select('role,status').eq('id',user.id).single();
             if(!context.mounted) return;
             if(p['role'] != 'super_admin' || p['status'] != 'active') {
-              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Only the administrator can send salary emails.'))); return;
+              showSmartHrErrorSnackBar(context, 'Only the administrator can send salary emails.'); return;
             }
             Navigator.push(context, MaterialPageRoute(builder: (_) => SalaryEmailPage(runId: runId, month: payrollMonth)));
-          } catch (e) { if(context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(smartHrErrorMessageOr(e, 'Unable to open salary emails. Please try again.')))); }
+          } catch (e) { if(context.mounted) showSmartHrErrorSnackBar(context, smartHrErrorMessageOr(e, 'Unable to open salary emails. Please try again.')); }
         }, icon: const Icon(Icons.mail_outline), label: const Text('Salary email distribution'))),
     if(widget.admin && selectedRun!=null && selectedStatus=='draft')Padding(padding:const EdgeInsets.symmetric(vertical:12),child:FilledButton.icon(icon:const Icon(Icons.verified),label:const Text('Approve and lock payroll'),onPressed:busy?null:()async{final yes = await showDialog<bool>(
       context: context,
@@ -2220,8 +2257,10 @@ class _PayrollPageState extends State<PayrollPage> {
       } catch (e) {
         if (mounted) setState(() => busy = false);
         if (!context.mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('Could not refresh payroll for approval: ${smartHrErrorMessage(e)}')));
+        showSmartHrErrorSnackBar(
+          context,
+          'Could not refresh payroll for approval: ${smartHrErrorMessage(e)}',
+        );
         return;
       }
       final issues = payrollReviewIssues();
@@ -2318,7 +2357,7 @@ class _PayrollPageState extends State<PayrollPage> {
         ]))),
     ],
     if (!widget.admin) ...[
-      if (extraError != null) Text(extraError!),
+      if (extraError != null) SmartHrErrorBanner(extraError!),
       for (final row in extraPayments) extraPaymentCard(row),
     ],
     const SizedBox(height:12), const SmartHrHelpNote('Review salary, paid days, overtime and deductions before approval. Payment exports do not transfer funds.'),

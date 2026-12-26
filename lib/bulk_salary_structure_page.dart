@@ -276,9 +276,7 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(smartHrErrorMessage(e))),
-        );
+        showSmartHrErrorSnackBar(context, smartHrErrorMessage(e));
       }
     } finally {
       if (mounted) setState(() => _savingIds.remove(id));
@@ -346,9 +344,7 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(smartHrErrorMessage(e))),
-        );
+        showSmartHrErrorSnackBar(context, smartHrErrorMessage(e));
       }
     }
   }
@@ -357,8 +353,9 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
     if (_selectedIds.isEmpty) return;
     final val = double.tryParse(_commonBasicController.text.trim());
     if (val == null || !val.isFinite || val < 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter a valid non-negative common basic salary.')),
+      showSmartHrErrorSnackBar(
+        context,
+        'Enter a valid non-negative common basic salary.',
       );
       return;
     }
@@ -383,8 +380,9 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
     if (filtered.isEmpty || _savingBulk) return;
     final val = double.tryParse(_commonBasicController.text.trim());
     if (val == null || !val.isFinite || val < 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter a valid non-negative common basic salary.')),
+      showSmartHrErrorSnackBar(
+        context,
+        'Enter a valid non-negative common basic salary.',
       );
       return;
     }
@@ -452,8 +450,9 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
               orElse: () => {'full_name': 'Employee'},
             )['full_name'] ??
             'Employee';
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Invalid values or percentage >100 for $name.')),
+        showSmartHrErrorSnackBar(
+          context,
+          'Invalid values or percentage >100 for $name.',
         );
         return;
       }
@@ -486,14 +485,12 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
           _savingBulk = false;
           _selectedIds.removeAll(succeeded);
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              failures.isEmpty
-                  ? 'Saved salary structure for $saved employee(s).'
-                  : '$saved saved; ${failures.length} failed (${failures.first}).',
-            ),
-          ),
+        showSmartHrSnackBar(
+          context,
+          failures.isEmpty
+              ? 'Saved salary structure for $saved employee(s).'
+              : '$saved saved; ${failures.length} failed (${failures.first}).',
+          isError: failures.isNotEmpty,
         );
       }
     }

@@ -143,7 +143,7 @@ class _HrPayrollReadinessPageState extends State<HrPayrollReadinessPage> {
       if (mounted) {
         setState(() {
         policyLoaded = false;
-        policyMessage = 'Policy unavailable. Apply migration 027 and verify permissions: ${smartHrErrorMessage(e)}';
+        policyMessage = 'Policy unavailable right now. Please verify permissions or contact your HR administrator: ${smartHrErrorMessage(e)}';
       });
       }
     }
@@ -657,7 +657,7 @@ class _HrPayrollReadinessPageState extends State<HrPayrollReadinessPage> {
             icon: const Icon(Icons.save_outlined),
             label: Text(policySaving ? 'Saving...' : 'Save company leave policy'),
           ),
-        if (policyMessage != null) SelectableText(policyMessage!),
+        if (policyMessage != null) SmartHrErrorBanner(policyMessage!),
         const SizedBox(height: 8),
         const Text('Approved leave = unique calendar dates overlapping this month. '
           'These are NOT payable leave days: half-days, weekly offs, holidays, '
@@ -761,7 +761,7 @@ class _HrPayrollReadinessPageState extends State<HrPayrollReadinessPage> {
         ),
         if (loading) const LinearProgressIndicator(),
         if (error != null) Padding(padding: const EdgeInsets.all(12),
-          child: const Text('Unable to load payroll details. Please refresh or contact your administrator.')),
+          child: const SmartHrErrorBanner('Unable to load payroll details. Please refresh or contact your administrator.')),
         if (!loading && error == null && runId == null)
           const Padding(padding: EdgeInsets.all(12),
             child: Text('No payroll run for this month. Generate one from the '

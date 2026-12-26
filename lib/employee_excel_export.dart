@@ -55,9 +55,7 @@ Future<void> showEmployeeFullExcelExportDialog({
   required List<Map<String, dynamic>> designations,
 }) async {
   if (allPeople.isEmpty) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('No employees available to export.')),
-    );
+    showSmartHrErrorSnackBar(context, 'No employees available to export.');
     return;
   }
 
@@ -387,14 +385,12 @@ Future<void> showEmployeeFullExcelExportDialog({
                         if (!ctx.mounted) return;
                         Navigator.pop(ctx);
                         if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                partialWarning
-                                    ? 'Exported ${targetPeople.length} employees. Run PHASE131 SQL in Supabase to include KYC/Bank/Email columns.'
-                                    : 'Exported ${targetPeople.length} employees (${cols.length} columns) to Excel.',
-                              ),
-                            ),
+                          showSmartHrSnackBar(
+                            context,
+                            partialWarning
+                                ? 'Exported ${targetPeople.length} employees. Extended profile details were unavailable.'
+                                : 'Exported ${targetPeople.length} employees (${cols.length} columns) to Excel.',
+                            isError: partialWarning,
                           );
                         }
                       } catch (e) {

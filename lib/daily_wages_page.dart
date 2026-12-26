@@ -189,7 +189,7 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
         _selectedIds.removeWhere((id) => !ids.contains(id));
         if (wageReadError != null) {
           _error =
-              'Saved daily wage rates could not be loaded (${smartHrErrorMessage(wageReadError)}). Apply the latest database migration SQL and tap Refresh.';
+              'Saved daily wage rates could not be loaded (${smartHrErrorMessage(wageReadError)}). Tap Refresh to try again.';
         }
       });
     } catch (e) {
@@ -250,8 +250,9 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
     if (_savingBulk || _savingIds.contains(id)) return;
     final value = overrideRate ?? _parseValidRate(_controllerFor(id).text);
     if (value == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter a valid daily rate between 0 and 1000000.')),
+      showSmartHrErrorSnackBar(
+        context,
+        'Enter a valid daily rate between 0 and 1000000.',
       );
       return;
     }
@@ -282,8 +283,9 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not save ${_employeeName(person)}: ${smartHrErrorMessage(e)}')),
+        showSmartHrErrorSnackBar(
+          context,
+          'Could not save ${_employeeName(person)}: ${smartHrErrorMessage(e)}',
         );
       }
     } finally {
@@ -293,15 +295,14 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
 
   void _applyCommonToSelected() {
     if (_selectedIds.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Select at least one employee first.')),
-      );
+      showSmartHrErrorSnackBar(context, 'Select at least one employee first.');
       return;
     }
     final rate = _parseValidRate(_commonRateController.text);
     if (rate == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter a valid common rate (0 to 1000000).')),
+      showSmartHrErrorSnackBar(
+        context,
+        'Enter a valid common rate (0 to 1000000).',
       );
       return;
     }
@@ -324,8 +325,9 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
     if (filtered.isEmpty || _savingBulk) return;
     final rate = _parseValidRate(_commonRateController.text);
     if (rate == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter a valid common daily rate (0 to 1000000).')),
+      showSmartHrErrorSnackBar(
+        context,
+        'Enter a valid common daily rate (0 to 1000000).',
       );
       return;
     }
@@ -395,8 +397,9 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
       final raw = _controllerFor(id).text.trim();
       final rate = _parseValidRate(raw);
       if (rate == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Enter a valid rate (0-1000000) for ${_employeeName(p)}.')),
+        showSmartHrErrorSnackBar(
+          context,
+          'Enter a valid rate (0-1000000) for ${_employeeName(p)}.',
         );
         return;
       }
@@ -413,8 +416,9 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
       if (!_isModified(id)) continue;
       final rate = _parseValidRate(_controllerFor(id).text);
       if (rate == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Invalid rate entered for ${_employeeName(p)}.')),
+        showSmartHrErrorSnackBar(
+          context,
+          'Invalid rate entered for ${_employeeName(p)}.',
         );
         return;
       }
@@ -463,14 +467,12 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
             _selectedIds.removeAll(succeededIds);
           }
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              failures.isEmpty
-                  ? 'Daily wages updated for $saved employee(s).'
-                  : '$saved saved; ${failures.length} failed (${failures.first}).',
-            ),
-          ),
+        showSmartHrSnackBar(
+          context,
+          failures.isEmpty
+              ? 'Daily wages updated for $saved employee(s).'
+              : '$saved saved; ${failures.length} failed (${failures.first}).',
+          isError: failures.isNotEmpty,
         );
       }
     }

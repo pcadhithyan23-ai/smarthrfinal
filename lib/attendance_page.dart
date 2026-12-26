@@ -410,8 +410,10 @@ class _AttendancePageState extends State<AttendancePage> {
           'smarthr_attendance_${selectedMonth.year}_${selectedMonth.month.toString().padLeft(2, '0')}.csv');
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('CSV export failed: ${smartHrErrorMessage(e)}')));
+        showSmartHrErrorSnackBar(
+          context,
+          'CSV export failed: ${smartHrErrorMessage(e)}',
+        );
       }
     }
   }
@@ -542,8 +544,7 @@ class _AttendancePageState extends State<AttendancePage> {
           const SizedBox(height: 8),
           if (monthBusy) const LinearProgressIndicator(),
           if (monthError != null)
-            Text('Summary unavailable until calendar data loads successfully.',
-                style: TextStyle(color: Theme.of(context).colorScheme.error))
+            const SmartHrErrorBanner('Summary unavailable until calendar data loads successfully.')
           else SmartHrResponsiveGrid(
             mobileColumns: 2,
             tabletColumns: 3,
@@ -806,7 +807,7 @@ class _AttendancePageState extends State<AttendancePage> {
           ),
         ),
         if (monthBusy) const LinearProgressIndicator(),
-        if (monthError != null) Text(monthError!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+        if (monthError != null) SmartHrErrorBanner(monthError!),
         const SizedBox(height: 8),
         Row(children: [
           for (final wd in const ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'])
@@ -953,11 +954,7 @@ class _AttendancePageState extends State<AttendancePage> {
             ),
             const SizedBox(height: 14),
             if (busy) const LinearProgressIndicator(),
-            if (error != null)
-              Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child:
-                      Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
+            if (error != null) SmartHrErrorBanner(error!),
             const SizedBox(height: 18),
             attendanceCalendar(),
             const SizedBox(height: 12),

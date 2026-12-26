@@ -116,8 +116,9 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
     if (user == null) return;
     if (profile?['role'] == 'super_admin') {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Super Admin accounts cannot be deleted from profile settings.')),
+        showSmartHrErrorSnackBar(
+          context,
+          'Super Admin accounts cannot be deleted from profile settings.',
         );
       }
       return;
@@ -171,8 +172,9 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Unable to submit request: ${smartHrErrorMessage(e)}')),
+        showSmartHrErrorSnackBar(
+          context,
+          'Unable to submit request: ${smartHrErrorMessage(e)}',
         );
       }
     } finally {
@@ -446,8 +448,10 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
   Future<void> saveContact() async {
     if (!canSubmitProfile) return;
     if (phone.text.trim().isEmpty || address.text.trim().isEmpty || dob == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Enter mobile, address and date of birth before submitting')));
+      showSmartHrErrorSnackBar(
+        context,
+        'Enter mobile, address and date of birth before submitting',
+      );
       return;
     }
     setState(() => saving = true);
@@ -463,8 +467,10 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Submit failed: ${smartHrErrorMessage(e)}')));
+        showSmartHrErrorSnackBar(
+          context,
+          'Submit failed: ${smartHrErrorMessage(e)}',
+        );
       }
     } finally { if (mounted) setState(() => saving = false); }
   }
@@ -494,10 +500,10 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
       return;
     }
     if ((values['p_aadhaar']?.isNotEmpty ?? false) && !RegExp(r'^\d{12}$').hasMatch(values['p_aadhaar']!)) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Aadhaar must contain 12 digits'))); return;
+      showSmartHrErrorSnackBar(context, 'Aadhaar must contain 12 digits'); return;
     }
     if ((values['p_pan']?.isNotEmpty ?? false) && !RegExp(r'^[A-Z]{5}[0-9]{4}[A-Z]$').hasMatch(values['p_pan']!)) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enter a valid PAN number'))); return;
+      showSmartHrErrorSnackBar(context, 'Enter a valid PAN number'); return;
     }
     // Confirm one-time identity submission before invoking the existing RPC.
     final submitted = values.entries.where((e) => e.value.isNotEmpty).toList();
@@ -565,7 +571,7 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
       await refresh();
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Details submitted and locked. Contact HR for corrections.')));
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Submit failed: ${smartHrErrorMessage(e)}')));
+      if (mounted) showSmartHrErrorSnackBar(context, 'Submit failed: ${smartHrErrorMessage(e)}');
     } finally { if (mounted) setState(() => identitySaving = false); }
   }
 
@@ -593,8 +599,7 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
       try {
         await api.rpc('employee_submit_my_identity', params: {'p_photo_path': path});
       } on PostgrestException catch (e) {
-        throw Exception('Photo stored, but profile update was rejected: ${e.message}. ' 
-          'Check employee_submit_my_identity permissions and photo_path rules.');
+        throw Exception(smartHrErrorMessage(e));
       }
       uploaded = null;
       await refresh();
@@ -603,7 +608,7 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
       if (uploaded != null) {
         try { await Supabase.instance.client.storage.from('employee-private-documents').remove([uploaded]); } catch (_) {}
       }
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Photo upload failed: ${smartHrErrorMessage(e)}')));
+      if (mounted) showSmartHrErrorSnackBar(context, 'Photo upload failed: ${smartHrErrorMessage(e)}');
     } finally { if (mounted) setState(() => identitySaving = false); }
   }
 
@@ -688,7 +693,7 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
       await refresh();
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Document uploaded')));
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Upload failed: ${smartHrErrorMessage(e)}')));
+      if (mounted) showSmartHrErrorSnackBar(context, 'Upload failed: ${smartHrErrorMessage(e)}');
     }
   }
 
@@ -701,7 +706,7 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
         throw Exception('Unable to open document');
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Open failed: ${smartHrErrorMessage(e)}')));
+      if (mounted) showSmartHrErrorSnackBar(context, 'Open failed: ${smartHrErrorMessage(e)}');
     }
   }
 
@@ -1053,8 +1058,10 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
             const SizedBox(height: 12),
             FilledButton.icon(onPressed: canSubmitProfile ? () async {
               if (phone.text.trim().isEmpty || address.text.trim().isEmpty || dob == null) {
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                  content: Text('Enter phone, address and DOB before final submission')));
+                showSmartHrErrorSnackBar(
+                  context,
+                  'Enter phone, address and DOB before final submission',
+                );
                 return;
               }
               final confirmed = await showDialog<bool>(

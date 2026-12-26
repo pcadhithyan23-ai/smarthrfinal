@@ -18,11 +18,21 @@ String smartHrErrorMessage(Object? error) {
   if (raw.contains('no payroll entries') || raw.contains('no attendance') || raw.contains('no records to export')) {
     return 'There are no records available to export for the selected filters.';
   }
-  if (raw.contains('pgrst202') || raw.contains('could not find the function')) {
-    return 'A required server function is missing. Ask your administrator to run the latest SQL migrations.';
+  if (raw.contains('pgrst') ||
+      raw.contains('could not find the function') ||
+      raw.contains('functionexception') ||
+      raw.contains('requested function was not found') ||
+      (raw.contains('function ') && raw.contains(' does not exist')) ||
+      raw.contains('42883')) {
+    return 'This feature is temporarily unavailable. Please try again later or contact your HR administrator.';
   }
-  if (raw.contains('column ') && raw.contains(' does not exist')) {
-    return 'A required database field is missing. Ask your administrator to check the database migrations.';
+  if ((raw.contains('column ') && raw.contains(' does not exist')) ||
+      (raw.contains('relation ') && raw.contains(' does not exist')) ||
+      raw.contains('42p01') ||
+      raw.contains('42703') ||
+      raw.contains('postgrest') ||
+      raw.contains('supabase')) {
+    return 'Unable to complete this action right now. Please try again later or contact your HR administrator.';
   }
   if (raw.contains('gps accuracy') || raw.contains('location accuracy') || raw.contains('accuracy too low') || raw.contains('accuracy too poor')) {
     return 'GPS accuracy is low. Move outdoors or near an open area, enable precise location and try again.';
@@ -259,6 +269,39 @@ String smartHrErrorMessage(Object? error) {
   }
   if (raw.contains('no assigned shift for review date')) {
     return 'This employee has no assigned shift on the selected review date.';
+  }
+  if (raw.contains('choose another active colleague to swap shifts')) {
+    return 'Select another active colleague to swap shifts with.';
+  }
+  if (raw.contains('target employee is not active')) {
+    return 'The selected colleague is not active.';
+  }
+  if (raw.contains('choose today or an upcoming date within 90 days')) {
+    return 'Choose today or an upcoming date within 90 days.';
+  }
+  if (raw.contains('already have a pending shift swap request')) {
+    return 'You already have a pending shift swap request for this date.';
+  }
+  if (raw.contains('shifts module permission required')) {
+    return 'Shifts module permission is required to approve or reject shift swaps.';
+  }
+  if (raw.contains('shift swap request unavailable or already reviewed')) {
+    return 'This shift swap request was already reviewed or is unavailable.';
+  }
+  if (raw.contains('cannot review your own shift swap request')) {
+    return 'You cannot review your own shift swap request.';
+  }
+  if (raw.contains('both employees must have an assigned shift on that date')) {
+    return 'Both employees must have an assigned shift on that date before swapping.';
+  }
+  if (raw.contains('both employees already have the same shift')) {
+    return 'Both employees already have the same shift assigned on that date.';
+  }
+  if (raw.contains('annual quota must be between 0 and 365')) {
+    return 'Annual leave quota must be between 0 and 365 days.';
+  }
+  if (raw.contains('reason must contain 3 to 500 characters')) {
+    return 'Please enter a reason between 3 and 500 characters.';
   }
   if (raw.contains('attendance session no longer exists') ||
       raw.contains('attendance session not found')) {

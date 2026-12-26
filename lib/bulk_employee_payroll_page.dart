@@ -299,9 +299,7 @@ class _BulkEmployeePayrollPageState extends State<BulkEmployeePayrollPage> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(smartHrErrorMessage(e))),
-        );
+        showSmartHrErrorSnackBar(context, smartHrErrorMessage(e));
       }
     } finally {
       if (mounted) setState(() => _savingIds.remove(id));
@@ -313,16 +311,18 @@ class _BulkEmployeePayrollPageState extends State<BulkEmployeePayrollPage> {
     if (widget.kind == 'proration') {
       final days = int.tryParse(p);
       if (days == null || days < 1 || days > 31) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Enter 1–31 expected work days first.')),
+        showSmartHrErrorSnackBar(
+          context,
+          'Enter 1–31 expected work days first.',
         );
         return false;
       }
     } else if (widget.kind == 'advance') {
       final amount = double.tryParse(p);
       if (amount == null || !amount.isFinite || amount < 0) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Enter a valid recovery amount (>= 0) first.')),
+        showSmartHrErrorSnackBar(
+          context,
+          'Enter a valid recovery amount (>= 0) first.',
         );
         return false;
       }
@@ -336,12 +336,9 @@ class _BulkEmployeePayrollPageState extends State<BulkEmployeePayrollPage> {
           principal <= 0 ||
           installment <= 0 ||
           installment > principal) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Enter valid loan principal (> 0) and monthly EMI (<= principal) first.',
-            ),
-          ),
+        showSmartHrErrorSnackBar(
+          context,
+          'Enter valid loan principal (> 0) and monthly EMI (<= principal) first.',
         );
         return false;
       }
@@ -459,14 +456,12 @@ class _BulkEmployeePayrollPageState extends State<BulkEmployeePayrollPage> {
           _savingBulk = false;
           _selectedIds.removeAll(succeeded);
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              failures.isEmpty
-                  ? '$saved employee(s) saved.'
-                  : '$saved saved; ${failures.length} failed (${failures.first}).',
-            ),
-          ),
+        showSmartHrSnackBar(
+          context,
+          failures.isEmpty
+              ? '$saved employee(s) saved.'
+              : '$saved saved; ${failures.length} failed (${failures.first}).',
+          isError: failures.isNotEmpty,
         );
       }
     }

@@ -213,8 +213,9 @@ class _ShiftRosterMatrixSectionState extends State<ShiftRosterMatrixSection> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Shift update failed: ${smartHrErrorMessage(e)}')),
+        showSmartHrErrorSnackBar(
+          context,
+          'Shift update failed: ${smartHrErrorMessage(e)}',
         );
       }
     } finally {
@@ -758,12 +759,14 @@ class ShiftSwapSection extends StatefulWidget {
   final SupabaseClient api;
   final List<Map<String, dynamic>> employees;
   final bool canManage;
+  final Future<void> Function()? onChanged;
 
   const ShiftSwapSection({
     super.key,
     required this.api,
     required this.employees,
     required this.canManage,
+    this.onChanged,
   });
 
   @override
@@ -859,9 +862,7 @@ class _ShiftSwapSectionState extends State<ShiftSwapSection> {
     if (_busy || _targetEmployeeId == null) return;
     final reason = _reasonCtrl.text.trim();
     if (reason.length < 3) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter a reason of at least 3 characters.')),
-      );
+      showSmartHrErrorSnackBar(context, 'Enter a reason of at least 3 characters.');
       return;
     }
     setState(() => _busy = true);
@@ -880,9 +881,7 @@ class _ShiftSwapSectionState extends State<ShiftSwapSection> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(smartHrErrorMessage(e))),
-        );
+        showSmartHrErrorSnackBar(context, smartHrErrorMessage(e));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -903,6 +902,9 @@ class _ShiftSwapSectionState extends State<ShiftSwapSection> {
         'p_approve': approve,
       });
       await _load();
+      if (approve && widget.onChanged != null) {
+        await widget.onChanged!();
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -914,9 +916,7 @@ class _ShiftSwapSectionState extends State<ShiftSwapSection> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(smartHrErrorMessage(e))),
-        );
+        showSmartHrErrorSnackBar(context, smartHrErrorMessage(e));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1012,13 +1012,7 @@ class _ShiftSwapSectionState extends State<ShiftSwapSection> {
         if (_loading || _busy) const LinearProgressIndicator(),
         if (_error != null)
           Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Text(
-                'Shift swap table unavailable (${_error!}). Ensure PHASE131 SQL migration is applied.',
-                style: TextStyle(color: SmartHrTheme.mutedInk(context)),
-              ),
-            ),
+            child: SmartHrErrorBanner(_error!, margin: EdgeInsets.zero),
           ),
         if (!_loading && _error == null && _requests.isEmpty)
           const SmartHrEmptyCard(

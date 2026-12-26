@@ -182,7 +182,7 @@ class _SalaryEmailPageState extends State<SalaryEmailPage> {
         OutlinedButton.icon(onPressed:busy?null:load,icon:const Icon(Icons.refresh),label:const Text('Refresh')),
       ],
     ),
-    if(busy)const Padding(padding:EdgeInsets.only(top:8),child:LinearProgressIndicator()),if(message!=null)Padding(padding:const EdgeInsets.only(top:8),child:Text(message!,style:const TextStyle(color:Colors.red))),
+    if(busy)const Padding(padding:EdgeInsets.only(top:8),child:LinearProgressIndicator()),if(message!=null)SmartHrErrorBanner(message!),
     const SizedBox(height:12),const SmartHrSectionTitle(title:'Employee Salary Details',icon:Icons.receipt_long_outlined),
     if(loaded&&rows.isEmpty)const SmartHrEmptyCard(icon:Icons.receipt_outlined,title:'No salary records for this month',subtitle:'Select an approved payroll run month above.'),
     for(final r in rows) Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[

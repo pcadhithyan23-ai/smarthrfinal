@@ -993,8 +993,11 @@ class _AdminManualCorrectionPageState
     } finally {
       if (mounted) {
         setState(() { bulkSaving = false; bulkSelectedIds.clear(); error = failure; });
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
-          failure ?? '$completed attendance records corrected.')));
+        showSmartHrSnackBar(
+          context,
+          failure ?? '$completed attendance records corrected.',
+          isError: failure != null,
+        );
         await loadMonth();
       }
     }
@@ -1136,10 +1139,10 @@ class _AdminManualCorrectionPageState
           ]),
           const SizedBox(height: 14),
           if (loading) const LinearProgressIndicator(),
-          if (error != null) Padding(padding: const EdgeInsets.symmetric(vertical: 10), child: SelectableText(error!, style: const TextStyle(color: Colors.red))),
+          if (error != null) SmartHrErrorBanner(error!),
           if (uiTab != 0) ...[
             if (loadingActivity) const LinearProgressIndicator(),
-            if (activityError != null) Padding(padding: const EdgeInsets.all(10), child: SelectableText(activityError!, style: const TextStyle(color: Colors.red))),
+            if (activityError != null) SmartHrErrorBanner(activityError!),
             activityPanel(),
           ],
           if (uiTab == 0) ...[

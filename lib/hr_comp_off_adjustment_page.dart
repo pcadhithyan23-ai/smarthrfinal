@@ -146,7 +146,7 @@ class _HrCompOffAdjustmentPageState extends State<HrCompOffAdjustmentPage> {
           const SizedBox(height: 14),
           FilledButton.icon(onPressed: _saving || _loading ? null : _save, icon: const Icon(Icons.save_outlined), label: Text(_saving ? 'Saving...' : 'Update balance')),
         ]))),
-        if (_error != null) Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(_error!, style: const TextStyle(color: Colors.red))),
+        if (_error != null) SmartHrErrorBanner(_error!),
         const SizedBox(height: 16),
         const SmartHrSectionTitle(title: 'Adjustment History', icon: Icons.history_rounded),
         if (_history.isEmpty) const SmartHrEmptyCard(icon: Icons.history_toggle_off, title: 'No manual adjustments yet', subtitle: 'Balance updates for this employee will appear here.'),

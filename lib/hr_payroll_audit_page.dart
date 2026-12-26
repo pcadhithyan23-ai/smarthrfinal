@@ -49,18 +49,37 @@ class _HrPayrollAuditPageState extends State<HrPayrollAuditPage> {
         }
         if (!mounted || seq != _loadSeq) return;
         items = loaded;
-        assignedCodes = await loadAssignedEmployeeCodes(
-          db, loaded.map((row) => row['employee_id']?.toString() ?? ''),
-        );
-      }
-      for (var offset = 0; ; offset += 500) {
-        final batch = await db.from('profiles')
-            .select('id,full_name').order('id').range(offset, offset + 499);
+        final fetchedCodesAndNames = await Future.wait([
+          loadAssignedEmployeeCodes(
+            db,
+            loaded.map((row) => row['employee_id']?.toString() ?? ''),
+          ),
+          () async {
+            final map = <String, String>{};
+            for (var offset = 0; ; offset += 500) {
+              final batch = await db.from('profiles')
+                  .select('id,full_name').order('id').range(offset, offset + 499);
+              for (final r in batch) {
+                map[r['id'].toString()] = (r['full_name'] ?? 'Employee').toString();
+              }
+              if (batch.length < 500) break;
+            }
+            return map;
+          }(),
+        ]);
         if (!mounted || seq != _loadSeq) return;
-        for (final r in batch) {
-          names[r['id'].toString()] = (r['full_name'] ?? 'Employee').toString();
+        assignedCodes = fetchedCodesAndNames[0];
+        names.addAll(fetchedCodesAndNames[1]);
+      } else {
+        for (var offset = 0; ; offset += 500) {
+          final batch = await db.from('profiles')
+              .select('id,full_name').order('id').range(offset, offset + 499);
+          if (!mounted || seq != _loadSeq) return;
+          for (final r in batch) {
+            names[r['id'].toString()] = (r['full_name'] ?? 'Employee').toString();
+          }
+          if (batch.length < 500) break;
         }
-        if (batch.length < 500) break;
       }
     } catch (e) { if (seq == _loadSeq) error = smartHrErrorMessage(e); }
     if (mounted && seq == _loadSeq) setState(() => busy = false);
@@ -114,7 +133,7 @@ class _HrPayrollAuditPageState extends State<HrPayrollAuditPage> {
         ]),
         const SizedBox(height: 8),
         if (busy) const LinearProgressIndicator(),
-        if (error != null) SelectableText('Could not load payroll: $error'),
+        if (error != null) SmartHrErrorBanner('Could not load payroll: $error'),
         if (!busy && error == null) ...[
           const SizedBox(height: 12),
           if (runStatus == null) const Card(child: ListTile(title: Text('No payroll run found'),

@@ -298,16 +298,18 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
           canManageCompOff = compOffOk;
           canReviewRequests = leaveOk || otOk || role == 'super_admin';
         });
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('${isLeave ? 'Leave' : 'OT'} approval access is not enabled for your account.'),
-        ));
+        showSmartHrErrorSnackBar(
+          context,
+          '${isLeave ? 'Leave' : 'OT'} approval access is not enabled for your account.',
+        );
         return;
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(smartHrErrorMessageOr(e, 'Could not verify approval access. Try again.')),
-      ));
+        showSmartHrErrorSnackBar(
+          context,
+          smartHrErrorMessageOr(e, 'Could not verify approval access. Try again.'),
+        );
       }
       return;
     }
@@ -333,9 +335,10 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
           .select('status').eq('id', id).maybeSingle();
       if (!mounted || db.auth.currentUser?.id != userId) return;
       if (current == null) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Request unavailable or access restricted. Refreshing.'),
-        ));
+        showSmartHrErrorSnackBar(
+          context,
+          'Request unavailable or access restricted. Refreshing.',
+        );
         await refresh();
         return;
       }
@@ -349,9 +352,10 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
       await openRequests(isLeave);
     } catch (e) {
       if (!mounted || db.auth.currentUser?.id != userId) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(smartHrErrorMessageOr(e, 'Could not verify request status. Please retry.')),
-      ));
+      showSmartHrErrorSnackBar(
+        context,
+        smartHrErrorMessageOr(e, 'Could not verify request status. Please retry.'),
+      );
     }
   }
 
@@ -403,9 +407,10 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
       await refresh();
     } catch (e) {
       if (!mounted || db.auth.currentUser?.id != userId) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(smartHrErrorMessageOr(e, 'Verification incomplete. Check connectivity and permissions.')),
-      ));
+      showSmartHrErrorSnackBar(
+        context,
+        smartHrErrorMessageOr(e, 'Verification incomplete. Check connectivity and permissions.'),
+      );
     } finally {
       if (mounted && db.auth.currentUser?.id == userId) {
         setState(() => loading = false);
@@ -902,9 +907,7 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
           title: Text('History is not an audit log'),
           subtitle: Text('Approval actor, timestamp and changes are not verified here.'),
         ),
-        if (error != null) Padding(padding: const EdgeInsets.symmetric(vertical: 12),
-          child: Text('Unable to load requests: $error',
-            style: TextStyle(color: Theme.of(context).colorScheme.error))),
+        if (error != null) SmartHrErrorBanner('Unable to load requests: $error'),
         if (error != null) TextButton.icon(onPressed: refresh,
           icon: const Icon(Icons.refresh), label: const Text('Retry loading')),
           ],
@@ -1338,8 +1341,10 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
                 }
               } catch (error) {
                 if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('CSV export failed: ${smartHrErrorMessage(error)}')));
+                  showSmartHrErrorSnackBar(
+                    context,
+                    'CSV export failed: ${smartHrErrorMessage(error)}',
+                  );
                 }
               }
             },

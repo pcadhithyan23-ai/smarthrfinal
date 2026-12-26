@@ -217,9 +217,7 @@ class _PoliciesOnboardingPageState extends State<PoliciesOnboardingPage> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(smartHrErrorMessage(e))),
-        );
+        showSmartHrErrorSnackBar(context, smartHrErrorMessage(e));
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -237,8 +235,9 @@ class _PoliciesOnboardingPageState extends State<PoliciesOnboardingPage> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Attachment unavailable: ${smartHrErrorMessage(e)}')),
+        showSmartHrErrorSnackBar(
+          context,
+          'Attachment unavailable: ${smartHrErrorMessage(e)}',
         );
       }
     }
@@ -369,8 +368,9 @@ class _PoliciesOnboardingPageState extends State<PoliciesOnboardingPage> {
                   : () async {
                       final title = titleCtrl.text.trim();
                       if (title.length < 2) {
-                        ScaffoldMessenger.of(this.context).showSnackBar(
-                          const SnackBar(content: Text('Enter a policy title (min 2 chars).')),
+                        showSmartHrErrorSnackBar(
+                          this.context,
+                          'Enter a policy title (min 2 chars).',
                         );
                         return;
                       }
@@ -412,8 +412,9 @@ class _PoliciesOnboardingPageState extends State<PoliciesOnboardingPage> {
                       } catch (e) {
                         if (ctx.mounted) setD(() => saving = false);
                         if (mounted) {
-                          ScaffoldMessenger.of(this.context).showSnackBar(
-                            SnackBar(content: Text(smartHrErrorMessage(e))),
+                          showSmartHrErrorSnackBar(
+                            this.context,
+                            smartHrErrorMessage(e),
                           );
                         }
                       }
@@ -462,9 +463,7 @@ class _PoliciesOnboardingPageState extends State<PoliciesOnboardingPage> {
       await load();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(smartHrErrorMessage(e))),
-        );
+        showSmartHrErrorSnackBar(context, smartHrErrorMessage(e));
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -585,11 +584,7 @@ class _PoliciesOnboardingPageState extends State<PoliciesOnboardingPage> {
               icon: Icons.verified_user_outlined,
             ),
             if (loading || busy) const LinearProgressIndicator(),
-            if (error != null)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Text(error!, style: const TextStyle(color: Colors.redAccent)),
-              ),
+            if (error != null) SmartHrErrorBanner(error!),
             if (!loading && checklist.isNotEmpty) ...[
               Card(
                 child: Padding(

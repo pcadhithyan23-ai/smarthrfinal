@@ -7,8 +7,8 @@ Future<void> showBrowserPushNotice(String title, String body) async {
         title,
         web.NotificationOptions(
           body: body,
-          icon: 'icons/Icon-192.png',
-          badge: 'favicon.png',
+          icon: 'icons/Icon-192.png?v=4',
+          badge: 'favicon.png?v=4',
           silent: false,
         ),
       );

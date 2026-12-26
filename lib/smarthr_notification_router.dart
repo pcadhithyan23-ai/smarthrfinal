@@ -10,6 +10,7 @@ import 'overtime_page.dart' deferred as overtime_page;
 import 'payroll_page.dart' deferred as payroll_page;
 import 'smarthr_error_messages.dart';
 import 'smarthr_permissions.dart';
+import 'smarthr_theme.dart';
 
 /// Shared navigation helper for SmartHr inbox items and push notifications.
 class SmartHrNotificationRouter {
@@ -146,11 +147,13 @@ Future<void> openSmartHrNotificationTarget(
     }
   } catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(
-          content: Text(smartHrErrorMessageOr(e, 'Unable to open screen. Check your connection and try again.')),
-        ),
-      );
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(
+          smartHrErrorSnackBar(
+            smartHrErrorMessageOr(e, 'Unable to open screen. Check your connection and try again.'),
+          ),
+        );
     }
     return;
   }

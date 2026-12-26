@@ -189,9 +189,10 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
       await saveCsv(Uint8List.fromList(utf8.encode(csv)), 'smarthr_audit_logs_30_days.csv');
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('CSV download failed: ${smartHrErrorMessage(e)}'),
-        ));
+        showSmartHrErrorSnackBar(
+          context,
+          'CSV download failed: ${smartHrErrorMessage(e)}',
+        );
       }
     }
   }
@@ -330,7 +331,7 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
           Text('${items.length} matching · Last 30 days · Unknown is not failure', style: Theme.of(context).textTheme.bodySmall),
           const SizedBox(height: 8),
           if (loading) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
-          else if (error != null) Card(child: Padding(padding: const EdgeInsets.all(14), child: SelectableText(error!, style: TextStyle(color: Theme.of(context).colorScheme.error))))
+          else if (error != null) SmartHrErrorBanner(error!)
           else if (shown.isEmpty) const SmartHrEmptyCard(icon: Icons.history_toggle_off, title: 'No matching audit events', subtitle: 'Adjust your search or filters to view other events.')
           else if (wide) Card(child: Column(children: [
             Container(

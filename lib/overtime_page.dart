@@ -271,7 +271,7 @@ class _OvertimePageState extends State<OvertimePage> {
                 raw.contains('Could not find') ||
                 raw.contains('does not exist'))) {
           setState(() => error =
-              'Database update needed: run PHASE121_OVERTIME_SETTLEMENT_RPC.sql in Supabase SQL Editor and retry.');
+              'Overtime settlement update is currently unavailable. Contact your HR administrator.');
         } else if (raw.toLowerCase().contains('not authorized')) {
           setState(() => error =
               'Only an active HR or Super Admin account can approve or reject OT requests.');
@@ -327,8 +327,7 @@ class _OvertimePageState extends State<OvertimePage> {
               icon: const Icon(Icons.send_rounded),
               label: const Text('Submit OT request')),
           ])))),
-          if (error != null)
-            Text(error!, style: const TextStyle(color: Colors.red)),
+          if (error != null) SmartHrErrorBanner(error!),
           const SizedBox(height: 16),
           SmartHrSectionTitle(
             title: widget.canReview ? 'OT approval center' : 'My OT history',

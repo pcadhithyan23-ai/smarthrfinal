@@ -305,7 +305,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
                   ]),
                   if (error != null) Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: SelectableText(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                    child: SmartHrErrorBanner(error!, margin: EdgeInsets.zero),
                   ),
                 ],
               ),

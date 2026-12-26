@@ -173,8 +173,10 @@ class _EmployeesPageState extends State<EmployeesPage> {
       await load();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not remove employee: ${smartHrErrorMessage(e)}')));
+      showSmartHrErrorSnackBar(
+        context,
+        'Could not remove employee: ${smartHrErrorMessage(e)}',
+      );
     }
   }
 
@@ -217,7 +219,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
       viewUploadedFiles(person);
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Upload failed: ${smartHrErrorMessage(e)}')));
+      showSmartHrErrorSnackBar(context, 'Upload failed: ${smartHrErrorMessage(e)}');
     }
   }
 
@@ -234,8 +236,9 @@ class _EmployeesPageState extends State<EmployeesPage> {
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Cannot open document: ${smartHrErrorMessage(e)}')),
+      showSmartHrErrorSnackBar(
+        context,
+        'Cannot open document: ${smartHrErrorMessage(e)}',
       );
     }
   }
@@ -304,8 +307,9 @@ class _EmployeesPageState extends State<EmployeesPage> {
       await viewUploadedFiles(person);
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Delete failed: ${smartHrErrorMessage(e)}')),
+      showSmartHrErrorSnackBar(
+        context,
+        'Delete failed: ${smartHrErrorMessage(e)}',
       );
     }
   }
@@ -470,8 +474,10 @@ class _EmployeesPageState extends State<EmployeesPage> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('File list failed: ${smartHrErrorMessage(e)}')));
+      showSmartHrErrorSnackBar(
+        context,
+        'File list failed: ${smartHrErrorMessage(e)}',
+      );
     }
   }
 
@@ -584,7 +590,10 @@ class _EmployeesPageState extends State<EmployeesPage> {
                       if (mounted) documents(person);
                     } catch (e) {
                       if (dialogContext.mounted) {
-                        ScaffoldMessenger.of(dialogContext).showSnackBar(SnackBar(content: Text('Delete failed: ${smartHrErrorMessage(e)}')));
+                        showSmartHrErrorSnackBar(
+                          dialogContext,
+                          'Delete failed: ${smartHrErrorMessage(e)}',
+                        );
                       }
                     }
                   },
@@ -651,8 +660,9 @@ class _EmployeesPageState extends State<EmployeesPage> {
                       if (mounted) documents(person);
                     } catch (e) {
                       if (dialogContext.mounted) {
-                        ScaffoldMessenger.of(dialogContext).showSnackBar(
-                          SnackBar(content: Text('Verification update failed: ${smartHrErrorMessage(e)}')),
+                        showSmartHrErrorSnackBar(
+                          dialogContext,
+                          'Verification update failed: ${smartHrErrorMessage(e)}',
                         );
                       }
                     }
@@ -681,8 +691,9 @@ class _EmployeesPageState extends State<EmployeesPage> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Unable to load document checklist: ${smartHrErrorMessage(e)}')),
+      showSmartHrErrorSnackBar(
+        context,
+        'Unable to load document checklist: ${smartHrErrorMessage(e)}',
       );
     }
   }
@@ -742,8 +753,9 @@ class _EmployeesPageState extends State<EmployeesPage> {
               }
             } catch (e) {
               if (dialogContext.mounted) {
-                ScaffoldMessenger.of(dialogContext).showSnackBar(
-                  SnackBar(content: Text('Save failed: ${smartHrErrorMessage(e)}')),
+                showSmartHrErrorSnackBar(
+                  dialogContext,
+                  'Save failed: ${smartHrErrorMessage(e)}',
                 );
               }
             } finally {
@@ -832,8 +844,9 @@ class _EmployeesPageState extends State<EmployeesPage> {
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not load weekly off: ${smartHrErrorMessage(e)}')),
+      showSmartHrErrorSnackBar(
+        context,
+        'Could not load weekly off: ${smartHrErrorMessage(e)}',
       );
       return;
     }
@@ -898,8 +911,9 @@ class _EmployeesPageState extends State<EmployeesPage> {
                 } catch (e) {
                   if (!dialogContext.mounted) return;
                   update(() => saving = false);
-                  ScaffoldMessenger.of(dialogContext).showSnackBar(
-                    SnackBar(content: Text('Save failed: ${smartHrErrorMessage(e)}')),
+                  showSmartHrErrorSnackBar(
+                    dialogContext,
+                    'Save failed: ${smartHrErrorMessage(e)}',
                   );
                 }
               },
@@ -967,8 +981,10 @@ class _EmployeesPageState extends State<EmployeesPage> {
     final assignedCode = record['employee_code']?.toString().trim() ?? '';
     if (assignedCode.isEmpty) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Admin must assign an Employee ID before downloading this PDF.')));
+        showSmartHrErrorSnackBar(
+          context,
+          'Admin must assign an Employee ID before downloading this PDF.',
+        );
       }
       return;
     }
@@ -979,8 +995,10 @@ class _EmployeesPageState extends State<EmployeesPage> {
       privateDetails = await loadEmployeePrivateDetails(person['id'].toString());
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Private details unavailable: ${smartHrErrorMessage(e)}')));
+        showSmartHrErrorSnackBar(
+          context,
+          'Private details unavailable: ${smartHrErrorMessage(e)}',
+        );
       }
       return;
     }
@@ -1042,8 +1060,10 @@ class _EmployeesPageState extends State<EmployeesPage> {
         name: 'SmartHr_Employee_${safeEmployeeCodeFilename(assignedCode)}.pdf');
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Employee PDF could not be generated: ${smartHrErrorMessage(e)}')));
+      showSmartHrErrorSnackBar(
+        context,
+        'Employee PDF could not be generated: ${smartHrErrorMessage(e)}',
+      );
     }
   }
 
@@ -1197,8 +1217,10 @@ class _EmployeesPageState extends State<EmployeesPage> {
       current = await loadEmployeePrivateDetails(userId);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Unable to load identity details: ${smartHrErrorMessage(e)}')));
+        showSmartHrErrorSnackBar(
+          context,
+          'Unable to load identity details: ${smartHrErrorMessage(e)}',
+        );
       }
       return;
     }
@@ -1265,8 +1287,10 @@ class _EmployeesPageState extends State<EmployeesPage> {
                       final prefix = personalSaved
                           ? 'Personal details saved, but bank details failed: '
                           : 'Update failed: ';
-                      ScaffoldMessenger.of(dialogContext)
-                      .showSnackBar(SnackBar(content: Text('$prefix${smartHrErrorMessage(e)}')));
+                      showSmartHrErrorSnackBar(
+                        dialogContext,
+                        '$prefix${smartHrErrorMessage(e)}',
+                      );
                     }
                   } finally {
                     if (dialogContext.mounted) update(() => busy = false);
@@ -1441,9 +1465,10 @@ class _EmployeesPageState extends State<EmployeesPage> {
                                   final prefix = assignmentSaved
                                       ? 'Assignment saved, but date of birth update failed: '
                                       : 'Save failed: ';
-                                  ScaffoldMessenger.of(dialogContext)
-                                      .showSnackBar(SnackBar(
-                                          content: Text('$prefix${smartHrErrorMessage(e)}')));
+                                  showSmartHrErrorSnackBar(
+                                    dialogContext,
+                                    '$prefix${smartHrErrorMessage(e)}',
+                                  );
                                 }
                               } finally {
                                 if (dialogContext.mounted) {

@@ -149,7 +149,7 @@ class _AdvancedPayrollPageState extends State<AdvancedPayrollPage> {
       ])),
       actions:[OutlinedButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton.icon(icon:const Icon(Icons.save_outlined,size:18),onPressed:()=>Navigator.pop(ctx,true),label:const Text('Save'))]);
     }));
-    final a=double.tryParse(amount.text);final r=reason.text.trim();smarthrDisposeLater([amount,reason]);if(ok!=true)return;if(employee==null||a==null||!a.isFinite||a<=0||r.isEmpty){if(mounted){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Select an employee and enter a valid amount and reason (min 1 character).')));}return;}
+    final a=double.tryParse(amount.text);final r=reason.text.trim();smarthrDisposeLater([amount,reason]);if(ok!=true)return;if(employee==null||a==null||!a.isFinite||a<=0||r.isEmpty){if(mounted){showSmartHrErrorSnackBar(context,'Select an employee and enter a valid amount and reason (min 1 character).');}return;}
     await run(()async{await db.rpc('extra_create',params:{'p_employee':employee!,'p_kind':widget.kind,'p_amount':a,'p_period':DateTime(period.year,period.month).toIso8601String().substring(0,10),'p_reason':r,'p_mode':mode});});}
   Future<void> bulkCreate() async {
     final activePeople = people.where((p) => p['status'] == 'active').toList();
@@ -200,20 +200,21 @@ class _AdvancedPayrollPageState extends State<AdvancedPayrollPage> {
       if(!mounted)return;
       setState(()=>selected.clear());
       if (failed > 0) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('$ok updated, $failed failed. Please refresh and retry failed items.')),
+        showSmartHrErrorSnackBar(
+          context,
+          '$ok updated, $failed failed. Please refresh and retry failed items.',
         );
       }
     });
   }
-  Future<void> pdf(Map<String,dynamic> r) async {try{await shareExtraPaymentPdf(r);}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(smartHrErrorMessageOr(e,'Unable to download payment slip.'))));}}
+  Future<void> pdf(Map<String,dynamic> r) async {try{await shareExtraPaymentPdf(r);}catch(e){if(mounted)showSmartHrErrorSnackBar(context,smartHrErrorMessageOr(e,'Unable to download payment slip.'));}}
   @override Widget build(BuildContext context) => Theme(data:phase19Theme(context),child:Builder(builder:buildContent));
  Widget buildContent(BuildContext context)=>Scaffold(
   appBar:widget.embedded?null:AppBar(title:Text(widget.kind),actions:[IconButton(onPressed:busy?null:load,icon:const Icon(Icons.refresh))]),
   floatingActionButton:widget.admin&&widget.kind!='Payment History'?FloatingActionButton(onPressed:busy?null:create,child:const Icon(Icons.add)):null,
   body:ListView(padding:const EdgeInsets.all(16),children:[
     if(!widget.embedded)...[SmartHrSectionHeader(title:widget.kind,subtitle:widget.admin?'Manage approvals, payroll linking and payouts':'Track your bonus, incentive and reimbursement records',icon:Icons.account_balance_wallet_outlined),const SizedBox(height:12)],
-    if(busy)const LinearProgressIndicator(),if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),
+    if(busy)const LinearProgressIndicator(),if(error!=null)SmartHrErrorBanner(error!),
     CorporateMetricStrip(items:[CorporateMetricItem('Total records','${rows.length}',Icons.receipt_long,Colors.blue),CorporateMetricItem('Pending','${rows.where((r)=>r['status']=='Pending').length}',Icons.schedule,Colors.orange),CorporateMetricItem('Paid','${rows.where((r)=>r['status']=='Paid').length}',Icons.check_circle,Colors.green)]),
     const SizedBox(height:16),TextField(decoration:const InputDecoration(prefixIcon:Icon(Icons.search),labelText:'Search employee or payment'),onChanged:(v)=>setState(()=>search=v.toLowerCase())),
     const SizedBox(height:12),

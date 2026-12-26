@@ -225,7 +225,7 @@ class _HrCompOffHistoryPageState extends State<HrCompOffHistoryPage> {
                   if (v == 'csv') await exportCsv();
                   if (v == 'xlsx') await exportXlsx();
                   if (v == 'pdf') await exportPdf();
-                } catch (e) { if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Export failed: ${smartHrErrorMessage(e)}'))); }
+                } catch (e) { if (context.mounted) showSmartHrErrorSnackBar(context, 'Export failed: ${smartHrErrorMessage(e)}'); }
                 finally { if (mounted) setState(() => exporting = false); }
               },
               itemBuilder: (_) => const [
@@ -238,7 +238,7 @@ class _HrCompOffHistoryPageState extends State<HrCompOffHistoryPage> {
           ]),
           if (exporting) const LinearProgressIndicator(),
           if (loading) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
-          if (error != null) Padding(padding: const EdgeInsets.all(12), child: Text(error!, style: const TextStyle(color: Colors.red))),
+          if (error != null) SmartHrErrorBanner(error!),
         const SizedBox(height: 14),
         if (!loading && rows.isEmpty)
           const Card(child: Padding(padding: EdgeInsets.all(24), child: Center(child: Text('No Comp Off ledger entries found for the selected filters.')))),
@@ -267,7 +267,7 @@ class _HrCompOffHistoryPageState extends State<HrCompOffHistoryPage> {
             ));
           }),
           const SizedBox(height: 20),
-          const Center(child: Text('Developed by Vignesh', style: TextStyle(fontSize: 11, color: Colors.grey))),
+          const Center(child: Text('Developed by Adhithyan', style: TextStyle(fontSize: 11, color: Colors.grey))),
         ],
       )),
     );

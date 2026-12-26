@@ -370,7 +370,7 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
         pdf.addPage(pw.MultiPage(maxPages: 200, pageFormat: PdfPageFormat.a4.landscape, footer: SmartHrPdfStyle.footer, build: (_) => [SmartHrPdfStyle.header('Daily Attendance Report', subtitle: dateKey),pw.SizedBox(height:12),SmartHrPdfStyle.listTable(headers:exportRows.first,rows:exportRows.skip(1).toList())]));
         await Printing.layoutPdf(onLayout: (_) async => pdf.save());
       }
-    } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Export failed: ${smartHrErrorMessage(e)}'))); }
+    } catch (e) { if (mounted) showSmartHrErrorSnackBar(context, 'Export failed: ${smartHrErrorMessage(e)}'); }
   }
   Widget dropdown(String title,String selected,List<String> choices,ValueChanged<String?> changed) {
     final safeValue = choices.contains(selected) ? selected : 'all';
@@ -904,7 +904,7 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
             ('Total Employees',rows.length,Icons.groups_rounded,'All'),
           ])
             SizedBox(width:c.maxWidth<700?(c.maxWidth-10)/2:(c.maxWidth<1050?(c.maxWidth-20)/3:(c.maxWidth-50)/6),child:statCard(entry.$1,entry.$2,entry.$3,entry.$4))])),
-        const SizedBox(height:14),if(loading)const LinearProgressIndicator(),if(error!=null)Padding(padding:const EdgeInsets.all(12),child:Text('Report unavailable: $error',style:TextStyle(color:Theme.of(context).colorScheme.error))),
+        const SizedBox(height:14),if(loading)const LinearProgressIndicator(),if(error!=null)SmartHrErrorBanner('Report unavailable: $error'),
         Card(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
           Padding(padding:const EdgeInsets.fromLTRB(14,14,14,6),child:LayoutBuilder(builder: (context, bounds) {
             final title = Text('Employee attendance  •  ${selected.length} employees${hasSelection ? '  •  ${selectedEmployeeIds.length} selected' : ''}',style:TextStyle(fontWeight:FontWeight.bold,color:inkColor));

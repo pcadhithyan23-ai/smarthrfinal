@@ -14,7 +14,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="apple-mobile-web-app-title" content="SmartHr">
-  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png?v=4">
 
   <!-- Preconnect to speed up backend & push/CanvasKit fetches -->
   <link rel="preconnect" href="https://bzecekivnmdqdajrgvdk.supabase.co" crossorigin>
@@ -23,9 +23,10 @@
   <link rel="dns-prefetch" href="https://www.gstatic.com">
 
   <!-- Favicon -->
-  <link rel="icon" type="image/png" sizes="64x64" href="favicon.png"/>
-  <link rel="icon" type="image/png" sizes="192x192" href="icons/Icon-192.png"/>
-  <link rel="shortcut icon" type="image/png" href="favicon.png"/>
+  <link rel="icon" type="image/png" sizes="64x64" href="favicon.png?v=4"/>
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/Icon-192.png?v=4"/>
+  <link rel="icon" type="image/x-icon" href="favicon.ico?v=4"/>
+  <link rel="shortcut icon" href="favicon.ico?v=4"/>
 
   <title>SmartHr — Attendance &amp; Payroll</title>
   <link rel="manifest" href="manifest.json">
@@ -159,7 +160,7 @@
         el.style.opacity = '0';
         setTimeout(function () {
           if (el && el.parentNode) el.parentNode.removeChild(el);
-        }, 260);
+        }, 140);
       }
       window.addEventListener('flutter-first-frame', hideLoader, { once: true });
 

@@ -28,9 +28,7 @@ Future<void> _pushReportDeferred(
     onAfter?.call();
   } catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(smartHrErrorMessageOr(e, 'Unable to load report screen. Please try again.'))),
-      );
+      showSmartHrErrorSnackBar(context, smartHrErrorMessageOr(e, 'Unable to load report screen. Please try again.'));
     }
   }
 }
@@ -135,7 +133,7 @@ class _HrNotificationsPageState extends State<HrNotificationsPage> {
     } catch (e) {
       if (mounted) {
         setState(() {
-        loadError = smartHrErrorMessageOr(e, 'Unable to load request counts. Check your Supabase permissions.');
+        loadError = smartHrErrorMessageOr(e, 'Unable to load request counts. Check your role permissions.');
       });
       }
     } finally {
@@ -156,8 +154,7 @@ class _HrNotificationsPageState extends State<HrNotificationsPage> {
         icon: Icons.notifications_active_outlined,
       ),
       if (loading) const LinearProgressIndicator(),
-      if (loadError != null) Padding(padding: const EdgeInsets.all(8),
-        child: Text(loadError!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
+      if (loadError != null) SmartHrErrorBanner(loadError!),
       const SizedBox(height: 12),
       if (widget.isSuperAdmin)
         Card(child: ListTile(

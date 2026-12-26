@@ -196,7 +196,7 @@ class _SmartHrNotificationPageState extends State<SmartHrNotificationPage> {
           ]),
         ),
         if (loading || markingRead) const LinearProgressIndicator(),
-        if (error != null) Padding(padding: const EdgeInsets.all(12), child: SelectableText(error!, style: const TextStyle(color: Colors.red))),
+        if (error != null) SmartHrErrorBanner(error!),
         Expanded(child: RefreshIndicator(onRefresh: refresh, child: visibleItems.isEmpty && !loading
           ? ListView(children: const [SizedBox(height: 70), Center(child: Icon(Icons.notifications_none_rounded, size: 56, color: Colors.blueGrey)), SizedBox(height: 12), Center(child: Text('No notifications match this filter.'))])
           : ListView.builder(padding: const EdgeInsets.fromLTRB(12, 0, 12, 20), itemCount: visibleItems.length, itemBuilder: (context, i) {

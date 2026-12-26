@@ -99,10 +99,9 @@ class _BulkPayrollAdjustmentsPageState
     final values =
         _controllers[id]!.map((c) => double.tryParse(c.text.trim())).toList();
     if (values.any((v) => v == null || !v.isFinite || v < 0)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Enter valid non-negative amounts for this employee.'),
-        ),
+      showSmartHrErrorSnackBar(
+        context,
+        'Enter valid non-negative amounts for this employee.',
       );
       return;
     }
@@ -126,9 +125,7 @@ class _BulkPayrollAdjustmentsPageState
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(smartHrErrorMessage(e))),
-        );
+        showSmartHrErrorSnackBar(context, smartHrErrorMessage(e));
       }
     } finally {
       if (mounted) setState(() => _savingIds.remove(id));
@@ -149,14 +146,12 @@ class _BulkPayrollAdjustmentsPageState
         }
       }
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          appliedCount > 0
-              ? 'Applied common values to ${_selectedIds.length} selected employee(s).'
-              : 'Enter at least one non-negative common amount first.',
-        ),
-      ),
+    showSmartHrSnackBar(
+      context,
+      appliedCount > 0
+          ? 'Applied common values to ${_selectedIds.length} selected employee(s).'
+          : 'Enter at least one non-negative common amount first.',
+      isError: appliedCount == 0,
     );
   }
 
@@ -170,18 +165,18 @@ class _BulkPayrollAdjustmentsPageState
       if (raw.isEmpty) continue;
       final v = double.tryParse(raw);
       if (v == null || !v.isFinite || v < 0) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Common amounts must be valid non-negative numbers.'),
-          ),
+        showSmartHrErrorSnackBar(
+          context,
+          'Common amounts must be valid non-negative numbers.',
         );
         return;
       }
       commonVals[n] = v;
     }
     if (commonVals.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter at least one common amount first.')),
+      showSmartHrErrorSnackBar(
+        context,
+        'Enter at least one common amount first.',
       );
       return;
     }
@@ -246,10 +241,9 @@ class _BulkPayrollAdjustmentsPageState
       final values =
           _controllers[id]!.map((c) => double.tryParse(c.text.trim())).toList();
       if (values.any((v) => v == null || !v.isFinite || v < 0)) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Enter valid non-negative amounts for all selected employees.'),
-          ),
+        showSmartHrErrorSnackBar(
+          context,
+          'Enter valid non-negative amounts for all selected employees.',
         );
         return;
       }
@@ -288,14 +282,12 @@ class _BulkPayrollAdjustmentsPageState
           _savingBulk = false;
           _selectedIds.removeAll(succeeded);
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              failures.isEmpty
-                  ? 'Updated payroll adjustments for $saved employee(s).'
-                  : '$saved saved; ${failures.length} failed (${failures.first}).',
-            ),
-          ),
+        showSmartHrSnackBar(
+          context,
+          failures.isEmpty
+              ? 'Updated payroll adjustments for $saved employee(s).'
+              : '$saved saved; ${failures.length} failed (${failures.first}).',
+          isError: failures.isNotEmpty,
         );
       }
     }

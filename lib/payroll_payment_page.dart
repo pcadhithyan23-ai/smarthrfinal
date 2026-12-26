@@ -101,8 +101,9 @@ class _PayrollPaymentPageState extends State<PayrollPaymentPage>{
    );
   } catch (e) {
    if (mounted) {
-    ScaffoldMessenger.of(context).showSnackBar(
-     SnackBar(content: Text('Payslip download failed: ${smartHrErrorMessage(e)}')),
+    showSmartHrErrorSnackBar(
+     context,
+     'Payslip download failed: ${smartHrErrorMessage(e)}',
     );
    }
   }
@@ -123,7 +124,7 @@ class _PayrollPaymentPageState extends State<PayrollPaymentPage>{
   ));
   if(yes!=true||!mounted)return;
   setState(()=>busy=true);
-  try{await db.rpc('confirm_payroll_payment',params:{'p_item_id':item['id']});if(mounted)await load();}catch(e){if(mounted){setState(()=>busy=false);ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(smartHrErrorMessageOr(e,'Unable to confirm payment. Please try again.'))));}}
+  try{await db.rpc('confirm_payroll_payment',params:{'p_item_id':item['id']});if(mounted)await load();}catch(e){if(mounted){setState(()=>busy=false);showSmartHrErrorSnackBar(context,smartHrErrorMessageOr(e,'Unable to confirm payment. Please try again.'));}}
  }
  Future<void> confirmSelected() async {
   final target=rows.where((r)=>selected.contains('${r['id']}') && !paid.contains('${r['id']}')).toList();
@@ -151,7 +152,7 @@ class _PayrollPaymentPageState extends State<PayrollPaymentPage>{
    }
    if (!mounted) return;
    await load();
-   if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$succeeded of ${target.length} payment confirmations saved.')));
+   if(mounted)showSmartHrSnackBar(context,'$succeeded of ${target.length} payment confirmations saved.',isError:succeeded<target.length);
   }catch(e){if(mounted)setState(()=>error=smartHrErrorMessageOr(e,'Unable to refresh payment confirmations.'));}
   finally{if(mounted)setState(()=>busy=false);}
  }
@@ -173,7 +174,7 @@ class _PayrollPaymentPageState extends State<PayrollPaymentPage>{
     Text('${selected.length} selected'),
     FilledButton.icon(onPressed:busy||selected.isEmpty?null:confirmSelected,icon:const Icon(Icons.check_circle_outline),label:const Text('Mark selected as paid')),
    ]),
-   if(busy)const LinearProgressIndicator(),if(error!=null)Text(error!,style:const TextStyle(color:Colors.red)),
+   if(busy)const LinearProgressIndicator(),if(error!=null)SmartHrErrorBanner(error!),
    for(final r in visible)Card(child:Padding(
     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
     child: Column(

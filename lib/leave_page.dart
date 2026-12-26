@@ -168,13 +168,11 @@ class _LeavePageState extends State<LeavePage> {
   Future<void> submit() async {
     if (busy) return;
     if (!isHalfDay && end.isBefore(start)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('End date must not be before start date')));
+      showSmartHrErrorSnackBar(context, 'End date must not be before start date');
       return;
     }
     if (reason.text.trim().length < 3) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a reason of at least 3 characters')));
+      showSmartHrErrorSnackBar(context, 'Please enter a reason of at least 3 characters');
       return;
     }
     setState(() { busy = true; error = null; });
@@ -198,9 +196,9 @@ class _LeavePageState extends State<LeavePage> {
       final raw = '$e';
       if (mounted) {
         final msg = (raw.contains('PGRST202') || raw.contains('Could not find')) && isHalfDay
-            ? 'Run PHASE125_HALF_DAY_LEAVE_AND_DAILY_WAGE.sql in Supabase SQL Editor to enable half-day leave.'
+            ? 'Half-day leave submission is currently unavailable. Contact your HR administrator or apply for a full day.'
             : smartHrErrorMessage(e);
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+        showSmartHrErrorSnackBar(context, msg);
       }
     }
     finally { if (mounted) setState(() => busy = false); }
@@ -218,7 +216,7 @@ class _LeavePageState extends State<LeavePage> {
         content: Text(approve ? 'Leave approved' : 'Leave rejected')));
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(smartHrErrorMessage(e))));
+      if (mounted) showSmartHrErrorSnackBar(context, smartHrErrorMessage(e));
     } finally { if (mounted) setState(() => busy = false); }
   }
   Color leaveColor(String status) {
@@ -422,9 +420,7 @@ class _LeavePageState extends State<LeavePage> {
                       } catch (e) {
                         if (ctx.mounted) setD(() => saving = false);
                         if (mounted) {
-                          ScaffoldMessenger.of(this.context).showSnackBar(
-                            SnackBar(content: Text(smartHrErrorMessage(e))),
-                          );
+                          showSmartHrErrorSnackBar(this.context, smartHrErrorMessage(e));
                         }
                       }
                     },
@@ -718,7 +714,7 @@ class _LeavePageState extends State<LeavePage> {
             ],
           )))),
           if (busy) const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: LinearProgressIndicator()),
-          if (error != null) Padding(padding: const EdgeInsets.all(12), child: SelectableText(error!, style: const TextStyle(color: Colors.red))),
+          if (error != null) SmartHrErrorBanner(error!),
           if (widget.canReview) ...[
             const SizedBox(height: 22),
             SmartHrSectionTitle(title: 'Pending approvals (${pending.length})', icon: Icons.fact_check_outlined, accent: const Color(0xFFCC7A09)),

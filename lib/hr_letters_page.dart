@@ -52,16 +52,16 @@ class _HrLettersPageState extends State<HrLettersPage> {
       }();
       final settled = await Future.wait<List<Map<String,dynamic>>>([lettersFuture, peopleFuture]);
       if(mounted)setState((){letters=settled[0];people=settled[1];});
-    }catch(e){if(mounted)setState(()=>error=smartHrErrorMessageOr(e,'Unable to load HR letters. Check connection and database setup.'));}
+    }catch(e){if(mounted)setState(()=>error=smartHrErrorMessageOr(e,'Unable to load HR letters right now. Check your connection and try again.'));}
     finally{if(mounted)setState(()=>busy=false);}
   }
   String person(String id){for(final p in people){if(p['id']==id){final r=p['employee_records']; final code=r is Map?r['employee_code']:null;return '${p['full_name'] ?? 'Employee'} ${code??''}';}}return 'Employee';}
-  void message(String s){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(s)));}
+  void message(String s){if(mounted)showSmartHrSnackBar(context,s);}
 
   String _extractEmailErrorMessage(Object error) {
     if (error is FunctionException) {
       if (error.status == 404) {
-        return 'HR letter email service is not deployed yet.';
+        return 'HR letter email service is temporarily unavailable. Contact your administrator.';
       }
       var details = error.details;
       if (details is String) {
@@ -73,9 +73,9 @@ class _HrLettersPageState extends State<HrLettersPage> {
         final code = details['code']?.toString().toUpperCase() ?? '';
         final m = details['message'].toString().trim();
         if (code == 'NOT_FOUND' || m.toLowerCase().contains('requested function was not found')) {
-          return 'HR letter email service is not deployed yet.';
+          return 'HR letter email service is temporarily unavailable. Contact your administrator.';
         }
-        if (m.isNotEmpty) return m;
+        return smartHrErrorMessageOr(m, m);
       }
     }
     return 'Check employee email verification and email service settings.';
@@ -242,7 +242,7 @@ class _HrLettersPageState extends State<HrLettersPage> {
  Widget buildContent(BuildContext context){
    final visible=letters.where((l)=>(filter=='All'||l['letter_type']==filter)&&('${l['subject']} ${l['reason']} ${widget.admin?person(l['employee_id'].toString()):''}'.toLowerCase().contains(search))).toList();
    const metricPalette = [Color(0xFF0756B8), Color(0xFF059669), Color(0xFFD97706), Color(0xFF7C3AED)];
-   return Scaffold(appBar:AppBar(title:Text(widget.admin?'HR Letters':'My HR Letters'),actions:[IconButton(onPressed:busy?null:load,icon:const Icon(Icons.refresh)),if(widget.admin)IconButton(onPressed:busy?null:issue,icon:const Icon(Icons.add),tooltip:'Issue letter')]),floatingActionButton:widget.admin?FloatingActionButton.extended(onPressed:busy?null:issue,icon:const Icon(Icons.note_add_outlined),label:const Text('Issue letter')):null,body:busy?const SmartHrSkeletonLoader.page(rows:5,withMetrics:false):error!=null?Center(child:Text(error!)):ListView(padding:const EdgeInsets.fromLTRB(16,16,16,84),children:[
+   return Scaffold(appBar:AppBar(title:Text(widget.admin?'HR Letters':'My HR Letters'),actions:[IconButton(onPressed:busy?null:load,icon:const Icon(Icons.refresh)),if(widget.admin)IconButton(onPressed:busy?null:issue,icon:const Icon(Icons.add),tooltip:'Issue letter')]),floatingActionButton:widget.admin?FloatingActionButton.extended(onPressed:busy?null:issue,icon:const Icon(Icons.note_add_outlined),label:const Text('Issue letter')):null,body:busy?const SmartHrSkeletonLoader.page(rows:5,withMetrics:false):error!=null?Center(child:Padding(padding:const EdgeInsets.all(16),child:SmartHrErrorBanner(error!))):ListView(padding:const EdgeInsets.fromLTRB(16,16,16,84),children:[
     SmartHrSectionHeader(title:widget.admin?'HR Letters':'My HR Letters',subtitle:widget.admin?'Issue and track employee official letters (${letters.length} total)':'View and acknowledge your official HR letters',icon:Icons.description_outlined),const SizedBox(height:12),
     CorporateMetricStrip(items:[for(var i = 0; i < types.length; i++) CorporateMetricItem(types[i],'${letters.where((l)=>l['letter_type']==types[i]&&l['withdrawn_at']==null).length}',Icons.description_outlined,metricPalette[i % metricPalette.length])]),const SizedBox(height:12),
     SmartHrSearchFilterPanel(

@@ -190,9 +190,7 @@ class _BulkWeeklyOffPageState extends State<BulkWeeklyOffPage> {
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(smartHrErrorMessage(e))),
-        );
+        showSmartHrErrorSnackBar(context, smartHrErrorMessage(e));
       }
     } finally {
       if (mounted) setState(() => _savingIds.remove(id));
@@ -318,14 +316,12 @@ class _BulkWeeklyOffPageState extends State<BulkWeeklyOffPage> {
           _savingBulk = false;
           _selectedIds.removeAll(succeeded);
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              failures.isEmpty
-                  ? 'Weekly off updated for $saved employee(s).'
-                  : '$saved saved; ${failures.length} failed (${failures.first}).',
-            ),
-          ),
+        showSmartHrSnackBar(
+          context,
+          failures.isEmpty
+              ? 'Weekly off updated for $saved employee(s).'
+              : '$saved saved; ${failures.length} failed (${failures.first}).',
+          isError: failures.isNotEmpty,
         );
       }
     }

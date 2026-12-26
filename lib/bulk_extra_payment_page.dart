@@ -100,10 +100,9 @@ class _BulkExtraPaymentPageState extends State<BulkExtraPaymentPage> {
     final amount = _validPositiveAmount(_amountControllers[id]!.text);
     final reason = _reasonControllers[id]!.text.trim();
     if (amount == null || reason.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Enter a valid positive amount and remarks (min 1 char).'),
-        ),
+      showSmartHrErrorSnackBar(
+        context,
+        'Enter a valid positive amount and remarks (min 1 char).',
       );
       return;
     }
@@ -128,9 +127,7 @@ class _BulkExtraPaymentPageState extends State<BulkExtraPaymentPage> {
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(smartHrErrorMessage(e))),
-        );
+        showSmartHrErrorSnackBar(context, smartHrErrorMessage(e));
       }
     } finally {
       if (mounted) setState(() => _savingIds.remove(id));
@@ -141,8 +138,9 @@ class _BulkExtraPaymentPageState extends State<BulkExtraPaymentPage> {
     if (_chosenIds.isEmpty) return;
     final value = _validPositiveAmount(_commonAmountController.text);
     if (value == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter a valid positive common amount.')),
+      showSmartHrErrorSnackBar(
+        context,
+        'Enter a valid positive common amount.',
       );
       return;
     }
@@ -166,8 +164,9 @@ class _BulkExtraPaymentPageState extends State<BulkExtraPaymentPage> {
     if (filtered.isEmpty || _savingBulk) return;
     final value = _validPositiveAmount(_commonAmountController.text);
     if (value == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter a valid positive common amount.')),
+      showSmartHrErrorSnackBar(
+        context,
+        'Enter a valid positive common amount.',
       );
       return;
     }
@@ -238,12 +237,9 @@ class _BulkExtraPaymentPageState extends State<BulkExtraPaymentPage> {
       final amount = _validPositiveAmount(rawAmount);
       final reason = _reasonControllers[id]!.text.trim();
       if (amount == null || reason.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              '${_employeeName(p)} needs a valid positive amount and remarks (min 1 char).',
-            ),
-          ),
+        showSmartHrErrorSnackBar(
+          context,
+          '${_employeeName(p)} needs a valid positive amount and remarks (min 1 char).',
         );
         return;
       }
@@ -292,14 +288,12 @@ class _BulkExtraPaymentPageState extends State<BulkExtraPaymentPage> {
             _amountControllers[id]!.clear();
           }
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              failures.isEmpty
-                  ? 'Saved ${widget.kind} for $saved employee(s).'
-                  : '$saved saved; ${failures.length} failed (${failures.first}).',
-            ),
-          ),
+        showSmartHrSnackBar(
+          context,
+          failures.isEmpty
+              ? 'Saved ${widget.kind} for $saved employee(s).'
+              : '$saved saved; ${failures.length} failed (${failures.first}).',
+          isError: failures.isNotEmpty,
         );
       }
     }

@@ -202,7 +202,7 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
           const Padding(
             padding: EdgeInsets.only(top: 6),
             child: Text(
-              'Note: Run PHASE122_USER_MODULE_ACCESS.sql in Supabase SQL Editor so custom HR/Manager options are enforced.',
+              'Custom HR and Manager access options apply once saved by your administrator.',
               style: TextStyle(fontSize: 11, color: Colors.deepOrange),
             ),
           ),
@@ -225,9 +225,9 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
       final raw = '$e';
       if (mounted) {
         final msg = (raw.contains('PGRST202') || raw.contains('Could not find'))
-            ? 'Run PHASE122_USER_MODULE_ACCESS.sql in Supabase SQL Editor to save custom HR/Manager access options.'
+            ? 'Custom HR and Manager access saving is currently unavailable. Please contact your administrator.'
             : 'Access modules save failed: ${smartHrErrorMessage(e)}';
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+        showSmartHrErrorSnackBar(context, msg);
       }
       return false;
     }
@@ -508,7 +508,7 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
             raw.contains('Requested function was not found') ||
             raw.contains('404')) {
           msg =
-              'Deploy the admin-create-user Edge Function in Supabase Dashboard first (Edge Functions -> Deploy a new function).';
+              'Account creation service is currently unavailable. Please contact your administrator.';
         } else if (raw.contains('already exists') || raw.contains('409')) {
           msg = 'An account with this email already exists.';
         } else if (detailMsg != null) {
@@ -516,7 +516,7 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
         } else {
           msg = smartHrErrorMessage(e);
         }
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+        showSmartHrErrorSnackBar(context, msg);
       }
     } finally {
       if (mounted) setState(() => saving = false);
@@ -632,9 +632,10 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     // The database RPC must independently enforce access controls.
     if (userId == db.auth.currentUser?.id &&
         (chosenRole != 'super_admin' || chosenStatus != 'active')) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('You cannot demote or deactivate your own Super Admin account.'),
-      ));
+      showSmartHrErrorSnackBar(
+        context,
+        'You cannot demote or deactivate your own Super Admin account.',
+      );
       return;
     }
     final oldMods = existingCustom?.toSet();
@@ -750,9 +751,7 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
       await refresh();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Access update failed: ${smartHrErrorMessage(e)}')),
-      );
+        showSmartHrErrorSnackBar(context, 'Access update failed: ${smartHrErrorMessage(e)}');
       }
     } finally {
       if (mounted) setState(() => saving = false);
@@ -820,9 +819,7 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
       await refresh();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Approval failed: ${smartHrErrorMessage(e)}')),
-      );
+        showSmartHrErrorSnackBar(context, 'Approval failed: ${smartHrErrorMessage(e)}');
       }
     } finally {
       if (mounted) setState(() => saving = false);
@@ -891,9 +888,7 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
       await refresh();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Rejection failed: ${smartHrErrorMessage(e)}')),
-      );
+        showSmartHrErrorSnackBar(context, 'Rejection failed: ${smartHrErrorMessage(e)}');
       }
     } finally {
       if (mounted) setState(() => saving = false);
