@@ -30,7 +30,12 @@ Future<bool> confirmSmartHrReview(
           children: [
             Text(
               detail ?? 'This decision will immediately update the employee request.',
-              style: const TextStyle(fontSize: 14, color: Color(0xFF1E293B)),
+              style: TextStyle(
+                fontSize: 14,
+                color: Theme.of(context).brightness == Brightness.dark
+                    ? const Color(0xFFE2E8F0)
+                    : const Color(0xFF1E293B),
+              ),
             ),
             const SizedBox(height: 12),
             SmartHrDialogNotice(

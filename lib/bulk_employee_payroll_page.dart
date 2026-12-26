@@ -561,17 +561,16 @@ class _BulkEmployeePayrollPageState extends State<BulkEmployeePayrollPage> {
                               children: [
                                 Text(
                                   'Common $_pageTitle Update',
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 16,
                                     fontWeight: FontWeight.w800,
-                                    color: Color(0xFF10294B),
+                                    color: SmartHrTheme.inkColor(context),
                                   ),
                                 ),
                                 const SizedBox(height: 6),
                                 if (widget.kind == 'proration') ...[
-                                  SwitchListTile(
+                                  SmartHrSwitchTile(
                                     dense: true,
-                                    contentPadding: EdgeInsets.zero,
                                     title: const Text(
                                       'Enable attendance salary proration',
                                     ),
@@ -793,10 +792,10 @@ class _BulkEmployeePayrollPageState extends State<BulkEmployeePayrollPage> {
                           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
                           child: Text(
                             'Employees (${filtered.length})',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w800,
-                              color: Color(0xFF10294B),
+                              color: SmartHrTheme.inkColor(context),
                             ),
                           ),
                         ),
@@ -848,12 +847,13 @@ class _BulkEmployeePayrollPageState extends State<BulkEmployeePayrollPage> {
                                                     children: [
                                                       Text(
                                                         '${e['full_name'] ?? 'Employee'}',
-                                                        style: const TextStyle(
+                                                        style: TextStyle(
                                                           fontSize: 15,
                                                           fontWeight:
                                                               FontWeight.w700,
-                                                          color:
-                                                              Color(0xFF10294B),
+                                                          color: SmartHrTheme.inkColor(
+                                                            context,
+                                                          ),
                                                         ),
                                                       ),
                                                       if (widget.kind == 'proration')
@@ -866,8 +866,8 @@ class _BulkEmployeePayrollPageState extends State<BulkEmployeePayrollPage> {
                                                               ? const Color(
                                                                   0xFF0756B8,
                                                                 )
-                                                              : const Color(
-                                                                  0xFF64748B,
+                                                              : SmartHrTheme.mutedInk(
+                                                                  context,
                                                                 ),
                                                         ),
                                                     ],
@@ -891,7 +891,7 @@ class _BulkEmployeePayrollPageState extends State<BulkEmployeePayrollPage> {
                                               : MainAxisSize.min,
                                           children: [
                                             if (widget.kind == 'proration') ...[
-                                              Switch.adaptive(
+                                              SmartHrSwitch(
                                                 value: _rowEnabled[id] == true,
                                                 onChanged: rowBusy
                                                     ? null
@@ -1006,10 +1006,10 @@ class _BulkEmployeePayrollPageState extends State<BulkEmployeePayrollPage> {
                 ),
           bottomNavigationBar: Container(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              border: Border(top: BorderSide(color: Color(0xFFDCE7F5))),
-              boxShadow: [
+            decoration: BoxDecoration(
+              color: SmartHrTheme.surface(context),
+              border: Border(top: BorderSide(color: SmartHrTheme.border(context))),
+              boxShadow: const [
                 BoxShadow(
                   color: Color(0x120E2954),
                   blurRadius: 12,
@@ -1031,9 +1031,9 @@ class _BulkEmployeePayrollPageState extends State<BulkEmployeePayrollPage> {
                     children: [
                       Text(
                         'Selected: ${_selectedIds.length} employee(s)',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontWeight: FontWeight.w700,
-                          color: Color(0xFF10294B),
+                          color: SmartHrTheme.inkColor(context),
                         ),
                       ),
                       FilledButton.icon(

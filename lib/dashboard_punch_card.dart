@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'smarthr_charts.dart';
 import 'smarthr_error_messages.dart';
 import 'smarthr_shift_resolver.dart';
 import 'smarthr_theme.dart';
@@ -31,6 +32,9 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
   String? _shiftText;
   bool _isOffOrHoliday = false;
   bool _isUnassignedShift = false;
+  bool _is24hShift = false;
+  DateTime? _shiftStart;
+  DateTime? _shiftEnd;
   int _refreshSeq = 0;
   Timer? _clockTimer;
 
@@ -70,7 +74,19 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
     return '$hour:${m.toString().padLeft(2, '0')} ${h >= 12 ? 'PM' : 'AM'}';
   }
 
-  Future<({String label, bool offOrHoliday, bool unassigned})> _loadTodayShift(
+  DateTime? _parseShiftClock(DateTime day, Object? raw) {
+    final text = raw?.toString().trim() ?? '';
+    final parts = text.split(':');
+    if (parts.length < 2) return null;
+    final h = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    if (h == null || m == null || h < 0 || h > 23 || m < 0 || m > 59) {
+      return null;
+    }
+    return DateTime(day.year, day.month, day.day, h, m);
+  }
+
+  Future<({String label, bool offOrHoliday, bool unassigned, bool is24h, DateTime? start, DateTime? end})> _loadTodayShift(
     String uid,
   ) async {
     final db = Supabase.instance.client;
@@ -118,7 +134,20 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
       final line = timeRange.isEmpty
           ? "Today's Shift: $shiftName"
           : "Today's Shift: $shiftName ($timeRange)";
-      return (label: line, offOrHoliday: false, unassigned: false);
+      final parsedStart = _parseShiftClock(day, startTime);
+      var parsedEnd = _parseShiftClock(day, endTime);
+      final is24h = smarthrIs24HourShift(startTime, endTime);
+      if (parsedStart != null && parsedEnd != null && !parsedEnd.isAfter(parsedStart)) {
+        parsedEnd = parsedEnd.add(const Duration(days: 1));
+      }
+      return (
+        label: line,
+        offOrHoliday: false,
+        unassigned: false,
+        is24h: is24h,
+        start: parsedStart,
+        end: parsedEnd,
+      );
     }
 
     if (schedule.isHoliday(uid, day)) {
@@ -135,6 +164,9 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
             : "Today's Schedule: Holiday ($title)",
         offOrHoliday: true,
         unassigned: false,
+        is24h: false,
+        start: null,
+        end: null,
       );
     }
 
@@ -143,6 +175,9 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
         label: "Today's Schedule: Weekly Off",
         offOrHoliday: true,
         unassigned: false,
+        is24h: false,
+        start: null,
+        end: null,
       );
     }
 
@@ -150,6 +185,9 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
       label: "Today's Shift: Not assigned",
       offOrHoliday: false,
       unassigned: true,
+      is24h: false,
+      start: null,
+      end: null,
     );
   }
 
@@ -176,20 +214,23 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
           .limit(1)
           .maybeSingle();
       final shiftFuture = _loadTodayShift(uid)
-          .then<({String label, bool offOrHoliday, bool unassigned})?>((v) => v)
+          .then<({String label, bool offOrHoliday, bool unassigned, bool is24h, DateTime? start, DateTime? end})?>((v) => v)
           .catchError((_) => null);
 
       final results = await Future.wait<dynamic>([sessionFuture, shiftFuture]);
       if (!mounted || seq != _refreshSeq) return;
       final row = results[0] as Map<String, dynamic>?;
-      final shiftInfo =
-          results[1] as ({String label, bool offOrHoliday, bool unassigned})?;
+      final shiftInfo = results[1]
+          as ({String label, bool offOrHoliday, bool unassigned, bool is24h, DateTime? start, DateTime? end})?;
       setState(() {
         session = row;
         if (shiftInfo != null) {
           _shiftText = shiftInfo.label;
           _isOffOrHoliday = shiftInfo.offOrHoliday;
           _isUnassignedShift = shiftInfo.unassigned;
+          _is24hShift = shiftInfo.is24h;
+          _shiftStart = shiftInfo.start;
+          _shiftEnd = shiftInfo.end;
         }
       });
     } catch (e) {
@@ -273,33 +314,58 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
         inTime.month == today.month && inTime.day == today.day;
     final outTime = session?['clock_out'];
     final theme = Theme.of(context);
-    final shiftBg = _isOffOrHoliday
-        ? const Color(0xFFECFEFF)
-        : _isUnassignedShift
-            ? const Color(0xFFFFFBEB)
-            : const Color(0xFFECF4FF);
-    final shiftBorder = _isOffOrHoliday
-        ? const Color(0xFF99F6E4)
-        : _isUnassignedShift
-            ? const Color(0xFFFDE68A)
-            : const Color(0xFFBFDBFE);
-    final shiftFg = _isOffOrHoliday
-        ? const Color(0xFF0D7A5F)
-        : _isUnassignedShift
-            ? const Color(0xFF92400E)
-            : const Color(0xFF0F4C9C);
+    final isDark = SmartHrTheme.isDark(context);
+    DateTime? activeShiftStart = _shiftStart;
+    DateTime? activeShiftEnd = _shiftEnd;
+    if (open && inTime != null && activeShiftStart != null && activeShiftEnd != null) {
+      if (inTime.isBefore(activeShiftStart.subtract(const Duration(hours: 6)))) {
+        activeShiftStart = activeShiftStart.subtract(const Duration(days: 1));
+        activeShiftEnd = activeShiftEnd.subtract(const Duration(days: 1));
+      }
+    }
+    final shiftBg = isDark
+        ? SmartHrTheme.darkSubtleSurface
+        : (_isOffOrHoliday
+            ? const Color(0xFFECFEFF)
+            : _isUnassignedShift
+                ? const Color(0xFFFFFBEB)
+                : const Color(0xFFECF4FF));
+    final shiftBorder = isDark
+        ? SmartHrTheme.darkBorder
+        : (_isOffOrHoliday
+            ? const Color(0xFF99F6E4)
+            : _isUnassignedShift
+                ? const Color(0xFFFDE68A)
+                : const Color(0xFFBFDBFE));
+    final shiftFg = isDark
+        ? (_isOffOrHoliday
+            ? const Color(0xFF5EEAD4)
+            : _isUnassignedShift
+                ? const Color(0xFFFCD34D)
+                : const Color(0xFF93C5FD))
+        : (_isOffOrHoliday
+            ? const Color(0xFF0D7A5F)
+            : _isUnassignedShift
+                ? const Color(0xFF92400E)
+                : const Color(0xFF0F4C9C));
 
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: isDark ? SmartHrTheme.darkSurface : Colors.white,
         borderRadius: BorderRadius.circular(24),
         border: Border.all(
-          color: open ? const Color(0xFFA7F3D0) : const Color(0xFFDCE7F5),
+          color: open
+              ? const Color(0xFF10B981).withValues(alpha: isDark ? 0.55 : 0.45)
+              : (isDark ? SmartHrTheme.darkBorder : const Color(0xFFDCE7F5)),
           width: open ? 1.4 : 1.0,
         ),
-        boxShadow: const [
-          BoxShadow(color: Color(0x160B376B), blurRadius: 22, offset: Offset(0, 8)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.08),
+            blurRadius: 22,
+            offset: const Offset(0, 8),
+          ),
         ],
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -314,18 +380,30 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
                     Container(
                       padding: const EdgeInsets.all(7),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFEAF2FF),
+                        color: isDark
+                            ? SmartHrTheme.darkSubtleSurface
+                            : const Color(0xFFEAF2FF),
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: const Icon(Icons.location_on_rounded, color: Color(0xFF0758B8), size: 18),
+                      child: Icon(
+                        Icons.location_on_rounded,
+                        color: isDark
+                            ? SmartHrTheme.darkPrimary
+                            : const Color(0xFF0758B8),
+                        size: 18,
+                      ),
                     ),
                     const SizedBox(width: 8),
-                    const Expanded(
+                    Expanded(
                       child: Text(
                         "Today's Attendance",
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF0A2B5A)),
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          color: SmartHrTheme.inkColor(context),
+                        ),
                       ),
                     ),
                   ]),
@@ -339,27 +417,29 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
                       children: [
                         Text(
                           timeOf(DateTime.now().toIso8601String()),
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 27,
                             fontWeight: FontWeight.w800,
                             letterSpacing: -0.6,
-                            color: Color(0xFF0A2B5A),
+                            color: SmartHrTheme.inkColor(context),
                           ),
                         ),
                         const SizedBox(width: 8),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFF1F5FC),
+                            color: SmartHrTheme.subtleSurface(context),
                             borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: const Color(0xFFD6E3F5)),
+                            border: Border.all(color: SmartHrTheme.border(context)),
                           ),
                           child: Text(
                             ':${today.second.toString().padLeft(2, '0')}',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
-                              color: Color(0xFF0756B8),
+                              color: isDark
+                                  ? SmartHrTheme.darkPrimary
+                                  : const Color(0xFF0756B8),
                             ),
                           ),
                         ),
@@ -369,7 +449,10 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
                   const SizedBox(height: 2),
                   Text(
                     '${today.day}/${today.month}/${today.year}  •  GPS verified check-in',
-                    style: const TextStyle(fontSize: 12, color: Color(0xFF526781)),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: SmartHrTheme.mutedInk(context),
+                    ),
                   ),
                 ],
               ),
@@ -410,6 +493,19 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
             ]),
           ),
         ],
+        if (!loading && open && inTime != null) ...[
+          const SizedBox(height: 12),
+          SmartHrShiftProgressRing(
+            clockIn: inTime,
+            shiftStart: activeShiftStart,
+            shiftEnd: activeShiftEnd,
+            shiftLabel: _shiftText ?? 'Assigned Shift',
+            punchInText: 'Punched in at ${timeOf(session?['clock_in'])}',
+            showShiftLabel: false,
+            offOrHoliday: _isOffOrHoliday,
+            is24h: _is24hShift,
+          ),
+        ],
         const SizedBox(height: 12),
         if (loading || busy) const LinearProgressIndicator(),
         if (!loading) Row(children: [
@@ -418,8 +514,12 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
             style: FilledButton.styleFrom(
               backgroundColor: const Color(0xFF008F43),
               foregroundColor: Colors.white,
-              disabledBackgroundColor: const Color(0xFFE2E8F0),
-              disabledForegroundColor: const Color(0xFF94A3B8),
+              disabledBackgroundColor: isDark
+                  ? SmartHrTheme.darkSubtleSurface
+                  : const Color(0xFFE2E8F0),
+              disabledForegroundColor: isDark
+                  ? SmartHrTheme.darkMutedInk
+                  : const Color(0xFF94A3B8),
               padding: const EdgeInsets.symmetric(vertical: 14),
             ),
             icon: const Icon(Icons.login), label: const Text('Punch In'))),
@@ -429,63 +529,73 @@ class _DashboardPunchCardState extends State<DashboardPunchCard> {
             style: FilledButton.styleFrom(
               backgroundColor: const Color(0xFF008F43),
               foregroundColor: Colors.white,
-              disabledBackgroundColor: const Color(0xFFE2E8F0),
-              disabledForegroundColor: const Color(0xFF94A3B8),
+              disabledBackgroundColor: isDark
+                  ? SmartHrTheme.darkSubtleSurface
+                  : const Color(0xFFE2E8F0),
+              disabledForegroundColor: isDark
+                  ? SmartHrTheme.darkMutedInk
+                  : const Color(0xFF94A3B8),
               padding: const EdgeInsets.symmetric(vertical: 14),
             ),
             icon: const Icon(Icons.logout), label: const Text('Punch Out'))),
         ]),
-        const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-          decoration: BoxDecoration(
-            color: open
-                ? const Color(0xFFECFDF5)
-                : fromToday
-                    ? const Color(0xFFEFF6FF)
-                    : const Color(0xFFF8FAFC),
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(
-              color: open
-                  ? const Color(0xFFA7F3D0)
-                  : fromToday
-                      ? const Color(0xFFBFDBFE)
-                      : const Color(0xFFE2E8F0),
+        if (!(!loading && open && inTime != null)) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+            decoration: BoxDecoration(
+              color: isDark
+                  ? SmartHrTheme.darkSubtleSurface
+                  : (open
+                      ? const Color(0xFFECFDF5)
+                      : fromToday
+                          ? const Color(0xFFEFF6FF)
+                          : const Color(0xFFF8FAFC)),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: isDark
+                    ? SmartHrTheme.darkBorder
+                    : (open
+                        ? const Color(0xFFA7F3D0)
+                        : fromToday
+                            ? const Color(0xFFBFDBFE)
+                            : const Color(0xFFE2E8F0)),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (open)
+                  const SmartHrLivePulse(color: Color(0xFF008F43), size: 7)
+                else
+                  Icon(
+                    fromToday ? Icons.verified_rounded : Icons.radio_button_unchecked_rounded,
+                    size: 14,
+                    color: fromToday ? const Color(0xFF0756B8) : const Color(0xFF64748B),
+                  ),
+                const SizedBox(width: 6),
+                Text(
+                  open
+                      ? 'Status: On duty'
+                      : (fromToday ? 'Status: Shift completed' : 'Status: Not punched in'),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: open
+                        ? const Color(0xFF007A3D)
+                        : fromToday
+                            ? (isDark ? const Color(0xFF93C5FD) : const Color(0xFF0756B8))
+                            : SmartHrTheme.mutedInk(context),
+                  ),
+                ),
+              ],
             ),
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (open)
-                const SmartHrLivePulse(color: Color(0xFF008F43), size: 7)
-              else
-                Icon(
-                  fromToday ? Icons.verified_rounded : Icons.radio_button_unchecked_rounded,
-                  size: 14,
-                  color: fromToday ? const Color(0xFF0756B8) : const Color(0xFF64748B),
-                ),
-              const SizedBox(width: 6),
-              Text(
-                open
-                    ? 'Status: On duty'
-                    : (fromToday ? 'Status: Shift completed' : 'Status: Not punched in'),
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: open
-                      ? const Color(0xFF007A3D)
-                      : fromToday
-                          ? const Color(0xFF0756B8)
-                          : const Color(0xFF475569),
-                ),
-              ),
-            ],
-          ),
-        ),
-        if (fromToday || open) ...[
-          const SizedBox(height: 4),
-          Text('In: ${timeOf(session?['clock_in'])}   •   Out: ${outTime == null ? '--:--' : timeOf(outTime)}',
-            style: const TextStyle(fontSize: 12)),
+          if (fromToday || open) ...[
+            const SizedBox(height: 4),
+            Text('In: ${timeOf(session?['clock_in'])}   •   Out: ${outTime == null ? '--:--' : timeOf(outTime)}',
+              style: const TextStyle(fontSize: 12)),
+          ],
         ],
         if (message != null) Padding(padding: const EdgeInsets.only(top: 8),
           child: Text(message!, style: TextStyle(fontSize: 12,

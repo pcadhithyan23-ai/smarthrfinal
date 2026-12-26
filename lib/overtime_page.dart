@@ -156,10 +156,10 @@ class _OvertimePageState extends State<OvertimePage> {
               Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: Material(
-                  color: const Color(0xFFF8FAFF),
+                  color: SmartHrTheme.subtleSurface(dialogContext),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(14),
-                    side: const BorderSide(color: Color(0xFFDCE7F5)),
+                    side: BorderSide(color: SmartHrTheme.border(dialogContext)),
                   ),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(14),
@@ -181,13 +181,13 @@ class _OvertimePageState extends State<OvertimePage> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(title, style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF10294B))),
+                                Text(title, style: TextStyle(fontWeight: FontWeight.w700, color: SmartHrTheme.inkColor(dialogContext))),
                                 const SizedBox(height: 2),
-                                Text(subtitle, style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                                Text(subtitle, style: TextStyle(fontSize: 12, color: SmartHrTheme.mutedInk(dialogContext))),
                               ],
                             ),
                           ),
-                          const Icon(Icons.chevron_right_rounded, color: Color(0xFF94A3B8)),
+                          Icon(Icons.chevron_right_rounded, color: SmartHrTheme.mutedInk(dialogContext)),
                         ],
                       ),
                     ),
@@ -342,6 +342,7 @@ class _OvertimePageState extends State<OvertimePage> {
             ),
           for (final r in rows)
             Card(
+              margin: const EdgeInsets.only(bottom: 10),
               child: Padding(
                 padding: const EdgeInsets.all(15),
                 child: Column(
@@ -360,11 +361,11 @@ class _OvertimePageState extends State<OvertimePage> {
                                     style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
                                 const SizedBox(height: 2),
                                 Text('Employee ID: ${employeeDetails[r['employee_id']?.toString()]?['code'] ?? 'Not assigned'}',
-                                  style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                                  style: TextStyle(fontSize: 12, color: SmartHrTheme.mutedInk(context))),
                                 const SizedBox(height: 6),
                               ],
                               Text('Date: ${r['work_date']}  •  OT: ${r['minutes']} minutes',
-                                  style: const TextStyle(fontWeight: FontWeight.w700, color: SmartHrTheme.ink)),
+                                  style: TextStyle(fontWeight: FontWeight.w700, color: SmartHrTheme.inkColor(context))),
                             ],
                           ),
                         ),
@@ -373,9 +374,12 @@ class _OvertimePageState extends State<OvertimePage> {
                       ],
                     ),
                     const SizedBox(height: 8),
-                    Text('Reason: ${r['reason']?.toString().isNotEmpty == true ? r['reason'] : 'Not provided'}'),
+                    Text(
+                      'Reason: ${r['reason']?.toString().isNotEmpty == true ? r['reason'] : 'Not provided'}',
+                      style: TextStyle(height: 1.4, color: SmartHrTheme.mutedInk(context)),
+                    ),
                     if (r['settlement_type']?.toString() == 'comp_off') ...[
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 8),
                       SmartHrStatusPill(
                         'Comp Off credit: ${r['comp_off_credit_days'] ?? 'Not selected'} day(s)',
                         color: const Color(0xFF16A34A),
@@ -384,24 +388,44 @@ class _OvertimePageState extends State<OvertimePage> {
                     if (widget.canReview &&
                         r['status']?.toString().toLowerCase() == 'pending' &&
                         r['employee_id']?.toString() == Supabase.instance.client.auth.currentUser?.id)
-                      const Padding(
-                        padding: EdgeInsets.only(top: 10),
-                        child: Text('Your own OT request is awaiting review by another authorized HR/Admin account. Self-approval is not allowed.',
-                          style: TextStyle(color: Colors.deepOrange)),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFD97706).withValues(alpha: SmartHrTheme.isDark(context) ? .18 : .10),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: const Color(0xFFD97706).withValues(alpha: .35)),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.info_outline_rounded, size: 18, color: Color(0xFFD97706)),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'Your own OT request is awaiting review by another authorized HR/Admin account. Self-approval is not allowed.',
+                                  style: TextStyle(fontSize: 12.5, color: SmartHrTheme.inkColor(context)),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     if (widget.canReview && r['status']?.toString().toLowerCase() == 'pending' &&
-                        r['employee_id']?.toString() != Supabase.instance.client.auth.currentUser?.id)
+                        r['employee_id']?.toString() != Supabase.instance.client.auth.currentUser?.id) ...[
+                      const Divider(height: 20),
                       Align(
                         alignment: Alignment.centerRight,
-                        child: Wrap(spacing: 8, children: [
+                        child: Wrap(spacing: 8, runSpacing: 8, children: [
                           OutlinedButton.icon(
                             onPressed: busy ? null : () => review(r['id'].toString(), false),
-                            icon: const Icon(Icons.close), label: const Text('Reject')),
+                            icon: const Icon(Icons.close, size: 18), label: const Text('Reject')),
                           FilledButton.icon(
                             onPressed: busy ? null : () => review(r['id'].toString(), true),
-                            icon: const Icon(Icons.check), label: const Text('Approve')),
+                            icon: const Icon(Icons.check, size: 18), label: const Text('Approve')),
                         ]),
                       ),
+                    ],
                   ],
                 ),
               ),

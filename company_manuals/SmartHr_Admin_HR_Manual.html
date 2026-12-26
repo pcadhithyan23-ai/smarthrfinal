@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SmartHr — Admin, HR &amp; Manager User Manual</title>
+  <style>
+    :root {
+      --navy: #071E3E;
+      --blue: #0758B8;
+      --sky: #1594E5;
+      --gold: #C9A86A;
+      --bg: #F3F6FC;
+      --card: #FFFFFF;
+      --ink: #10294B;
+      --muted: #5A6F8A;
+      --border: #DCE6F4;
+      --green: #0F9D68;
+      --green-bg: #ECFDF5;
+      --amber: #B45309;
+      --amber-bg: #FFFBEB;
+      --red: #991B1B;
+      --red-bg: #FEF2F2;
+      --purple: #6D28D9;
+      --purple-bg: #F5F3FF;
+      --blue-bg: #EFF6FF;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-size: 14px;
+      line-height: 1.62;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(7, 30, 62, 0.96);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+      color: #FFFFFF;
+      padding: 10px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .toolbar-title {
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+      color: #DBEAFE;
+    }
+    .toolbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .toolbar-btn {
+      appearance: none;
+      border: 0;
+      cursor: pointer;
+      border-radius: 10px;
+      padding: 8px 14px;
+      font-size: 12.5px;
+      font-weight: 700;
+      background: linear-gradient(135deg, #1594E5, #0758B8);
+      color: #FFFFFF;
+      box-shadow: 0 3px 10px rgba(7, 88, 184, 0.35);
+    }
+    .toolbar-btn:hover { opacity: 0.94; }
+
+    .container {
+      max-width: 980px;
+      margin: 24px auto 48px;
+      padding: 0 18px;
+    }
+
+    /* Cover Banner */
+    .hero {
+      background: linear-gradient(135deg, #061A38 0%, #073977 54%, #0B6BC8 100%);
+      color: #FFFFFF;
+      border-radius: 24px;
+      padding: 36px 38px;
+      box-shadow: 0 16px 40px rgba(7, 30, 62, 0.20);
+      position: relative;
+      overflow: hidden;
+      margin-bottom: 24px;
+      break-inside: avoid;
+    }
+    .hero::after {
+      content: "";
+      position: absolute;
+      width: 280px;
+      height: 280px;
+      border-radius: 999px;
+      background: radial-gradient(circle, rgba(120, 215, 255, 0.18), transparent 70%);
+      top: -80px;
+      right: -60px;
+      pointer-events: none;
+    }
+    .hero-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand {
+      font-size: 32px;
+      font-weight: 900;
+      letter-spacing: -0.5px;
+    }
+    .brand span { color: #67C5FF; }
+    .role-pill {
+      display: inline-block;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.9px;
+      text-transform: uppercase;
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      color: #FFFFFF;
+    }
+    .gold-rule {
+      height: 2.5px;
+      width: 100%;
+      background: linear-gradient(90deg, var(--gold), rgba(201, 168, 106, 0.15));
+      margin: 20px 0;
+      border-radius: 4px;
+    }
+    .hero h1 {
+      margin: 0 0 10px;
+      font-size: 27px;
+      line-height: 1.25;
+      font-weight: 800;
+    }
+    .hero p {
+      margin: 0;
+      max-width: 760px;
+      font-size: 14.5px;
+      color: #D7E6FA;
+    }
+
+    /* Quick TOC Grid */
+    .toc-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 22px 24px;
+      margin-bottom: 24px;
+      box-shadow: 0 6px 20px rgba(14, 50, 105, 0.06);
+      break-inside: avoid;
+    }
+    .toc-title {
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--navy);
+      margin: 0 0 14px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .toc-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .toc-link {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: #F7FAFF;
+      border: 1px solid var(--border);
+      color: var(--ink);
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 12.5px;
+    }
+    .toc-link:hover {
+      border-color: var(--blue);
+      background: var(--blue-bg);
+    }
+    .toc-num {
+      width: 24px;
+      height: 24px;
+      border-radius: 8px;
+      background: var(--blue);
+      color: #FFFFFF;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11.5px;
+      font-weight: 800;
+      flex-shrink: 0;
+    }
+
+    /* Section Card */
+    .section {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 24px 26px;
+      margin-bottom: 20px;
+      box-shadow: 0 6px 22px rgba(14, 50, 105, 0.05);
+    }
+    .sec-head {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 14px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+      break-after: avoid;
+    }
+    .sec-badge {
+      width: 36px;
+      height: 36px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #0758B8, #0D3C7C);
+      color: #FFFFFF;
+      font-size: 15px;
+      font-weight: 900;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .sec-head h2 {
+      margin: 0;
+      font-size: 19px;
+      font-weight: 800;
+      color: var(--navy);
+    }
+    .sec-sub {
+      font-size: 12.5px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    h3 {
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--navy);
+      margin: 18px 0 8px;
+      break-after: avoid;
+    }
+    p { margin: 0 0 10px; }
+    ul, ol { margin: 6px 0 12px; padding-left: 20px; }
+    li { margin-bottom: 6px; }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      margin: 12px 0;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      margin: 12px 0;
+    }
+
+    .mini-card {
+      background: #F8FAFE;
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--blue);
+      border-radius: 14px;
+      padding: 14px 16px;
+      break-inside: avoid;
+    }
+    .mini-card.green { border-left-color: var(--green); background: #F4FBF8; }
+    .mini-card.amber { border-left-color: var(--amber); background: #FFFCF3; }
+    .mini-card.purple { border-left-color: var(--purple); background: #FAF8FF; }
+    .mini-card.red { border-left-color: var(--red); background: #FFF8F8; }
+    .mini-card-title {
+      font-weight: 800;
+      font-size: 13.5px;
+      color: var(--navy);
+      margin-bottom: 6px;
+    }
+
+    .callout {
+      border-radius: 14px;
+      padding: 13px 16px;
+      margin: 12px 0;
+      font-size: 13px;
+      border: 1px solid;
+      break-inside: avoid;
+    }
+    .callout.tip { background: var(--blue-bg); border-color: #BFDBFE; color: #1E3A8A; }
+    .callout.warn { background: var(--amber-bg); border-color: #FDE68A; color: #78350F; }
+    .callout.good { background: var(--green-bg); border-color: #A7F3D0; color: #065F46; }
+    .callout.important { background: var(--red-bg); border-color: #FECACA; color: #7F1D1D; }
+    .callout > strong:first-child { display: block; margin-bottom: 4px; font-size: 13px; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 12px 0;
+      font-size: 13px;
+      break-inside: avoid;
+    }
+    th {
+      background: #0A254B;
+      color: #FFFFFF;
+      text-align: left;
+      padding: 10px 12px;
+      font-weight: 700;
+      font-size: 12.5px;
+    }
+    th:first-child { border-top-left-radius: 10px; }
+    th:last-child { border-top-right-radius: 10px; }
+    td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    tr:nth-child(even) td { background: #F9FBFF; }
+
+    .pill {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 700;
+      background: #E8F1FE;
+      color: #0758B8;
+      margin-right: 4px;
+      margin-bottom: 4px;
+    }
+    .pill.red { background: #FEE2E2; color: #991B1B; }
+    .pill.green { background: #DCFCE7; color: #166534; }
+    .pill.amber { background: #FEF3C7; color: #92400E; }
+
+    .step-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      margin-bottom: 10px;
+      break-inside: avoid;
+    }
+    .step-num {
+      width: 26px;
+      height: 26px;
+      border-radius: 999px;
+      background: var(--blue);
+      color: #FFFFFF;
+      font-weight: 800;
+      font-size: 12.5px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      margin-top: 2px;
+    }
+
+    .footer {
+      text-align: center;
+      color: var(--muted);
+      font-size: 12px;
+      margin-top: 26px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+    }
+
+    @media (max-width: 720px) {
+      .toc-grid, .grid-2, .grid-3 { grid-template-columns: 1fr; }
+      .hero { padding: 24px 20px; }
+      .section { padding: 18px 16px; }
+    }
+
+    @media print {
+      @page { size: A4; margin: 11mm 12mm; }
+      body { background: #FFFFFF; font-size: 11.6px; }
+      .no-print { display: none !important; }
+      .container { max-width: 100%; margin: 0; padding: 0; }
+      .hero, .toc-card, .section { box-shadow: none; }
+      .hero { -webkit-print-color-adjust: exact; print-color-adjust: exact; padding: 24px 28px; margin-bottom: 14px; }
+      .toc-card { padding: 15px 18px; margin-bottom: 14px; }
+      .section { padding: 17px 20px; margin-bottom: 12px; }
+      .sec-head { break-after: avoid; page-break-after: avoid; }
+      .mini-card { padding: 11px 14px; }
+      .callout { padding: 11px 14px; margin: 10px 0; }
+      .footer { margin-top: 12px; padding-top: 10px; }
+      .sec-badge, th, .pill, .step-num, .toc-num, .mini-card, .callout {
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+      a { text-decoration: none; color: inherit; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar no-print">
+    <div class="toolbar-title">SmartHr • Company Onboarding Documentation (Admin, HR &amp; Manager Guide)</div>
+    <div class="toolbar-actions">
+      <button class="toolbar-btn" onclick="window.print()">Download / Print as PDF</button>
+    </div>
+  </div>
+
+  <div class="container">
+    <!-- Cover Header -->
+    <div class="hero">
+      <div class="hero-top">
+        <div class="brand">Smart<span>Hr</span></div>
+        <div class="role-pill">Admin, HR &amp; Manager Handbook</div>
+      </div>
+      <div class="gold-rule"></div>
+      <h1>Complete Company Administration &amp; Operations Manual</h1>
+      <p>
+        Step-by-step guide for Super Administrators, HR teams, and Managers to set up company structure,
+        approve employee accounts, configure shifts and GPS geofences, monitor daily attendance, manage leaves
+        and overtime, process accurate payroll, issue official HR letters, and communicate across the organization.
+      </p>
+    </div>
+
+    <!-- Quick Navigation -->
+    <div class="toc-card">
+      <div class="toc-title">Quick Reference Contents</div>
+      <div class="toc-grid">
+        <a class="toc-link" href="#setup"><span class="toc-num">1</span>Recommended First-Time Setup Order</a>
+        <a class="toc-link" href="#roles"><span class="toc-num">2</span>User Roles, Approvals &amp; Access Control</a>
+        <a class="toc-link" href="#org"><span class="toc-num">3</span>Organization &amp; GPS Geofencing</a>
+        <a class="toc-link" href="#employees"><span class="toc-num">4</span>Employees, Bulk Tools &amp; Documents</a>
+        <a class="toc-link" href="#shifts"><span class="toc-num">5</span>Shifts, 24-Hour Duty &amp; Weekly Offs</a>
+        <a class="toc-link" href="#attendance"><span class="toc-num">6</span>Attendance, Corrections &amp; Reports</a>
+        <a class="toc-link" href="#leave-ot"><span class="toc-num">7</span>Leave, Half-Day, Overtime &amp; Comp Off</a>
+        <a class="toc-link" href="#payroll"><span class="toc-num">8</span>Payroll, Daily Wages, Loans &amp; Emails</a>
+        <a class="toc-link" href="#comms"><span class="toc-num">9</span>HR Letters, Announcements, Helpdesk &amp; Audit</a>
+      </div>
+    </div>
+
+    <!-- Section 1: Setup Order -->
+    <div class="section" id="setup">
+      <div class="sec-head">
+        <div class="sec-badge">1</div>
+        <div>
+          <h2>Recommended First-Time Company Setup Order</h2>
+          <div class="sec-sub">Follow these 7 steps in sequence before employees start marking daily attendance</div>
+        </div>
+      </div>
+      <div class="step-row"><div class="step-num">1</div><div><strong>Organization Structure &amp; GPS Branches:</strong> Open <em>Organization</em> and create your Branches (with exact Latitude, Longitude, and Geofence Radius in meters), Departments, and Designations.</div></div>
+      <div class="step-row"><div class="step-num">2</div><div><strong>Company Holidays:</strong> Open <em>Holidays</em> and enter mandatory and optional company holidays (all branches or branch-specific).</div></div>
+      <div class="step-row"><div class="step-num">3</div><div><strong>Shift Templates:</strong> Open <em>Shifts</em> and create working shift templates (day, night/overnight, or 24-hour duty shifts) with their allowed grace minutes.</div></div>
+      <div class="step-row"><div class="step-num">4</div><div><strong>Approve Accounts &amp; Assign Employee IDs:</strong> Open <em>User Approvals</em> to approve newly registered staff, assign unique Employee IDs, and set role/module permissions.</div></div>
+      <div class="step-row"><div class="step-num">5</div><div><strong>Assign Branches, Shifts &amp; Weekly Offs:</strong> Open <em>Employees</em> and <em>Shifts</em> (use Bulk tools for fast setup) to assign every employee's Branch, Department, Recurring Shift, and Weekly Off days (e.g., Sunday).</div></div>
+      <div class="step-row"><div class="step-num">6</div><div><strong>Configure Salary / Daily Wage Structures:</strong> Open <em>Payroll</em> → <em>Salary Structure</em> (or <em>Daily wage</em>) and configure Basic, HRA, Allowances, Standard Deductions, OT Hourly Rate, PF/ESI/Tax rules, and Attendance Proration.</div></div>
+      <div class="step-row"><div class="step-num">7</div><div><strong>Publish Welcome Notice:</strong> Open <em>Announcements &amp; Events</em> to post your welcome announcement so employees see it in the top news ticker and one-time welcome popup.</div></div>
+    </div>
+
+    <!-- Section 2: Roles & Approvals -->
+    <div class="section" id="roles">
+      <div class="sec-head">
+        <div class="sec-badge">2</div>
+        <div>
+          <h2>User Roles, Approvals &amp; Access Control</h2>
+          <div class="sec-sub">Control who can approve requests, run payroll, and view sensitive HR modules</div>
+        </div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Role</th>
+            <th>Default Access Scope</th>
+            <th>Special Controls</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Super Admin</strong></td>
+            <td>Full access across every module including User Approvals, Salary Payment confirmations, Salary Email distribution, and Audit Logs.</td>
+            <td>Cannot be deactivated via standard employee removal; retains full governance control.</td>
+          </tr>
+          <tr>
+            <td><strong>HR</strong></td>
+            <td>Full HR &amp; Payroll operations: Employees, Organization, Shifts, Attendance Management, Leave, Comp Off, OT, Holidays, Reports, Payroll generation, HR Letters, Helpdesk, Announcements.</td>
+            <td>Individual module access can be customized per HR user by Super Admin.</td>
+          </tr>
+          <tr>
+            <td><strong>Manager</strong></td>
+            <td>Default preset covers Attendance Management, Leave, OT, Timesheets, Holidays, and Announcements &amp; Events.</td>
+            <td>Additional modules (such as Comp Off, HR Letters, Employees, or Reports) can be enabled individually by Super Admin.</td>
+          </tr>
+          <tr>
+            <td><strong>Employee</strong></td>
+            <td>Self-service only: GPS Attendance, Corrections, Leave, OT, Timesheets, Holidays, My Payslips, My Profile, My HR Letters, Helpdesk, Announcements.</td>
+            <td>Cannot access team records, other payslips, or admin tools.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>Using User Approvals (Super Admin)</h3>
+      <ul>
+        <li><strong>Approve New Registrations:</strong> Employees sign up from the login screen and remain in <em>Pending</em> state until approved. Open <em>User Approvals</em>, review the pending user, assign a unique <strong>Employee ID</strong> (2–32 characters), choose role, and tap <strong>Approve</strong>.</li>
+        <li><strong>Direct Staff Creation:</strong> Use <strong>Add HR / Manager / Staff</strong> to create active accounts directly with a temporary password (<strong>8+</strong> characters), role, and status without waiting for self-registration.</li>
+        <li><strong>Customize Module Permissions:</strong> Select any active HR or Manager account and toggle exactly which modules they are allowed to manage.</li>
+        <li><strong>Deactivate / Remove Employee Access:</strong> Remove left/exited employees cleanly (your own account and Super Admin accounts are protected from accidental removal). Historical payroll records remain preserved.</li>
+      </ul>
+    </div>
+
+    <!-- Section 3: Organization & GPS -->
+    <div class="section" id="org">
+      <div class="sec-head">
+        <div class="sec-badge">3</div>
+        <div>
+          <h2>Organization Structure &amp; GPS Geofencing</h2>
+          <div class="sec-sub">Set up office locations, departments, designations, and punch boundaries</div>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="mini-card">
+          <div class="mini-card-title">Branches &amp; GPS Coordinates</div>
+          <p>Each office or site branch can include <strong>Latitude</strong>, <strong>Longitude</strong>, and a <strong>Geofence Radius</strong> (in meters, greater than 0).</p>
+          <p style="margin-bottom:0">Employees assigned to a geofenced branch must be physically within that radius with device GPS accuracy within <strong>150 meters</strong> to punch in or punch out.</p>
+        </div>
+        <div class="mini-card purple">
+          <div class="mini-card-title">Departments &amp; Designations</div>
+          <p>Maintain clean active/inactive lists of Departments (e.g., Operations, Sales, Accounts) and Designations (e.g., Supervisor, Executive).</p>
+          <p style="margin-bottom:0">Branch and Department filters automatically power Attendance Reports, Payroll previews, Bulk updates, and Targeted Announcements.</p>
+        </div>
+      </div>
+      <div class="callout tip">
+        <strong>Best Practice for Branch GPS Setup</strong>
+        Always provide both Latitude and Longitude together when enabling geofencing, and test with an employee standing inside the office entrance. For multi-building sites, set a practical radius (e.g., 100m–250m) so indoor GPS drift does not block genuine punches.
+      </div>
+    </div>
+
+    <!-- Section 4: Employees -->
+    <div class="section" id="employees">
+      <div class="sec-head">
+        <div class="sec-badge">4</div>
+        <div>
+          <h2>Employees Directory, Bulk Assignment &amp; Documents</h2>
+          <div class="sec-sub">Manage staff profiles, employment status, weekly offs, and private documents</div>
+        </div>
+      </div>
+      <ul>
+        <li><strong>Individual Edit &amp; Profile View:</strong> Tap any employee card to view their complete profile (Personal details, Employment, Identity &amp; benefits, Bank &amp; payroll), copy summary, download employee profile PDF, configure weekly off, edit personal details, or manage documents.</li>
+        <li><strong>Bulk Employee Assignment:</strong> Use <strong>Bulk Assign</strong> to filter by search, branch, or department and update Branch, Department, Designation, Joining Date, or Employment Status for dozens of staff in one save.</li>
+        <li><strong>Employee Documents:</strong> Upload and view employee private documents (<strong>PDF, JPG, PNG</strong> up to <strong>5 MB</strong>). Sensitive identity numbers (Aadhaar, PAN, PF/UAN, ESI, Insurance) locked after employee one-time submission can only be corrected by authorized HR/Admin.</li>
+        <li><strong>Employee Profile &amp; Bank Validation Rules:</strong>
+          <span class="pill">Aadhaar: 12 digits</span>
+          <span class="pill">PAN: 10-char format (ABCDE1234F)</span>
+          <span class="pill">IFSC: 11 characters</span>
+          <span class="pill">Bank Account: 6–20 digits</span>
+        </li>
+      </ul>
+    </div>
+
+    <!-- Section 5: Shifts -->
+    <div class="section" id="shifts">
+      <div class="sec-head">
+        <div class="sec-badge">5</div>
+        <div>
+          <h2>Shifts, 24-Hour Duty &amp; Weekly Off Schedules</h2>
+          <div class="sec-sub">Configure daily rosters, recurring shifts, overnight schedules, and grace periods</div>
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <div class="mini-card">
+          <div class="mini-card-title">Standard &amp; Night Shifts</div>
+          <p style="margin-bottom:0">Set Start Time and End Time (e.g., 9:00 AM–6:00 PM or 10:00 PM–6:00 AM overnight) and <strong>Grace Minutes</strong> (0–240 mins) before Late In triggers.</p>
+        </div>
+        <div class="mini-card green">
+          <div class="mini-card-title">24-Hour Duty Shifts</div>
+          <p style="margin-bottom:0">Tap <strong>24-Hour Shift (End = Start)</strong> or set matching Start &amp; End times (e.g., 9:00 AM – 9:00 AM next day). SmartHr automatically tracks it across the 24-hour span.</p>
+        </div>
+        <div class="mini-card amber">
+          <div class="mini-card-title">Edit / Delete Protection</div>
+          <p style="margin-bottom:0">Shift templates have quick Edit and Delete icons. Templates already assigned to employees or schedules cannot be deleted until reassigned.</p>
+        </div>
+      </div>
+
+      <h3>Assigning Shifts &amp; Weekly Offs</h3>
+      <ul>
+        <li><strong>Recurring Default Shifts:</strong> Assign a shift with an <em>Effective From</em> date so it applies automatically every working day without manual daily entry.</li>
+        <li><strong>Date-Specific Shift Overrides:</strong> Assign a single-date shift override whenever someone covers a temporary shift change; date-specific entries automatically take priority over the recurring default for that date.</li>
+        <li><strong>Bulk Weekly Off Configuration:</strong> Use <strong>Bulk Weekly Off</strong> to assign one or more weekly off weekdays (Monday–Sunday) across multiple staff simultaneously. Weekly offs are automatically excluded from shift Absent calculations and counted as paid days for monthly-salaried staff.</li>
+      </ul>
+    </div>
+
+    <!-- Section 6: Attendance & Reports -->
+    <div class="section" id="attendance">
+      <div class="sec-head">
+        <div class="sec-badge">6</div>
+        <div>
+          <h2>Attendance Monitoring, Corrections &amp; HR Reports</h2>
+          <div class="sec-sub">Track live punches, fix missed entries, review exceptions, and export attendance</div>
+        </div>
+      </div>
+
+      <h3>Correction Requests vs Manual Corrections</h3>
+      <div class="grid-2">
+        <div class="mini-card">
+          <div class="mini-card-title">Reviewing Employee Correction Requests</div>
+          <p>Employees submit requests for <em>Missing Punch In</em>, <em>Missing Punch Out</em>, or <em>Correct Punch In / Punch Out</em> (including overnight shifts).</p>
+          <p style="margin-bottom:0"><strong>Rule:</strong> Approvers cannot approve or reject their own attendance correction requests.</p>
+        </div>
+        <div class="mini-card green">
+          <div class="mini-card-title">HR Manual Attendance Correction</div>
+          <p>Adjust single or bulk employee punches, add both Punch In &amp; Out for an absent day, or close an open session with overnight <em>Out is next day</em> / <em>In was previous day</em> support.</p>
+          <p style="margin-bottom:0"><strong>Rule:</strong> A clear reason of at least <strong>10 characters</strong> is mandatory; future times and sessions over 24 hours are blocked.</p>
+        </div>
+      </div>
+
+      <h3>Reports Hub (HR &amp; Authorized Staff)</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Report Screen</th>
+            <th>What It Shows</th>
+            <th>Available Actions / Exports</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Daily Attendance Report</strong></td>
+            <td>Employee-wise daily status (<em>Present</em>, <em>On Duty</em>, <em>Late</em>, <em>On Leave</em>, <em>Weekly Off</em>, <em>Holiday</em>, <em>Absent</em>, <em>Not Scheduled</em>) with Branch/Department/Shift filters.</td>
+            <td>CSV, Excel (XLSX), and PDF export.</td>
+          </tr>
+          <tr>
+            <td><strong>Monthly Attendance</strong></td>
+            <td>Full-month summary per employee: Present days, Sessions, Worked Hours, Late entries, Early exits, Approved Leave, Weekly Off, Holidays, Absent shifts.</td>
+            <td>View session details, Date-wise PDF &amp; Excel, Month CSV/PDF export.</td>
+          </tr>
+          <tr>
+            <td><strong>Attendance Exceptions</strong></td>
+            <td>Highlights Late arrivals, Early exits, Missing punch-out, and Unexplained absences across assigned shifts.</td>
+            <td>Approve/Reject exception notes (5–500 chars) + CSV/PDF export.</td>
+          </tr>
+          <tr>
+            <td><strong>Payroll Readiness, Formula Review &amp; Validation</strong></td>
+            <td>Cross-checks punches, leaves (including half-days), weekly offs, holidays, and draft payroll discrepancies before final lock.</td>
+            <td>Side-by-side verification &amp; discrepancies check before approval.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Section 7: Leave, OT & Comp Off -->
+    <div class="section" id="leave-ot">
+      <div class="sec-head">
+        <div class="sec-badge">7</div>
+        <div>
+          <h2>Leave Approvals, Half-Day Rules, Overtime &amp; Comp Off</h2>
+          <div class="sec-sub">Understand how half-days, paid/unpaid leave, and Comp Off balances interact with payroll</div>
+        </div>
+      </div>
+      <ul>
+        <li><strong>Leave Types &amp; Half-Day Support:</strong> Leave requests support <strong>Casual</strong>, <strong>Sick</strong>, <strong>Earned</strong>, <strong>Unpaid</strong>, and <strong>Comp Off</strong> leaves as either <strong>Full day (1.0)</strong> or single-date <strong>Half day (0.5 • First half / Second half)</strong>.</li>
+        <li><strong>Leave + Attendance Exemption:</strong> When an employee works half the day and takes an approved half-day leave for the other half, First-Half leave automatically exempts Late In and Second-Half leave automatically exempts Early Exit in Attendance summaries and reports.</li>
+        <li><strong>Overtime Approvals &amp; Settlement:</strong> When reviewing OT requests, choose how the overtime is settled:
+          <ul>
+            <li><strong>Payment:</strong> Paid in payroll based on the employee's configured Overtime Hourly Rate (Overtime minutes &times; Hourly Rate &divide; 60).</li>
+            <li><strong>Comp Off:</strong> Choose <strong>0.5 day</strong> or <strong>1.0 day</strong> Comp Off credit, which immediately adds to the employee's Comp Off balance.</li>
+          </ul>
+        </li>
+        <li><strong>Comp Off Balance Management:</strong> Open <strong>Comp Off</strong> to view the employee Balance Overview, issue manual credit or deduction adjustments (in <strong>0.5-day steps</strong> with a mandatory 3+ character reason; cannot drop balance below 0), and export the complete Comp Off audit ledger in CSV, Excel, or PDF.</li>
+      </ul>
+      <div class="callout tip">
+        <strong>Weekly Off &amp; Holiday Work Tip</strong>
+        Employees who work on a Weekly Off or Mandatory Holiday are marked <strong>Present</strong> in attendance and calendar, and can be rewarded via Overtime Payment or Comp Off credit according to company policy.
+      </div>
+    </div>
+
+    <!-- Section 8: Payroll -->
+    <div class="section" id="payroll">
+      <div class="sec-head">
+        <div class="sec-badge">8</div>
+        <div>
+          <h2>Payroll Processing, Daily Wages, Loans &amp; Payslip Emails</h2>
+          <div class="sec-sub">Complete monthly payroll lifecycle from salary setup to verified bank payment and email delivery</div>
+        </div>
+      </div>
+
+      <h3>Salary Configuration Modes</h3>
+      <div class="grid-2">
+        <div class="mini-card">
+          <div class="mini-card-title">Monthly Fixed Salary (With Effective History)</div>
+          <ul>
+            <li>Configure <strong>Basic, HRA, Allowances, Standard Deductions</strong>, plus Overtime Hourly Rate and <strong>PF / ESI / Tax (TDS)</strong> (percentage or fixed amount) individually or via <strong>Salary Structure (Bulk)</strong>.</li>
+            <li>Every salary revision stores an <strong>Effective Date</strong>; mid-month increments automatically prorate old &amp; new rates by calendar days without altering past approved months.</li>
+            <li><strong>Attendance Proration OFF:</strong> Pays full monthly salary.</li>
+            <li><strong>Attendance Proration ON:</strong> Pays proportionally across real calendar days (<strong>28/29/30/31</strong>) based on <em>Present + Weekly Off + Mandatory Holidays + Approved Paid Leave</em> (half-days count as <strong>0.5</strong>).</li>
+          </ul>
+        </div>
+        <div class="mini-card green">
+          <div class="mini-card-title">Daily Wage Employees</div>
+          <ul>
+            <li>Configure per-day rates individually or in bulk under <strong>Daily wage</strong>.</li>
+            <li><strong>Payable Days Rule:</strong> Pays <em>Daily Rate × Present Days</em> only (HRA &amp; Allowances = ₹0; Weekly Offs, Holidays, and Paid Leaves are not paid automatically).</li>
+            <li><strong>Half-Day Unpaid Leave + Work:</strong> Counts as <strong>0.5</strong> payable day.</li>
+            <li><strong>24-Hour Shift / Extra Duty Note:</strong> Since one punch-in equals 1 calendar Present day, compensate extra duty hours or rest days through Approved OT or Bonus/Incentive as per company policy.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="callout good">
+        <strong>Do Late Punches or Early Punch-Outs Auto-Cut Salary?</strong>
+        No. SmartHr never deducts salary automatically for Late In or Early Exit — any attendance punch-in counts the day as Present while flagging Late/Early minutes in Reports and Exceptions. HR retains full control to apply manual deductions in Draft Payroll if company policy requires a penalty.
+      </div>
+
+      <h3>Monthly Payroll Workflow (Step-by-Step)</h3>
+      <ol>
+        <li><strong>Pre-Payroll Inputs:</strong> Record any <strong>Salary Advances</strong>, active <strong>Employee Loans</strong> (monthly installments deduct automatically until principal is repaid), and <strong>Bonus / Incentive / Arrears</strong> (choose <em>With salary</em> to merge into payslip or <em>Separate</em> for standalone payout slip &amp; email).</li>
+        <li><strong>Verify Readiness:</strong> Check <strong>Paid day preview</strong> and <strong>Payroll Readiness</strong> before generating.</li>
+        <li><strong>Generate Payroll:</strong> Select the month (once unlocked per monthly payroll schedule) and click <strong>Generate payroll</strong>.</li>
+        <li><strong>Review &amp; Adjust Draft:</strong> In <em>Draft</em> status, use <strong>Bulk payroll adjustments</strong> or individual item menus (<em>Adjust bonus / overtime</em>, <em>Deduction breakdown</em> for PF/ESI/PT/TDS/Other). You can also use <strong>Regenerate draft</strong> if inputs changed before payments start.</li>
+        <li><strong>Approve &amp; Lock Payroll:</strong> Complete the pre-approval checklist and click <strong>Approve and lock payroll</strong>. Approved payroll is permanently locked to protect historical integrity, and payslips become visible to employees under <em>My Payslips</em>.</li>
+        <li><strong>Exports, Payment Confirmation &amp; Payslip Emails:</strong>
+          <ul>
+            <li>Download <strong>Detailed Payroll CSV / Excel XLSX / PDF Register</strong> and <strong>Bank Payment CSV</strong>.</li>
+            <li><em>(Super Admin)</em> Open <strong>Salary payment management</strong> after transferring funds in your bank to mark individual or bulk salaries as <strong>Paid</strong>.</li>
+            <li><em>(Super Admin)</em> Open <strong>Salary email distribution</strong> to send formatted salary credit confirmation emails with PDF payslips attached directly to employees' verified email addresses.</li>
+          </ul>
+        </li>
+      </ol>
+    </div>
+
+    <!-- Section 9: HR Letters, Announcements, Helpdesk & Audit -->
+    <div class="section" id="comms">
+      <div class="sec-head">
+        <div class="sec-badge">9</div>
+        <div>
+          <h2>HR Letters, Announcements, Helpdesk &amp; Audit Logs</h2>
+          <div class="sec-sub">Official communication, company celebration tools, employee support, and compliance tracking</div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="mini-card red">
+          <div class="mini-card-title">HR Letters (With Automatic Email + PDF)</div>
+          <p>Issue <strong>Warning Letter</strong>, <strong>Appreciation Letter</strong>, <strong>Show Cause Notice</strong>, <strong>Suspension Letter</strong>, or <strong>Other Letter</strong> by selecting the employee, subject, remarks, issue date, and signed PDF (max <strong>10 MB</strong>).</p>
+          <p style="margin-bottom:0">SmartHr stores the letter under the employee's <em>My HR Letters</em> for acknowledgement/written explanation and automatically sends a styled HTML email with the PDF attached (supports <strong>Resend Email</strong> anytime and <strong>Withdraw</strong> for audit-preserved retraction).</p>
+        </div>
+        <div class="mini-card purple">
+          <div class="mini-card-title">Announcements, News Line &amp; Celebrations</div>
+          <ul>
+            <li>Publish announcements or upcoming events to All Staff or filtered by Branch/Department.</li>
+            <li>Set <strong>Display Duration (Days)</strong> so expired notices automatically hide after cutoff.</li>
+            <li>Active announcements scroll smoothly across the top <strong>Live News Ticker</strong> and appear as a one-time popup dialog for employees.</li>
+            <li>Schedule festive <strong>App Celebrations</strong> (e.g., New Year, Diwali, Christmas, Onam) with custom greeting, duration seconds, one-time or every-visit mode, and expiry date.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="mini-card">
+          <div class="mini-card-title">Helpdesk &amp; Direct Employee Chat</div>
+          <p style="margin-bottom:0">Receive employee support tickets across Attendance, Payroll, Leave, HR Query, Technical, or Workplace Complaint, or start a <strong>Direct Message</strong> to any active employee. Attach PDF/JPG/PNG files up to <strong>10 MB</strong> and transition tickets through <em>Open → In Progress → Resolved → Closed</em>.</p>
+        </div>
+        <div class="mini-card amber">
+          <div class="mini-card-title">Audit Logs (Super Admin)</div>
+          <p style="margin-bottom:0">Inspect chronological administrative activity across user approvals, profile updates, payroll generation/approval, salary changes, manual attendance corrections, and HR letter actions with date filtering and export capability.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="footer">
+      <strong>SmartHr</strong> • Administrative Operations &amp; HR Guide &nbsp;|&nbsp; Confidential Company Documentation
+    </div>
+  </div>
+</body>
+</html>

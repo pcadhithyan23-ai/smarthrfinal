@@ -239,35 +239,73 @@ class _HrLettersPageState extends State<HrLettersPage> {
   }
   Future<void> open(Map<String,dynamic> l)async{try{final url=await db.storage.from('hr-letters').createSignedUrl(l['pdf_path'].toString(),120);final uri=Uri.tryParse(url);if(uri==null||!uri.isScheme('https')||!await launchUrl(uri,mode:LaunchMode.externalApplication))message('Unable to open PDF.');}catch(e){message(smartHrErrorMessageOr(e,'Unable to open PDF. Please check your connection and try again.'));}}
   @override Widget build(BuildContext context) => Theme(data:phase19Theme(context),child:Builder(builder:buildContent));
- Widget buildContent(BuildContext context){final visible=letters.where((l)=>(filter=='All'||l['letter_type']==filter)&&('${l['subject']} ${l['reason']} ${widget.admin?person(l['employee_id'].toString()):''}'.toLowerCase().contains(search))).toList();return Scaffold(appBar:AppBar(title:Text(widget.admin?'HR Letters':'My HR Letters'),actions:[IconButton(onPressed:busy?null:load,icon:const Icon(Icons.refresh)),if(widget.admin)IconButton(onPressed:busy?null:issue,icon:const Icon(Icons.add),tooltip:'Issue letter')]),floatingActionButton:widget.admin?FloatingActionButton.extended(onPressed:busy?null:issue,icon:const Icon(Icons.note_add_outlined),label:const Text('Issue letter')):null,body:busy?const SmartHrSkeletonLoader.page(rows:5,withMetrics:false):error!=null?Center(child:Text(error!)):ListView(padding:const EdgeInsets.all(16),children:[
+ Widget buildContent(BuildContext context){
+   final visible=letters.where((l)=>(filter=='All'||l['letter_type']==filter)&&('${l['subject']} ${l['reason']} ${widget.admin?person(l['employee_id'].toString()):''}'.toLowerCase().contains(search))).toList();
+   const metricPalette = [Color(0xFF0756B8), Color(0xFF059669), Color(0xFFD97706), Color(0xFF7C3AED)];
+   return Scaffold(appBar:AppBar(title:Text(widget.admin?'HR Letters':'My HR Letters'),actions:[IconButton(onPressed:busy?null:load,icon:const Icon(Icons.refresh)),if(widget.admin)IconButton(onPressed:busy?null:issue,icon:const Icon(Icons.add),tooltip:'Issue letter')]),floatingActionButton:widget.admin?FloatingActionButton.extended(onPressed:busy?null:issue,icon:const Icon(Icons.note_add_outlined),label:const Text('Issue letter')):null,body:busy?const SmartHrSkeletonLoader.page(rows:5,withMetrics:false):error!=null?Center(child:Text(error!)):ListView(padding:const EdgeInsets.fromLTRB(16,16,16,84),children:[
     SmartHrSectionHeader(title:widget.admin?'HR Letters':'My HR Letters',subtitle:widget.admin?'Issue and track employee official letters (${letters.length} total)':'View and acknowledge your official HR letters',icon:Icons.description_outlined),const SizedBox(height:12),
-    CorporateMetricStrip(items:[for(final t in types) CorporateMetricItem(t,'${letters.where((l)=>l['letter_type']==t&&l['withdrawn_at']==null).length}',Icons.description_outlined,Colors.blue)]),const SizedBox(height:12),
-    TextField(decoration:const InputDecoration(labelText:'Search letters / employee',prefixIcon:Icon(Icons.search)),onChanged:(v)=>setState(()=>search=v.toLowerCase())),
-    DropdownButtonFormField<String>(isExpanded:true,initialValue:filter,decoration:const InputDecoration(labelText:'Letter type'),items:['All',...types].map((t)=>DropdownMenuItem(value:t,child:Text(t,maxLines:1,overflow:TextOverflow.ellipsis))).toList(),onChanged:(v)=>setState(()=>filter=v??'All')),
+    CorporateMetricStrip(items:[for(var i = 0; i < types.length; i++) CorporateMetricItem(types[i],'${letters.where((l)=>l['letter_type']==types[i]&&l['withdrawn_at']==null).length}',Icons.description_outlined,metricPalette[i % metricPalette.length])]),const SizedBox(height:12),
+    SmartHrSearchFilterPanel(
+      search: TextField(decoration:const InputDecoration(labelText:'Search letters / employee',prefixIcon:Icon(Icons.search)),onChanged:(v)=>setState(()=>search=v.toLowerCase())),
+      filters: [
+        DropdownButtonFormField<String>(isExpanded:true,initialValue:filter,decoration:const InputDecoration(labelText:'Letter type'),items:['All',...types].map((t)=>DropdownMenuItem(value:t,child:Text(t,maxLines:1,overflow:TextOverflow.ellipsis))).toList(),onChanged:(v)=>setState(()=>filter=v??'All')),
+      ],
+    ),
+    const SizedBox(height:10),
     if(visible.isEmpty)const SmartHrEmptyCard(icon:Icons.description_outlined,title:'No letters found',subtitle:'Try another category or search filter.'),
     ...visible.map((l) {
       final letterId = l['id']?.toString() ?? '';
       final emailStatus = l['email_status']?.toString();
       final isSendingEmail = _sendingEmailId == letterId;
-      return Card(child:Padding(padding:const EdgeInsets.all(14),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Text('${l['letter_type']} • ${l['subject']}',style:Theme.of(context).textTheme.titleMedium),
-        if(widget.admin)Text(person(l['employee_id'].toString())),
-        Text('${l['issue_date']} • ${l['withdrawn_at']!=null?'Withdrawn':l['acknowledged_at']!=null?'Acknowledged':'Pending'}${widget.admin && l['withdrawn_at']==null && emailStatus!=null ? ' • Email: ${emailStatus == 'sent' ? 'Sent' : emailStatus == 'failed' ? 'Failed' : emailStatus == 'sending' ? 'Sending...' : 'Pending'}' : ''}'),
-        Text('${l['reason']}'),
-        if(l['acknowledged_at']!=null)Text('Received: ${l['acknowledged_at']}'),
-        if(l['reply']!=null)Text('Explanation: ${l['reply']}'),
-        Wrap(spacing:8,children:[
-          if(l['withdrawn_at']==null||widget.admin)TextButton(onPressed:()=>open(l),child:const Text('View / download PDF')),
-          if(l['withdrawn_at']==null&&widget.admin)TextButton.icon(
+      final withdrawn = l['withdrawn_at'] != null;
+      final acked = l['acknowledged_at'] != null;
+      final stLabel = withdrawn ? 'Withdrawn' : acked ? 'Acknowledged' : 'Pending';
+      final stColor = withdrawn ? const Color(0xFFDC2626) : acked ? const Color(0xFF059669) : const Color(0xFFD97706);
+      final muted = SmartHrTheme.mutedInk(context);
+      return Card(margin:const EdgeInsets.only(bottom:10),child:Padding(padding:const EdgeInsets.all(14),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Container(
+            padding:const EdgeInsets.all(9),
+            decoration:BoxDecoration(color:stColor.withValues(alpha:.12),borderRadius:BorderRadius.circular(10)),
+            child:Icon(Icons.description_outlined,color:stColor,size:20),
+          ),
+          const SizedBox(width:10),
+          Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+            Text('${l['letter_type']} • ${l['subject']}',style:const TextStyle(fontWeight:FontWeight.w800,fontSize:15)),
+            if(widget.admin) Padding(
+              padding:const EdgeInsets.only(top:2),
+              child:Text(person(l['employee_id'].toString()),style:TextStyle(fontSize:12.5,fontWeight:FontWeight.w600,color:muted)),
+            ),
+          ])),
+          const SizedBox(width:8),
+          SmartHrStatusPill(stLabel,color:stColor),
+        ]),
+        const SizedBox(height:10),
+        Wrap(spacing:8,runSpacing:6,crossAxisAlignment:WrapCrossAlignment.center,children:[
+          Text('Issued: ${l['issue_date']}',style:TextStyle(fontSize:12,color:muted)),
+          if(widget.admin && !withdrawn && emailStatus != null)
+            SmartHrStatusPill(
+              'Email: ${emailStatus == 'sent' ? 'Sent' : emailStatus == 'failed' ? 'Failed' : emailStatus == 'sending' ? 'Sending...' : 'Pending'}',
+              color: emailStatus == 'sent' ? const Color(0xFF059669) : emailStatus == 'failed' ? const Color(0xFFDC2626) : const Color(0xFF0756B8),
+            ),
+        ]),
+        const SizedBox(height:6),
+        Text('${l['reason']}',style:const TextStyle(height:1.4)),
+        if(acked) Padding(padding:const EdgeInsets.only(top:4),child:Text('Received: ${l['acknowledged_at']}',style:TextStyle(fontSize:12,color:muted))),
+        if(l['reply']!=null) Padding(padding:const EdgeInsets.only(top:4),child:Text('Explanation: ${l['reply']}',style:TextStyle(fontSize:12.5,color:muted))),
+        const Divider(height:18),
+        Wrap(spacing:8,runSpacing:4,children:[
+          if(!withdrawn||widget.admin)TextButton.icon(onPressed:()=>open(l),icon:const Icon(Icons.picture_as_pdf_outlined,size:18),label:const Text('View PDF')),
+          if(!withdrawn&&widget.admin)TextButton.icon(
             onPressed: _sendingEmailId != null ? null : () => _sendEmailForCard(l),
             icon: isSendingEmail
                 ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
                 : Icon(emailStatus == 'sent' ? Icons.mark_email_read_outlined : Icons.mail_outline_rounded, size: 18),
             label: Text(isSendingEmail ? 'Sending email…' : (emailStatus == 'sent' ? 'Resend email' : 'Send email')),
           ),
-          if(l['withdrawn_at']==null&&widget.admin)TextButton(onPressed:()=>action(l,'withdraw'),child:const Text('Withdraw')),
-          if(l['withdrawn_at']==null&&!widget.admin&&l['acknowledged_at']==null)TextButton(onPressed:()=>action(l,'acknowledge'),child:const Text('Acknowledge')),
-          if(l['withdrawn_at']==null&&!widget.admin&&l['letter_type']==types[2]&&l['reply']==null)TextButton(onPressed:()=>action(l,'reply'),child:const Text('Reply')),
+          if(!withdrawn&&widget.admin)TextButton.icon(onPressed:()=>action(l,'withdraw'),icon:const Icon(Icons.undo_outlined,size:18),label:const Text('Withdraw')),
+          if(!withdrawn&&!widget.admin&&!acked)FilledButton.tonalIcon(onPressed:()=>action(l,'acknowledge'),icon:const Icon(Icons.check_circle_outline,size:18),label:const Text('Acknowledge')),
+          if(!withdrawn&&!widget.admin&&l['letter_type']==types[2]&&l['reply']==null)TextButton.icon(onPressed:()=>action(l,'reply'),icon:const Icon(Icons.reply_outlined,size:18),label:const Text('Reply')),
         ]),
       ])));
     })

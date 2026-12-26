@@ -26,6 +26,7 @@ Future<void> openSmartHrNotificationTarget(
   bool? canLeave,
   bool? canOvertime,
   bool? canCompOff,
+  bool? canShifts,
   bool? canAttendance,
   bool? canHrLetters,
   bool? canHelpdesk,
@@ -43,6 +44,7 @@ Future<void> openSmartHrNotificationTarget(
   final needsRoleLookup = canLeave == null ||
       canOvertime == null ||
       canCompOff == null ||
+      canShifts == null ||
       canAttendance == null ||
       canHrLetters == null ||
       canHelpdesk == null ||
@@ -51,6 +53,7 @@ Future<void> openSmartHrNotificationTarget(
   var resolvedLeave = canLeave ?? false;
   var resolvedOvertime = canOvertime ?? false;
   var resolvedCompOff = canCompOff ?? false;
+  var resolvedShifts = canShifts ?? false;
   var resolvedAttendance = canAttendance ?? false;
   var resolvedHrLetters = canHrLetters ?? false;
   var resolvedHelpdesk = canHelpdesk ?? false;
@@ -70,6 +73,7 @@ Future<void> openSmartHrNotificationTarget(
         resolvedLeave = canLeave ?? canManageModule(role, customModules, 'Leave');
         resolvedOvertime = canOvertime ?? canManageModule(role, customModules, 'OT');
         resolvedCompOff = canCompOff ?? canManageModule(role, customModules, 'Comp Off');
+        resolvedShifts = canShifts ?? canManageModule(role, customModules, 'Shifts');
         resolvedAttendance =
             canAttendance ?? canManageModule(role, customModules, 'Attendance Management');
         resolvedHrLetters =
@@ -101,6 +105,15 @@ Future<void> openSmartHrNotificationTarget(
       page = leave_page.LeavePage(
         canReview: reviewLeave,
         canManageCompOff: reviewLeave && resolvedCompOff,
+        canReviewShifts: resolvedShifts,
+      );
+    } else if (event.startsWith('shift_swap')) {
+      await leave_page.loadLibrary();
+      page = leave_page.LeavePage(
+        canReview: resolvedLeave,
+        canManageCompOff: resolvedCompOff,
+        canReviewShifts: resolvedShifts,
+        initialShiftSwapTab: true,
       );
     } else if (event.startsWith('overtime')) {
       await overtime_page.loadLibrary();

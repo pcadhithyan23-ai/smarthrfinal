@@ -10,6 +10,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'smarthr_theme.dart';
+import 'employee_excel_export.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart';
@@ -17,6 +18,7 @@ import 'hr_attendance_report_page.dart';
 import 'admin_users_page.dart';
 import 'bulk_employee_assignment_page.dart';
 import 'bulk_shift_assignment_page.dart';
+import 'shifts_page.dart';
 import 'bulk_weekly_off_page.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -755,10 +757,21 @@ class _EmployeesPageState extends State<EmployeesPage> {
   }
 
   Future<void> _openBulkShiftAssignment() async {
-    final changed = await Navigator.push<bool>(
-      context,
+    final nav = Navigator.of(context);
+    final changed = await nav.push<bool>(
       MaterialPageRoute(
-        builder: (_) => const BulkShiftAssignmentPage(),
+        builder: (_) => BulkShiftAssignmentPage(
+          onOpenRoster: () {
+            nav.push(
+              MaterialPageRoute(
+                builder: (_) => const ShiftsPage(
+                  canManage: true,
+                  initialSection: 1,
+                ),
+              ),
+            );
+          },
+        ),
       ),
     );
     if (changed == true && mounted) {
@@ -1482,8 +1495,12 @@ class _EmployeesPageState extends State<EmployeesPage> {
   Widget _directoryStatus(Map<String, dynamic> p) {
     final r = p['employee_records'] is Map ? p['employee_records'] as Map : {};
     final status = p['status'] == 'removed' ? 'removed' : (r['employment_status'] ?? 'onboarding').toString();
-    final color = status == 'removed' ? const Color(0xFFB42318) : status == 'active' ? const Color(0xFF078A55) : const Color(0xFFB86A09);
-    return Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5), decoration: BoxDecoration(color: color.withValues(alpha: .10), borderRadius: BorderRadius.circular(20)), child: Text(status.replaceAll('_', ' '), style: TextStyle(color: color, fontWeight: FontWeight.w600, fontSize: 12)));
+    final color = status == 'removed'
+        ? const Color(0xFFDC2626)
+        : status == 'active'
+            ? const Color(0xFF059669)
+            : const Color(0xFFD97706);
+    return SmartHrStatusPill(status.replaceAll('_', ' '), color: color);
   }
 
   Widget _directoryActions(Map<String, dynamic> p) => Row(mainAxisSize: MainAxisSize.min, children: [
@@ -1540,17 +1557,17 @@ class _EmployeesPageState extends State<EmployeesPage> {
                     FilledButton.icon(
                       onPressed: bulkEmployeeAssignment,
                       icon: const Icon(Icons.group_add_outlined, size: 18),
-                      label: const Text('Bulk assign'),
+                      label: const Text('Bulk assign', maxLines: 1, overflow: TextOverflow.ellipsis),
                     ),
                     OutlinedButton.icon(
                       onPressed: bulkWeeklyOffAssignment,
                       icon: const Icon(Icons.event_repeat, size: 18),
-                      label: const Text('Bulk weekly off'),
+                      label: const Text('Bulk weekly off', maxLines: 1, overflow: TextOverflow.ellipsis),
                     ),
                     OutlinedButton.icon(
                       onPressed: _openBulkShiftAssignment,
                       icon: const Icon(Icons.calendar_month_outlined, size: 18),
-                      label: const Text('Bulk shift'),
+                      label: const Text('Bulk shift', maxLines: 1, overflow: TextOverflow.ellipsis),
                     ),
                     if (canRemoveEmployees)
                       OutlinedButton.icon(
@@ -1558,7 +1575,7 @@ class _EmployeesPageState extends State<EmployeesPage> {
                           builder: (_) => const AdminUsersPage(openCreateOnStart: true),
                         )).then((_) { if (mounted) load(); }),
                         icon: const Icon(Icons.person_add_alt_1_outlined, size: 18),
-                        label: const Text('Add HR / Manager'),
+                        label: const Text('Add HR / Manager', maxLines: 1, overflow: TextOverflow.ellipsis),
                       ),
                   ],
                 ),
@@ -1567,8 +1584,55 @@ class _EmployeesPageState extends State<EmployeesPage> {
           ),
         ),
         const SizedBox(height: 12),
-        Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Filters', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+        Card(child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: SmartHrTheme.primary.withValues(alpha: .10),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: const Icon(Icons.tune_rounded, size: 18, color: SmartHrTheme.primary),
+              ),
+              const SizedBox(width: 8),
+              const Expanded(child: Text('Search & Filters', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+              TextButton.icon(
+                onPressed: () => setState(() {
+                  statusFilter = 'all';
+                  branchFilter = 'all';
+                  departmentFilter = 'all';
+                  designationFilter = 'all';
+                  unassignedOnly = false;
+                  sortBy = 'newest';
+                  search = '';
+                  employeeSearchController.clear();
+                  filterVersion++;
+                }),
+                icon: const Icon(Icons.filter_alt_off, size: 18),
+                label: const Text('Clear'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          SmartHrKeyboardField(
+            controller: employeeSearchController,
+            decoration: InputDecoration(
+              hintText: 'Search employee name or ID',
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: search.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: 'Clear search',
+                      onPressed: () {
+                        employeeSearchController.clear();
+                        setState(() => search = '');
+                      },
+                      icon: const Icon(Icons.close),
+                    ),
+            ),
+            onChanged: (v) => setState(() => search = v.trim().toLowerCase()),
+          ),
           const SizedBox(height: 12),
           Wrap(spacing: 12, runSpacing: 12, children: [
                         SizedBox(
@@ -1634,17 +1698,44 @@ class _EmployeesPageState extends State<EmployeesPage> {
                         ),
           SizedBox(width: fieldWidth, child: DropdownButtonFormField<String>(isExpanded: true, key: ValueKey('sort-$filterVersion'), initialValue: sortBy, decoration: const InputDecoration(labelText: 'Sort employees'), items: const [DropdownMenuItem(value: 'newest', child: Text('Newest first', maxLines: 1, overflow: TextOverflow.ellipsis)), DropdownMenuItem(value: 'name_asc', child: Text('Name A–Z', maxLines: 1, overflow: TextOverflow.ellipsis)), DropdownMenuItem(value: 'name_desc', child: Text('Name Z–A', maxLines: 1, overflow: TextOverflow.ellipsis))], onChanged: (v) => setState(() => sortBy = v ?? 'newest'))),
           ]),
-          SwitchListTile(dense: true, contentPadding: EdgeInsets.zero, title: const Text('Unassigned employees only'), value: unassignedOnly, onChanged: (v) => setState(() => unassignedOnly = v)),
-          Align(alignment: Alignment.centerRight, child: TextButton.icon(onPressed: () => setState(() { statusFilter = 'all'; branchFilter = 'all'; departmentFilter = 'all'; designationFilter = 'all'; unassignedOnly = false; sortBy = 'newest'; search = ''; employeeSearchController.clear(); filterVersion++; }), icon: const Icon(Icons.filter_alt_off), label: const Text('Clear filters'))),
+          SmartHrSwitchTile(dense: true, title: const Text('Unassigned employees only'), value: unassignedOnly, onChanged: (v) => setState(() => unassignedOnly = v)),
         ]))),
         const SizedBox(height: 12),
-        SmartHrKeyboardField(controller: employeeSearchController, decoration: const InputDecoration(hintText: 'Search employee name or ID', prefixIcon: Icon(Icons.search), border: OutlineInputBorder()), onChanged: (v) => setState(() => search = v.trim().toLowerCase())),
-        const SizedBox(height: 12),
-        Text('Showing ${visiblePeople.length} of ${people.length} employees', style: const TextStyle(fontWeight: FontWeight.w600)),
-        const SizedBox(height: 8),
-        if (visiblePeople.isEmpty) const Card(child: Padding(padding: EdgeInsets.all(16), child: Center(child: Text('No employees match these filters')))),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Showing ${visiblePeople.length} of ${people.length} employees',
+                style: TextStyle(fontWeight: FontWeight.w600, color: SmartHrTheme.mutedInk(context)),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton.tonalIcon(
+              onPressed: people.isEmpty
+                  ? null
+                  : () => showEmployeeFullExcelExportDialog(
+                        context: context,
+                        client: client,
+                        allPeople: people,
+                        filteredPeople: visiblePeople,
+                        branches: branches,
+                        departments: departments,
+                        designations: designations,
+                      ),
+              icon: const Icon(Icons.grid_on_rounded, size: 18),
+              label: const Text('Export Excel'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (visiblePeople.isEmpty)
+          const SmartHrEmptyCard(
+            icon: Icons.groups_outlined,
+            title: 'No matching employees',
+            subtitle: 'Try adjusting your filters or clearing the search.',
+          ),
         if (wide && visiblePeople.isNotEmpty) Card(clipBehavior: Clip.antiAlias, child: LayoutBuilder(builder: (context, tableBounds) => SingleChildScrollView(scrollDirection: Axis.horizontal, child: ConstrainedBox(constraints: BoxConstraints(minWidth: tableBounds.maxWidth), child: DataTable(
-          headingRowColor: WidgetStateProperty.all(const Color(0xFFDCEAFF)), columnSpacing: 20, headingRowHeight: 44, dataRowMinHeight: 48, dataRowMaxHeight: 56,
+          headingRowColor: WidgetStateProperty.all(SmartHrTheme.subtleSurface(context)), columnSpacing: 20, headingRowHeight: 44, dataRowMinHeight: 48, dataRowMaxHeight: 56,
           columns: const [DataColumn(label: Text('Employee')), DataColumn(label: Text('Employee ID')), DataColumn(label: Text('Branch')), DataColumn(label: Text('Department')), DataColumn(label: Text('Designation')), DataColumn(label: Text('Status')), DataColumn(label: Text('Actions'))],
           rows: [
             for (var idx = 0; idx < visiblePeople.length; idx++)
@@ -1658,9 +1749,9 @@ class _EmployeesPageState extends State<EmployeesPage> {
               }(),
           ],
         ))))),
-        if (!wide) ...visiblePeople.map((p) { final r = p['employee_records'] is Map ? p['employee_records'] as Map : {}; return Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [ProfileAvatar(key: ValueKey(p['id']), userId: p['id'].toString(), size: 40, refresh: _loadRequest), const SizedBox(width: 10), Expanded(child: Text((p['full_name'] ?? 'Unnamed employee').toString(), style: const TextStyle(fontWeight: FontWeight.w700))), _directoryStatus(p)]),
-          const SizedBox(height: 8), Text('Employee ID: ${r['employee_code'] ?? '—'}'), Text('${unitName(branches, r['branch_id'])} • ${unitName(departments, r['department_id'])}'), Text(unitName(designations, r['designation_id'])), Align(alignment: Alignment.centerRight, child: _directoryActions(p)),
+        if (!wide) ...visiblePeople.map((p) { final r = p['employee_records'] is Map ? p['employee_records'] as Map : {}; return Card(margin: const EdgeInsets.only(bottom: 10), child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [ProfileAvatar(key: ValueKey(p['id']), userId: p['id'].toString(), size: 40, refresh: _loadRequest), const SizedBox(width: 10), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text((p['full_name'] ?? 'Unnamed employee').toString(), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15), maxLines: 1, overflow: TextOverflow.ellipsis), const SizedBox(height: 2), Text('ID: ${r['employee_code'] ?? '—'}', style: TextStyle(fontSize: 12, color: SmartHrTheme.mutedInk(context)))])), const SizedBox(width: 8), _directoryStatus(p)]),
+          const SizedBox(height: 10), Text('${unitName(branches, r['branch_id'])} • ${unitName(departments, r['department_id'])}', style: TextStyle(fontSize: 12.5, color: SmartHrTheme.mutedInk(context))), const SizedBox(height: 2), Text(unitName(designations, r['designation_id']), style: TextStyle(fontSize: 12.5, color: SmartHrTheme.mutedInk(context))), const Divider(height: 16), Align(alignment: Alignment.centerRight, child: _directoryActions(p)),
         ]))); }),
       ]);
     }),

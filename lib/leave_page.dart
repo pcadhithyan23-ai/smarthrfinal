@@ -3,9 +3,11 @@ import 'hr_comp_off_adjustment_page.dart';
 import 'hr_comp_off_history_page.dart';
 import 'employee_comp_off_history_page.dart';
 import 'hr_comp_off_balance_overview_page.dart';
+import 'shifts_roster_swap_widgets.dart';
 import 'smarthr_keyboard_field.dart';
 import 'smarthr_error_messages.dart';
 import 'corporate_module_ui.dart';
+import 'smarthr_dialog_utils.dart';
 import 'smarthr_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -13,13 +15,23 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 class LeavePage extends StatefulWidget {
   final bool canReview;
   final bool canManageCompOff;
-  const LeavePage({super.key, required this.canReview, this.canManageCompOff = false});
+  final bool canReviewShifts;
+  final bool initialShiftSwapTab;
+  const LeavePage({
+    super.key,
+    required this.canReview,
+    this.canManageCompOff = false,
+    this.canReviewShifts = false,
+    this.initialShiftSwapTab = false,
+  });
   @override
   State<LeavePage> createState() => _LeavePageState();
 }
 class _LeavePageState extends State<LeavePage> {
   final client = Supabase.instance.client;
   final reason = TextEditingController();
+  late int _activeSection = widget.initialShiftSwapTab ? 1 : 0;
+  int _quotaRefreshTick = 0;
   String type = 'casual';
   bool isHalfDay = false;
   String halfDayPeriod = 'first_half';
@@ -248,34 +260,50 @@ class _LeavePageState extends State<LeavePage> {
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ])),
-            Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(color: color.withValues(alpha: .10), borderRadius: BorderRadius.circular(20)),
-              child: Text(status.toUpperCase(), style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: color))),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(20)),
+              child: Text(status.toUpperCase(), style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: color)),
+            ),
           ]),
           if ('${r['reason'] ?? ''}'.trim().isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Text('${r['reason']}', style: Theme.of(context).textTheme.bodyMedium),
+            const SizedBox(height: 10),
+            Text('${r['reason']}', style: Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.4)),
           ],
           if (widget.canReview) ...[
-            const SizedBox(height: 6),
-            Text('Employee: ${employee['name'] ?? 'Name unavailable'}',
-              style: const TextStyle(fontWeight: FontWeight.w600)),
-            const SizedBox(height: 3),
-            Text('Employee ID: ${employee['code'] ?? 'Not assigned'}',
-              style: Theme.of(context).textTheme.bodySmall),
-            const SizedBox(height: 3),
-            Text(() {
-              final byType = leaveTaken['${r['employee_id']}'] ?? const <String, double>{};
-              if (byType.isEmpty) return 'Leave taken this year: none approved yet';
-              String fmt(double v) => v % 1 == 0 ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
-              final parts = byType.entries.map((e) {
-                final k = e.key.trim();
-                final label = k.isEmpty ? 'Leave' : '${k[0].toUpperCase()}${k.substring(1)}';
-                return '$label ${fmt(e.value)}';
-              }).join('  |  ');
-              final total = fmt(byType.values.fold<double>(0, (a, b) => a + b));
-              return 'Leave taken this year (approved days): $parts  |  Total $total';
-            }(), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: SmartHrTheme.subtleSurface(context),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: SmartHrTheme.border(context)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(employee['name']?.toString() ?? 'Name unavailable',
+                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                  const SizedBox(height: 2),
+                  Text('Employee ID: ${employee['code'] ?? 'Not assigned'}',
+                    style: Theme.of(context).textTheme.bodySmall),
+                  const SizedBox(height: 4),
+                  Text(() {
+                    final byType = leaveTaken['${r['employee_id']}'] ?? const <String, double>{};
+                    if (byType.isEmpty) return 'Leave taken this year: none approved yet';
+                    String fmt(double v) => v % 1 == 0 ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
+                    final parts = byType.entries.map((e) {
+                      final k = e.key.trim();
+                      final label = k.isEmpty ? 'Leave' : '${k[0].toUpperCase()}${k.substring(1)}';
+                      return '$label ${fmt(e.value)}';
+                    }).join('  |  ');
+                    final total = fmt(byType.values.fold<double>(0, (a, b) => a + b));
+                    return 'Approved this year: $parts  •  Total $total';
+                  }(), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: SmartHrTheme.mutedInk(context))),
+                ],
+              ),
+            ),
           ],
           if (widget.canReview && isPending && r['employee_id'] != client.auth.currentUser?.id) ...[
             const SizedBox(height: 12),
@@ -304,6 +332,111 @@ class _LeavePageState extends State<LeavePage> {
     if (mounted) await refresh();
   }
 
+  Future<void> _openQuotaConfigDialog() async {
+    const types = [
+      ('casual', 'Casual Leave'),
+      ('sick', 'Sick Leave'),
+      ('earned', 'Earned Leave'),
+      ('unpaid', 'Unpaid Leave (0 = unlimited)'),
+    ];
+    final ctrls = {
+      'casual': TextEditingController(text: '12'),
+      'sick': TextEditingController(text: '12'),
+      'earned': TextEditingController(text: '15'),
+      'unpaid': TextEditingController(text: '0'),
+    };
+    try {
+      final rows = await client.from('leave_type_policy').select('leave_type,annual_quota');
+      for (final r in List<Map<String, dynamic>>.from(rows)) {
+        final k = '${r['leave_type'] ?? ''}';
+        if (ctrls.containsKey(k) && r['annual_quota'] != null) {
+          ctrls[k]!.text = '${r['annual_quota']}';
+        }
+      }
+    } catch (_) {}
+    if (!mounted) {
+      smarthrDisposeLater(ctrls.values);
+      return;
+    }
+    var saving = false;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setD) => AlertDialog(
+          title: const SmartHrDialogHeader(
+            icon: Icons.tune_rounded,
+            title: 'Annual Leave Quotas',
+            subtitle: 'Set annual days allocated per employee leave category',
+          ),
+          content: SmartHrDialogWidth(
+            maxWidth: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final t in types) ...[
+                    TextField(
+                      controller: ctrls[t.$1],
+                      enabled: !saving,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: InputDecoration(
+                        labelText: '${t.$2} (days/year)',
+                        prefixIcon: const Icon(Icons.calendar_today_outlined),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            OutlinedButton(
+              onPressed: saving ? null : () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      setD(() => saving = true);
+                      try {
+                        for (final t in types) {
+                          final val = double.tryParse(ctrls[t.$1]!.text.trim());
+                          if (val == null || val < 0 || val > 365) {
+                            throw StateError('Invalid quota for ${t.$2}');
+                          }
+                          await client.rpc('hr_set_leave_quota', params: {
+                            'p_leave_type': t.$1,
+                            'p_annual_quota': val,
+                          });
+                        }
+                        if (!ctx.mounted) return;
+                        Navigator.pop(ctx);
+                        if (mounted) {
+                          setState(() => _quotaRefreshTick++);
+                          ScaffoldMessenger.of(this.context).showSnackBar(
+                            const SnackBar(content: Text('Annual leave quotas updated.')),
+                          );
+                        }
+                      } catch (e) {
+                        if (ctx.mounted) setD(() => saving = false);
+                        if (mounted) {
+                          ScaffoldMessenger.of(this.context).showSnackBar(
+                            SnackBar(content: Text(smartHrErrorMessage(e))),
+                          );
+                        }
+                      }
+                    },
+              child: Text(saving ? 'Saving...' : 'Save Quotas'),
+            ),
+          ],
+        ),
+      ),
+    );
+    smarthrDisposeLater(ctrls.values);
+  }
+
   @override
   Widget build(BuildContext context) {
     final pending = requests.where((r) => r['status'] == 'pending' && r['employee_id'] != client.auth.currentUser?.id).toList();
@@ -313,6 +446,12 @@ class _LeavePageState extends State<LeavePage> {
       (historyFilter == 'all' || r['status'] == historyFilter)).toList();
     return Scaffold(
       appBar: AppBar(title: const Text('Leave Management'), actions: [
+        if (widget.canReview)
+          IconButton(
+            tooltip: 'Configure leave quotas',
+            icon: const Icon(Icons.tune_rounded),
+            onPressed: _openQuotaConfigDialog,
+          ),
         if (widget.canReview && widget.canManageCompOff) PopupMenuButton<String>(
           tooltip: 'Comp Off tools',
           onSelected: _openCompOffTool,
@@ -327,9 +466,84 @@ class _LeavePageState extends State<LeavePage> {
       body: RefreshIndicator(onRefresh: refresh, child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          SmartHrSectionHeader(title: widget.canReview ? 'Leave Management' : 'My Leave', subtitle: 'Plan time off and track approvals', icon: Icons.event_available_rounded),
-          if (widget.canReview && widget.canManageCompOff) ...[
+          SmartHrSectionHeader(
+            title: widget.canReview ? 'Leave Management' : 'My Leave',
+            subtitle: 'Plan time off, swap shifts and track approvals',
+            icon: Icons.event_available_rounded,
+          ),
+          const SizedBox(height: 12),
+          SmartHrSingleRowSegmentBar<int>(
+            selected: _activeSection,
+            options: const [
+              SmartHrSegmentOption(
+                value: 0,
+                label: 'Leave Requests',
+                icon: Icons.event_available_rounded,
+              ),
+              SmartHrSegmentOption(
+                value: 1,
+                label: 'Shift Swaps',
+                icon: Icons.swap_horiz_rounded,
+              ),
+            ],
+            onSelected: (v) => setState(() => _activeSection = v),
+          ),
+          if (_activeSection == 1) ...[
+            const SizedBox(height: 12),
+            ShiftSwapSection(
+              api: client,
+              employees: const [],
+              canManage: widget.canReviewShifts,
+            ),
+          ] else ...[
+          if (widget.canReview) ...[
             const SizedBox(height: 14),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: SmartHrTheme.primary.withValues(alpha: .12),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Icon(Icons.tune_rounded, color: SmartHrTheme.primary, size: 20),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Annual Leave Quotas',
+                                style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                              ),
+                              Text(
+                                'Set yearly Casual, Sick, Earned & Unpaid leave days',
+                                style: TextStyle(fontSize: 12, color: SmartHrTheme.mutedInk(context)),
+                              ),
+                            ],
+                          ),
+                        ),
+                        FilledButton.tonalIcon(
+                          onPressed: _openQuotaConfigDialog,
+                          icon: const Icon(Icons.edit_outlined, size: 17),
+                          label: const Text('Configure Quotas'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          if (widget.canReview && widget.canManageCompOff) ...[
+            const SizedBox(height: 12),
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(14),
@@ -369,70 +583,74 @@ class _LeavePageState extends State<LeavePage> {
             ),
           ],
           const SizedBox(height: 14),
-          if (!widget.canReview) SmartHrReveal(delayMs: 60, child: Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(colors: [Color(0xFF223B78), Color(0xFF426AC0)]),
-              borderRadius: BorderRadius.circular(22)),
-            child: Row(children: [
-              const Icon(Icons.beach_access_rounded, color: Colors.white, size: 40),
-              const SizedBox(width: 14),
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text('Your time matters', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 5),
-                Text('Request leave and follow its progress', style: TextStyle(color: Colors.white.withValues(alpha: .86))),
-              ])),
-            ]),
-          )),
+          _LeaveQuotaBalanceCard(
+            client: client,
+            requests: requests,
+            compOffBalance: compOffBalance,
+            refreshTick: _quotaRefreshTick,
+            canConfigure: widget.canReview,
+            onConfigure: _openQuotaConfigDialog,
+          ),
           if (!widget.canReview) ...[
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(16),
-                child: Row(children: [
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF0F9D83).withValues(alpha: .10),
-                      borderRadius: BorderRadius.circular(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(children: [
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0F9D83).withValues(alpha: .12),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: const Icon(Icons.account_balance_wallet_rounded,
+                          color: Color(0xFF0F9D83), size: 26),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Available Comp Off',
+                            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                          const SizedBox(height: 4),
+                          if (compOffBalance != null)
+                            Text('${compOffBalance!.toStringAsFixed(2)} day(s)',
+                              style: const TextStyle(fontSize: 22,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF0F9D83)))
+                          else if (compOffBalanceError != null)
+                            Text('Balance temporarily unavailable',
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.error,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ))
+                          else
+                            Text('Loading balance...',
+                              style: TextStyle(color: SmartHrTheme.mutedInk(context))),
+                        ],
+                      )),
+                      IconButton(
+                        tooltip: 'Refresh balance',
+                        onPressed: busy ? null : refresh,
+                        icon: const Icon(Icons.refresh_rounded),
+                      ),
+                    ]),
+                    const Divider(height: 20),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        onPressed: () => Navigator.push(context, MaterialPageRoute(
+                          builder: (_) => const EmployeeCompOffHistoryPage())),
+                        icon: const Icon(Icons.history_rounded, size: 18),
+                        label: const Text('View Comp Off history'),
+                      ),
                     ),
-                    child: const Icon(Icons.account_balance_wallet_rounded,
-                      color: Color(0xFF0F9D83), size: 28),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Available Comp Off',
-                        style: TextStyle(fontWeight: FontWeight.w700)),
-                      const SizedBox(height: 4),
-                      if (compOffBalance != null)
-                        Text('${compOffBalance!.toStringAsFixed(2)} day(s)',
-                          style: const TextStyle(fontSize: 22,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF0F9D83)))
-                      else if (compOffBalanceError != null)
-                        const Text('Balance temporarily unavailable',
-                          style: TextStyle(color: Colors.orange))
-                      else
-                        const Text('Loading balance...'),
-                    ],
-                  )),
-                  IconButton(
-                    tooltip: 'Refresh balance',
-                    onPressed: busy ? null : refresh,
-                    icon: const Icon(Icons.refresh_rounded),
-                  ),
-                ]),
-              ),
-            ),
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                onPressed: () => Navigator.push(context, MaterialPageRoute(
-                  builder: (_) => const EmployeeCompOffHistoryPage())),
-                icon: const Icon(Icons.history_rounded),
-                label: const Text('View Comp Off history'),
+                  ],
+                ),
               ),
             ),
           ],
@@ -505,7 +723,12 @@ class _LeavePageState extends State<LeavePage> {
             const SizedBox(height: 22),
             SmartHrSectionTitle(title: 'Pending approvals (${pending.length})', icon: Icons.fact_check_outlined, accent: const Color(0xFFCC7A09)),
             const SizedBox(height: 10),
-            if (pending.isEmpty) const Card(child: Padding(padding: EdgeInsets.all(18), child: Text('No pending leave approvals.'))),
+            if (pending.isEmpty)
+              const SmartHrEmptyCard(
+                icon: Icons.fact_check_outlined,
+                title: 'No pending leave approvals',
+                subtitle: 'All employee leave requests are up to date.',
+              ),
             ...pending.map(requestCard),
           ],
           const SizedBox(height: 22),
@@ -522,11 +745,275 @@ class _LeavePageState extends State<LeavePage> {
             onSelected: (v) => setState(() => historyFilter = v),
           ),
           const SizedBox(height: 12),
-          if (history.isEmpty && !busy) const Card(child: Padding(padding: EdgeInsets.all(18), child: Text('No leave requests match this filter.'))),
+          if (history.isEmpty && !busy)
+            const SmartHrEmptyCard(
+              icon: Icons.event_busy_outlined,
+              title: 'No matching leave requests',
+              subtitle: 'Switch the status tab above or submit a new leave request.',
+            ),
           ...history.map(requestCard),
           const SizedBox(height: 16),
+          ],
         ],
       )),
+    );
+  }
+}
+
+class _LeaveQuotaBalanceCard extends StatefulWidget {
+  final SupabaseClient client;
+  final List<Map<String, dynamic>> requests;
+  final double? compOffBalance;
+  final int refreshTick;
+  final bool canConfigure;
+  final VoidCallback onConfigure;
+
+  const _LeaveQuotaBalanceCard({
+    required this.client,
+    required this.requests,
+    required this.compOffBalance,
+    required this.refreshTick,
+    required this.canConfigure,
+    required this.onConfigure,
+  });
+
+  @override
+  State<_LeaveQuotaBalanceCard> createState() => _LeaveQuotaBalanceCardState();
+}
+
+class _LeaveQuotaBalanceCardState extends State<_LeaveQuotaBalanceCard> {
+  List<Map<String, dynamic>> _rows = const [];
+  bool _loading = true;
+  bool _fallback = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _LeaveQuotaBalanceCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.requests.length != widget.requests.length ||
+        oldWidget.compOffBalance != widget.compOffBalance ||
+        oldWidget.refreshTick != widget.refreshTick) {
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    try {
+      final res = await widget.client.rpc('my_leave_balance_summary');
+      if (!mounted) return;
+      setState(() {
+        _rows = List<Map<String, dynamic>>.from(res as List);
+        _loading = false;
+        _fallback = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      final uid = widget.client.auth.currentUser?.id;
+      final year = DateTime.now().year;
+      final used = <String, double>{};
+      final pending = <String, double>{};
+      for (final r in widget.requests) {
+        if (uid != null && '${r['employee_id'] ?? ''}' != uid) continue;
+        final s = DateTime.tryParse('${r['start_date'] ?? ''}');
+        final e = DateTime.tryParse('${r['end_date'] ?? ''}') ?? s;
+        if (s == null || e == null || s.year != year) continue;
+        final frac = double.tryParse('${r['day_fraction'] ?? 1}') ?? 1.0;
+        final days = (frac - 0.5).abs() < 0.01 ? 0.5 : (e.difference(s).inDays + 1).toDouble();
+        final t = '${r['leave_type'] ?? ''}';
+        if (r['status'] == 'approved') {
+          used[t] = (used[t] ?? 0) + days;
+        } else if (r['status'] == 'pending') {
+          pending[t] = (pending[t] ?? 0) + days;
+        }
+      }
+      setState(() {
+        _rows = [
+          for (final spec in [
+            ('casual', true, 12.0),
+            ('sick', true, 12.0),
+            ('earned', true, 15.0),
+            ('unpaid', false, 0.0),
+          ])
+            {
+              'leave_type': spec.$1,
+              'is_paid': spec.$2,
+              'annual_quota': spec.$3,
+              'used_days': used[spec.$1] ?? 0.0,
+              'pending_days': pending[spec.$1] ?? 0.0,
+              'remaining_days': spec.$3 > 0
+                  ? (spec.$3 - (used[spec.$1] ?? 0.0)).clamp(0.0, spec.$3)
+                  : 0.0,
+            },
+        ];
+        _loading = false;
+        _fallback = true;
+      });
+    }
+  }
+
+  String _fmt(double v) => v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = <String, Color>{
+      'casual': const Color(0xFF2563EB),
+      'sick': const Color(0xFF0D9488),
+      'earned': const Color(0xFF7C3AED),
+      'unpaid': const Color(0xFF64748B),
+    };
+    final labels = <String, String>{
+      'casual': 'Casual Leave',
+      'sick': 'Sick Leave',
+      'earned': 'Earned Leave',
+      'unpaid': 'Unpaid (LOP)',
+    };
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(9),
+                  decoration: BoxDecoration(
+                    color: SmartHrTheme.primary.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Icon(
+                    Icons.donut_small_rounded,
+                    size: 20,
+                    color: SmartHrTheme.isDark(context)
+                        ? SmartHrTheme.darkPrimary
+                        : SmartHrTheme.primary,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'My Leave Balance & Quotas',
+                        style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                      ),
+                      Text(
+                        _fallback
+                            ? '${DateTime.now().year} standard policy summary'
+                            : '${DateTime.now().year} quota vs used & pending days',
+                        style: TextStyle(fontSize: 12, color: SmartHrTheme.mutedInk(context)),
+                      ),
+                    ],
+                  ),
+                ),
+                if (widget.canConfigure)
+                  TextButton.icon(
+                    onPressed: widget.onConfigure,
+                    icon: const Icon(Icons.tune_rounded, size: 17),
+                    label: const Text('Quotas'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (_loading)
+              const LinearProgressIndicator()
+            else
+              SmartHrResponsiveGrid(
+                mobileColumns: 1,
+                tabletColumns: 2,
+                desktopColumns: 2,
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  for (final row in _rows)
+                    Builder(
+                      builder: (context) {
+                        final key = '${row['leave_type'] ?? 'casual'}';
+                        final color = colors[key] ?? SmartHrTheme.primary;
+                        final quota = (row['annual_quota'] as num?)?.toDouble() ?? 0.0;
+                        final used = (row['used_days'] as num?)?.toDouble() ?? 0.0;
+                        final pend = (row['pending_days'] as num?)?.toDouble() ?? 0.0;
+                        final rem = (row['remaining_days'] as num?)?.toDouble() ?? 0.0;
+                        final ratio = quota > 0 ? (used / quota).clamp(0.0, 1.0) : 0.0;
+
+                        return Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: SmartHrTheme.subtleSurface(context),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: SmartHrTheme.border(context)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      labels[key] ?? key.toUpperCase(),
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 13.5,
+                                      ),
+                                    ),
+                                  ),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: color.withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      quota > 0 ? '${_fmt(rem)} left' : 'As needed',
+                                      style: TextStyle(
+                                        color: color,
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 11.5,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(999),
+                                child: LinearProgressIndicator(
+                                  value: quota > 0 ? ratio : 0,
+                                  minHeight: 7,
+                                  backgroundColor: color.withValues(alpha: 0.14),
+                                  valueColor: AlwaysStoppedAnimation(color),
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                quota > 0
+                                    ? 'Used ${_fmt(used)} / ${_fmt(quota)} d${pend > 0 ? ' • Pending ${_fmt(pend)} d' : ''}'
+                                    : 'Used ${_fmt(used)} d${pend > 0 ? ' • Pending ${_fmt(pend)} d' : ''} (Unpaid)',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: SmartHrTheme.mutedInk(context),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                ],
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

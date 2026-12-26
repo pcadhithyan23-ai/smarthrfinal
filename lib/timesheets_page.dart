@@ -321,8 +321,11 @@ class _TimesheetsPageState extends State<TimesheetsPage> {
               ),
             ),
             if (visibleEntries.isEmpty && !busy)
-              const Card(child: Padding(padding: EdgeInsets.all(18),
-                  child: Text('No timesheet entries match the selected date or search. Clear filters to see all loaded entries.'))),
+              const SmartHrEmptyCard(
+                icon: Icons.schedule_outlined,
+                title: 'No matching timesheet entries',
+                subtitle: 'Clear the selected date or search filter to view all loaded entries.',
+              ),
             if (hasMore && !busy)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 10),
@@ -339,15 +342,27 @@ class _TimesheetsPageState extends State<TimesheetsPage> {
               final mins = int.tryParse(entry['minutes']?.toString() ?? '') ?? 0;
               final remarks = entry['notes']?.toString().trim() ?? '';
               return Card(child: Padding(
-                padding: const EdgeInsets.all(14),
+                padding: const EdgeInsets.all(16),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Row(children: [
-                    const Icon(Icons.work_outline, color: SmartHrTheme.primary),
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: SmartHrTheme.subtleSurface(context),
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                      child: Icon(
+                        Icons.work_outline,
+                        size: 18,
+                        color: SmartHrTheme.isDark(context)
+                            ? SmartHrTheme.darkPrimary
+                            : SmartHrTheme.primary,
+                      ),
+                    ),
                     const SizedBox(width: 10),
                     Expanded(child: Text(entry['project_name']?.toString() ?? 'Task',
-                        style: const TextStyle(fontWeight: FontWeight.w700))),
-                    Text('${mins ~/ 60}h ${mins % 60}m',
-                        style: const TextStyle(fontWeight: FontWeight.w600)),
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15))),
+                    SmartHrStatusPill('${mins ~/ 60}h ${mins % 60}m', color: SmartHrTheme.primary),
                   ]),
                   const SizedBox(height: 8),
                   Text('Work date: ${entry['work_date'] ?? '-'}',

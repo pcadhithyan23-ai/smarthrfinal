@@ -17,6 +17,7 @@ class BulkShiftAssignmentPage extends StatefulWidget {
     this.initialBranches = const {},
     this.initialDepartments = const {},
     this.initialDate,
+    this.onOpenRoster,
   });
 
   final List<Map<String, dynamic>> initialEmployees;
@@ -24,6 +25,7 @@ class BulkShiftAssignmentPage extends StatefulWidget {
   final Map<String, String> initialBranches;
   final Map<String, String> initialDepartments;
   final DateTime? initialDate;
+  final VoidCallback? onOpenRoster;
 
   @override
   State<BulkShiftAssignmentPage> createState() =>
@@ -392,6 +394,18 @@ class _BulkShiftAssignmentPageState extends State<BulkShiftAssignmentPage> {
               onPressed: () => Navigator.pop(context, _didSaveAny),
             ),
             actions: [
+              if (widget.onOpenRoster != null)
+                TextButton.icon(
+                  style: TextButton.styleFrom(foregroundColor: Colors.white),
+                  onPressed: _savingBulk
+                      ? null
+                      : () {
+                          Navigator.pop(context, _didSaveAny);
+                          widget.onOpenRoster!();
+                        },
+                  icon: const Icon(Icons.grid_view_rounded, size: 18),
+                  label: const Text('Monthly Roster'),
+                ),
               IconButton(
                 tooltip: 'Refresh',
                 onPressed: _loading || _savingBulk ? null : _load,
@@ -416,12 +430,18 @@ class _BulkShiftAssignmentPageState extends State<BulkShiftAssignmentPage> {
                         const SizedBox(height: 10),
                         if (_error != null)
                           Card(
-                            color: const Color(0xFFFEF2F2),
+                            color: SmartHrTheme.isDark(context)
+                                ? const Color(0xFF33181C)
+                                : const Color(0xFFFEF2F2),
                             child: Padding(
                               padding: const EdgeInsets.all(12),
                               child: SelectableText(
                                 _error!,
-                                style: const TextStyle(color: Color(0xFFB91C1C)),
+                                style: TextStyle(
+                                  color: SmartHrTheme.isDark(context)
+                                      ? const Color(0xFFFCA5A5)
+                                      : const Color(0xFFB91C1C),
+                                ),
                               ),
                             ),
                           ),
@@ -458,17 +478,50 @@ class _BulkShiftAssignmentPageState extends State<BulkShiftAssignmentPage> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                const Text(
-                                  'Common Shift & Schedule Settings',
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w800,
-                                    color: Color(0xFF10294B),
-                                  ),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        'Common Shift & Schedule Settings',
+                                        style: TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w800,
+                                          color: SmartHrTheme.inkColor(context),
+                                        ),
+                                      ),
+                                    ),
+                                    if (widget.onOpenRoster != null)
+                                      OutlinedButton.icon(
+                                        style: OutlinedButton.styleFrom(
+                                          minimumSize: const Size(0, 34),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 6,
+                                          ),
+                                        ),
+                                        onPressed: _savingBulk
+                                            ? null
+                                            : () {
+                                                Navigator.pop(
+                                                  context,
+                                                  _didSaveAny,
+                                                );
+                                                widget.onOpenRoster!();
+                                              },
+                                        icon: const Icon(
+                                          Icons.grid_view_rounded,
+                                          size: 16,
+                                        ),
+                                        label: const Text(
+                                          'Monthly Roster',
+                                          style: TextStyle(fontSize: 12),
+                                        ),
+                                      ),
+                                  ],
                                 ),
                                 const SizedBox(height: 6),
-                                SwitchListTile(
-                                  contentPadding: EdgeInsets.zero,
+                                SmartHrSwitchTile(
+                                  dense: true,
                                   title: const Text('Recurring shift (until changed)'),
                                   subtitle: const Text(
                                     'Turn on to save as default recurring shift starting from the chosen date',
@@ -693,10 +746,10 @@ class _BulkShiftAssignmentPageState extends State<BulkShiftAssignmentPage> {
                           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
                           child: Text(
                             'Employees (${filtered.length})',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w800,
-                              color: Color(0xFF10294B),
+                              color: SmartHrTheme.inkColor(context),
                             ),
                           ),
                         ),
@@ -755,12 +808,13 @@ class _BulkShiftAssignmentPageState extends State<BulkShiftAssignmentPage> {
                                                     children: [
                                                       Text(
                                                         '${person['full_name'] ?? 'Employee'}',
-                                                        style: const TextStyle(
+                                                        style: TextStyle(
                                                           fontSize: 15,
                                                           fontWeight:
                                                               FontWeight.w700,
-                                                          color:
-                                                              Color(0xFF10294B),
+                                                          color: SmartHrTheme.inkColor(
+                                                            context,
+                                                          ),
                                                         ),
                                                       ),
                                                       if (defaultShift != null)
@@ -774,9 +828,11 @@ class _BulkShiftAssignmentPageState extends State<BulkShiftAssignmentPage> {
                                                   ),
                                                   Text(
                                                     'ID: ${person['employee_code'] ?? 'Not assigned'}',
-                                                    style: const TextStyle(
+                                                    style: TextStyle(
                                                       fontSize: 12,
-                                                      color: Color(0xFF64748B),
+                                                      color: SmartHrTheme.mutedInk(
+                                                        context,
+                                                      ),
                                                     ),
                                                   ),
                                                 ],
@@ -895,10 +951,10 @@ class _BulkShiftAssignmentPageState extends State<BulkShiftAssignmentPage> {
                 ),
           bottomNavigationBar: Container(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              border: Border(top: BorderSide(color: Color(0xFFDCE7F5))),
-              boxShadow: [
+            decoration: BoxDecoration(
+              color: SmartHrTheme.surface(context),
+              border: Border(top: BorderSide(color: SmartHrTheme.border(context))),
+              boxShadow: const [
                 BoxShadow(
                   color: Color(0x120E2954),
                   blurRadius: 12,
@@ -920,9 +976,9 @@ class _BulkShiftAssignmentPageState extends State<BulkShiftAssignmentPage> {
                     children: [
                       Text(
                         'Selected: ${_selectedIds.length}  •  Ready to save: $readyCount',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontWeight: FontWeight.w700,
-                          color: Color(0xFF10294B),
+                          color: SmartHrTheme.inkColor(context),
                         ),
                       ),
                       FilledButton.icon(

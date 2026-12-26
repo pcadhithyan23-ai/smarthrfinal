@@ -367,18 +367,18 @@ class _BulkEmployeeAssignmentPageState
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          const Text(
+                          Text(
                             'Common Assignment Values',
                             style: TextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.w800,
-                              color: Color(0xFF10294B),
+                              color: SmartHrTheme.inkColor(context),
                             ),
                           ),
                           const SizedBox(height: 4),
-                          const Text(
+                          Text(
                             'Any field left as "Keep existing" remains unchanged for each employee.',
-                            style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                            style: TextStyle(fontSize: 12, color: SmartHrTheme.mutedInk(context)),
                           ),
                           const SizedBox(height: 12),
                           SmartHrResponsiveGrid(
@@ -711,10 +711,10 @@ class _BulkEmployeeAssignmentPageState
                     padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
                     child: Text(
                       'Employees (${filtered.length})',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w800,
-                        color: Color(0xFF10294B),
+                        color: SmartHrTheme.inkColor(context),
                       ),
                     ),
                   ),
@@ -766,10 +766,10 @@ class _BulkEmployeeAssignmentPageState
                                       children: [
                                         Text(
                                           '${p['full_name'] ?? 'Employee'}',
-                                          style: const TextStyle(
+                                          style: TextStyle(
                                             fontSize: 15,
                                             fontWeight: FontWeight.w700,
-                                            color: Color(0xFF10294B),
+                                            color: SmartHrTheme.inkColor(context),
                                           ),
                                         ),
                                         SmartHrStatusPill(empStatus),
@@ -809,10 +809,10 @@ class _BulkEmployeeAssignmentPageState
           ),
           bottomNavigationBar: Container(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              border: Border(top: BorderSide(color: Color(0xFFDCE7F5))),
-              boxShadow: [
+            decoration: BoxDecoration(
+              color: SmartHrTheme.surface(context),
+              border: Border(top: BorderSide(color: SmartHrTheme.border(context))),
+              boxShadow: const [
                 BoxShadow(
                   color: Color(0x120E2954),
                   blurRadius: 12,
@@ -834,9 +834,9 @@ class _BulkEmployeeAssignmentPageState
                     children: [
                       Text(
                         'Selected: ${_selectedIds.length} employee(s)',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontWeight: FontWeight.w700,
-                          color: Color(0xFF10294B),
+                          color: SmartHrTheme.inkColor(context),
                         ),
                       ),
                       FilledButton.icon(

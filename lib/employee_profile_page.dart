@@ -1,9 +1,13 @@
+import 'dart:math' as math;
+
+import 'policies_onboarding_page.dart';
 import 'smarthr_dialog_utils.dart';
 import 'attendance_page.dart';
 import 'smarthr_keyboard_field.dart';
 import 'smarthr_help_note.dart';
 import 'smarthr_error_messages.dart';
 import 'smarthr_theme.dart';
+import 'smarthr_app_lock.dart';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -94,7 +98,7 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
     const SizedBox(height: 6),
     const Text(
       'Submit an administrator request to deactivate your login and remove personal profile data. Statutory payroll records may be retained as required by law.',
-      style: TextStyle(fontSize: 12, color: Color(0xFF637395)),
+      style: TextStyle(fontSize: 12),
     ),
     const SizedBox(height: 10),
     Align(
@@ -178,11 +182,15 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
 
   Widget _attendanceTile(String title, String value, IconData icon, Color color, double width) => SizedBox(
     width: width, child: Container(padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFDCE6F4))),
-      child: Row(children: [Container(padding: const EdgeInsets.all(9), decoration: BoxDecoration(color: color.withValues(alpha: .10), borderRadius: BorderRadius.circular(10)), child: Icon(icon, color: color)),
+      decoration: BoxDecoration(
+        color: SmartHrTheme.surface(context),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: SmartHrTheme.border(context)),
+      ),
+      child: Row(children: [Container(padding: const EdgeInsets.all(9), decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(10)), child: Icon(icon, color: color)),
         const SizedBox(width: 10), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(value, style: TextStyle(color: color, fontSize: 22, fontWeight: FontWeight.w800)),
-          Text(title, style: const TextStyle(fontSize: 12, color: Color(0xFF637395))),
+          Text(value, style: TextStyle(color: color, fontSize: 21, fontWeight: FontWeight.w800)),
+          Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: SmartHrTheme.mutedInk(context))),
         ]))]),
     ));
 
@@ -192,12 +200,13 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [const Expanded(child: Text('Monthly Attendance', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
         TextButton(onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AttendancePage())), child: const Text('View attendance'))]),
-      Text('${DateTime.now().year}-${DateTime.now().month.toString().padLeft(2, '0')} • Month to date', style: const TextStyle(color: Color(0xFF637395))),
+      Text('${DateTime.now().year}-${DateTime.now().month.toString().padLeft(2, '0')} • Month to date', style: TextStyle(color: SmartHrTheme.mutedInk(context))),
       const SizedBox(height: 10),
       SmartHrResponsiveGrid(
         mobileColumns: 2,
         tabletColumns: 2,
         desktopColumns: 5,
+        stretchLastRow: false,
         spacing: 10,
         runSpacing: 10,
         children: [
@@ -316,7 +325,120 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
   final address = TextEditingController();
   DateTime? dob;
   bool profileSubmitted = false;
+  int mandatoryPolicyTotal = 0;
+  int mandatoryPolicyAcked = 0;
   bool get canSubmitProfile => !profileSubmitted && !saving && !identitySaving;
+
+  bool _hasVal(Object? v) => v != null && v.toString().trim().isNotEmpty;
+
+  ({int done, int total, int pct}) get _onboardingProgress {
+    final checks = <bool>[
+      '${profile?['status'] ?? ''}' == 'active',
+      _hasVal(identity['photo_path']),
+      _hasVal(record?['phone']) &&
+          _hasVal(record?['address']) &&
+          _hasVal(record?['date_of_birth']),
+      _hasVal(identity['pan']) || _hasVal(identity['aadhaar']),
+      documents.isNotEmpty,
+      if (mandatoryPolicyTotal > 0) mandatoryPolicyAcked >= mandatoryPolicyTotal,
+    ];
+    final done = checks.where((c) => c).length;
+    final total = checks.length;
+    final pct = total == 0 ? 100 : ((done / total) * 100).round().clamp(0, 100);
+    return (done: done, total: total, pct: pct);
+  }
+
+  Widget _onboardingRingCard() {
+    final p = _onboardingProgress;
+    final complete = p.pct == 100;
+    final ringColor = complete
+        ? const Color(0xFF059669)
+        : (SmartHrTheme.isDark(context) ? SmartHrTheme.darkPrimary : SmartHrTheme.primary);
+    final role = '${profile?['role'] ?? 'employee'}';
+    final canManagePolicies = role == 'super_admin' || role == 'hr';
+    return Card(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () async {
+          await Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => PoliciesOnboardingPage(canManage: canManagePolicies),
+            ),
+          );
+          if (mounted) refresh();
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 48,
+                height: 48,
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween(begin: 0, end: p.pct / 100),
+                  duration: const Duration(milliseconds: 650),
+                  curve: Curves.easeOutCubic,
+                  builder: (context, progress, _) => CustomPaint(
+                    painter: _OnboardingRingPainter(
+                      progress: progress,
+                      color: ringColor,
+                      trackColor: ringColor.withValues(alpha: 0.16),
+                    ),
+                    child: Center(
+                      child: Text(
+                        '${p.pct}%',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                          color: ringColor,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Onboarding Status',
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w800,
+                        color: SmartHrTheme.inkColor(context),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      complete
+                          ? 'All ${p.total} steps completed'
+                          : '${p.done} of ${p.total} steps completed',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: SmartHrTheme.mutedInk(context),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              SmartHrStatusPill(
+                complete ? 'Complete' : '${p.done}/${p.total}',
+                color: ringColor,
+              ),
+              const SizedBox(width: 4),
+              Icon(
+                Icons.chevron_right_rounded,
+                color: SmartHrTheme.mutedInk(context),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   void dispose() { currentPassword.dispose(); newPassword.dispose(); confirmPassword.dispose(); phone.dispose(); address.dispose(); aadhaar.dispose(); pan.dispose(); pf.dispose(); esi.dispose(); insurance.dispose(); super.dispose(); }
@@ -593,13 +715,23 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
     loadMonthlySummary(uid);
     try {
       final client = Supabase.instance.client;
-      final results = await Future.wait([
+      final results = await Future.wait<dynamic>([
         client.from('profiles').select('*').eq('id', uid).maybeSingle(),
         client.from('employee_records').select('*').eq('user_id', uid).maybeSingle(),
         client.from('employee_document_uploads').select('file_name,storage_path,uploaded_at').eq('user_id',uid).order('uploaded_at', ascending:false),
         client.from('employee_self_service_details').select('*').eq('user_id',uid).maybeSingle(),
+        client.from('company_policies').select('id').eq('is_published', true).eq('is_mandatory', true).then<List<dynamic>>((v) => v).catchError((_) => const []),
+        client.from('company_policy_acknowledgements').select('policy_id').eq('user_id', uid).then<List<dynamic>>((v) => v).catchError((_) => const []),
       ]);
       final employee = results[1] as Map<String, dynamic>?;
+      final mandatoryIds = List<Map<String, dynamic>>.from(results[4] as List)
+          .map((e) => '${e['id'] ?? ''}')
+          .where((id) => id.isNotEmpty)
+          .toSet();
+      final ackedIds = List<Map<String, dynamic>>.from(results[5] as List)
+          .map((e) => '${e['policy_id'] ?? ''}')
+          .toSet();
+      final ackedMandatoryCount = mandatoryIds.where(ackedIds.contains).length;
       final names = await Future.wait([
         _lookupName('branches', employee?['branch_id']),
         _lookupName('departments', employee?['department_id']),
@@ -608,7 +740,27 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
       if (!mounted) return;
       _photoFuture = null;
       _photoFuturePath = null;
-      setState(() { branchName = names[0]; departmentName = names[1]; designationName = names[2]; profile = results[0] as Map<String, dynamic>?; record = results[1] as Map<String, dynamic>?; documents = List<Map<String,dynamic>>.from(results[2] as List); identity = (results[3] as Map<String,dynamic>?) ?? {}; profileSubmitted = identity['profile_submitted_at'] != null; dob = DateTime.tryParse(record?['date_of_birth']?.toString() ?? ''); aadhaar.text = (identity['aadhaar'] ?? '').toString(); pan.text = (identity['pan'] ?? '').toString(); pf.text = (identity['pf_number'] ?? '').toString(); esi.text = (identity['esi_number'] ?? '').toString(); insurance.text = (identity['insurance_number'] ?? '').toString(); loading = false; phone.text = (record?['phone'] ?? '').toString(); address.text = (record?['address'] ?? '').toString(); });
+      setState(() {
+        branchName = names[0];
+        departmentName = names[1];
+        designationName = names[2];
+        profile = results[0] as Map<String, dynamic>?;
+        record = results[1] as Map<String, dynamic>?;
+        documents = List<Map<String,dynamic>>.from(results[2] as List);
+        identity = (results[3] as Map<String,dynamic>?) ?? {};
+        mandatoryPolicyTotal = mandatoryIds.length;
+        mandatoryPolicyAcked = ackedMandatoryCount;
+        profileSubmitted = identity['profile_submitted_at'] != null;
+        dob = DateTime.tryParse(record?['date_of_birth']?.toString() ?? '');
+        aadhaar.text = (identity['aadhaar'] ?? '').toString();
+        pan.text = (identity['pan'] ?? '').toString();
+        pf.text = (identity['pf_number'] ?? '').toString();
+        esi.text = (identity['esi_number'] ?? '').toString();
+        insurance.text = (identity['insurance_number'] ?? '').toString();
+        loading = false;
+        phone.text = (record?['phone'] ?? '').toString();
+        address.text = (record?['address'] ?? '').toString();
+      });
     } catch (e) {
       if (mounted) setState(() { error = 'Profile unavailable: ${smartHrErrorMessage(e)}'; loading = false; });
     }
@@ -620,21 +772,30 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
   }
 
   Widget infoCard(IconData icon, Color accent, String title, Object? value) {
+    final isDark = SmartHrTheme.isDark(context);
     return Container(
       padding: const EdgeInsets.all(15),
-      decoration: BoxDecoration(color: Colors.white,
+      decoration: BoxDecoration(
+        color: SmartHrTheme.surface(context),
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFDCE7F5)),
-        boxShadow: const [BoxShadow(color: Color(0x0B243E70), blurRadius: 14, offset: Offset(0, 4))]),
+        border: Border.all(color: SmartHrTheme.border(context)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.24 : 0.04),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Container(padding: const EdgeInsets.all(9), decoration: BoxDecoration(
-          color: accent.withValues(alpha: .10), borderRadius: BorderRadius.circular(12)),
+          color: accent.withValues(alpha: .12), borderRadius: BorderRadius.circular(12)),
           child: Icon(icon, color: accent, size: 21)),
         const SizedBox(height: 10),
-        Text(title, style: const TextStyle(fontSize: 12, color: Color(0xFF637395))),
+        Text(title, style: TextStyle(fontSize: 12, color: SmartHrTheme.mutedInk(context))),
         const SizedBox(height: 4),
         Text(display(value), maxLines: 2, overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Color(0xFF1D315C))),
+          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: SmartHrTheme.inkColor(context))),
       ]),
     );
   }
@@ -642,15 +803,15 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
   Widget sectionTitle(String title, IconData icon) => Padding(
     padding: const EdgeInsets.fromLTRB(2, 18, 2, 10),
     child: Row(children: [
-      Icon(icon, color: SmartHrTheme.primary, size: 21),
+      Icon(icon, color: SmartHrTheme.isDark(context) ? SmartHrTheme.darkPrimary : SmartHrTheme.primary, size: 21),
       const SizedBox(width: 9),
       Expanded(
         child: Text(
           title,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 17,
             fontWeight: FontWeight.w800,
-            color: Color(0xFF1D315C),
+            color: SmartHrTheme.inkColor(context),
           ),
         ),
       ),
@@ -723,27 +884,17 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
                             ),
                           ],
                         );
-                        final actionButtons = [
-                          OutlinedButton.icon(
-                            onPressed: locked('photo_path') || identitySaving ? null : uploadProfilePhoto,
-                            icon: const Icon(Icons.photo_camera_outlined, size: 18),
-                            label: const Text('Update Photo'),
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: Colors.white,
-                              side: const BorderSide(color: Colors.white70),
-                            ),
+                        final showEditAction = !profileSubmitted;
+                        final editProfileButton = OutlinedButton.icon(
+                          onPressed: () => setState(() => profileTab = 1),
+                          icon: const Icon(Icons.edit_outlined, size: 18),
+                          label: const Text('Edit Profile'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.white,
+                            backgroundColor: Colors.white.withValues(alpha: .14),
+                            side: const BorderSide(color: Colors.white70),
                           ),
-                          if (!profileSubmitted)
-                            OutlinedButton.icon(
-                              onPressed: () => setState(() => profileTab = 1),
-                              icon: const Icon(Icons.edit_outlined, size: 18),
-                              label: const Text('Edit Profile'),
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: Colors.white,
-                                side: const BorderSide(color: Colors.white70),
-                              ),
-                            ),
-                        ];
+                        );
                         if (bounds.maxWidth >= 680) {
                           return Row(
                             crossAxisAlignment: CrossAxisAlignment.center,
@@ -751,10 +902,9 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
                               avatar,
                               const SizedBox(width: 16),
                               Expanded(child: identity),
-                              const SizedBox(width: 12),
-                              for (var i = 0; i < actionButtons.length; i++) ...[
-                                if (i > 0) const SizedBox(width: 10),
-                                actionButtons[i],
+                              if (showEditAction) ...[
+                                const SizedBox(width: 12),
+                                editProfileButton,
                               ],
                             ],
                           );
@@ -770,15 +920,10 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
                                 Expanded(child: identity),
                               ],
                             ),
-                            const SizedBox(height: 14),
-                            SmartHrResponsiveGrid(
-                              mobileColumns: actionButtons.length > 1 ? 2 : 1,
-                              tabletColumns: actionButtons.length > 1 ? 2 : 1,
-                              desktopColumns: actionButtons.length > 1 ? 2 : 1,
-                              spacing: 10,
-                              runSpacing: 8,
-                              children: actionButtons,
-                            ),
+                            if (showEditAction) ...[
+                              const SizedBox(height: 14),
+                              editProfileButton,
+                            ],
                           ],
                         );
                       }),
@@ -810,11 +955,17 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
           _profileTab('Employment', Icons.work_outline, 2),
           _profileTab('Documents', Icons.description_outlined, 3),
           _profileTab('Bank & Statutory', Icons.account_balance_outlined, 4),
-          _profileTab('Security', Icons.lock_outline, 5),
+          _profileTab('Security & Theme', Icons.lock_outline, 5),
         ])),
         const SizedBox(height: 12),
-        if (profileTab == 5) _securityPanel(),
+        if (profileTab == 5) ...[
+          const SmartHrSecurityAppearanceCard(),
+          const SizedBox(height: 12),
+          _securityPanel(),
+        ],
         if (profileTab == 0) ...[
+          _onboardingRingCard(),
+          const SizedBox(height: 12),
           _attendanceOverview(),
           const SizedBox(height: 12),
           LayoutBuilder(builder: (context, constraints) => Wrap(
@@ -899,6 +1050,7 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
             if (profileSubmitted) const Padding(
               padding: EdgeInsets.symmetric(vertical: 8),
               child: Text('Profile submitted and locked. HR/Admin can update your details.')),
+            const SizedBox(height: 12),
             FilledButton.icon(onPressed: canSubmitProfile ? () async {
               if (phone.text.trim().isEmpty || address.text.trim().isEmpty || dob == null) {
                 ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
@@ -966,8 +1118,8 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
         sectionTitle('Identity & benefits', Icons.verified_user_outlined),
         Card(child: Padding(padding: const EdgeInsets.all(18), child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const Text('Enter each detail once. After submission, only authorized HR can correct it.',
-              style: TextStyle(color: Color(0xFF637395))),
+            Text('Enter each detail once. After submission, only authorized HR can correct it.',
+              style: TextStyle(color: SmartHrTheme.mutedInk(context))),
             const SizedBox(height: 16),
             identityInput('Aadhaar number', 'aadhaar', aadhaar, maxLength: 12),
             identityInput('PAN number', 'pan', pan, maxLength: 10),
@@ -995,23 +1147,37 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
         sectionTitle('My private documents', Icons.folder_copy_outlined),
         Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const Text('PDF, JPG or PNG · Up to 5 MB', style: TextStyle(color: Color(0xFF637395))),
+            Text('PDF, JPG or PNG · Up to 5 MB', style: TextStyle(color: SmartHrTheme.mutedInk(context))),
             const SizedBox(height: 12),
             OutlinedButton.icon(onPressed: uploadDocument, icon: const Icon(Icons.upload_file_rounded),
               label: const Text('Upload document')),
-            if (documents.isEmpty) const ListTile(title: Text('No documents uploaded')),
+            const SizedBox(height: 12),
+            if (documents.isEmpty)
+              const SmartHrEmptyCard(
+                icon: Icons.folder_open_outlined,
+                title: 'No documents uploaded yet',
+                subtitle: 'Upload your ID proof, resume, or onboarding certificates (max 5 MB).',
+              ),
             for (final doc in documents) ListTile(
-              leading: const Icon(Icons.description_outlined),
-              title: Text((doc['file_name'] ?? 'Document').toString()),
-              subtitle: Text((doc['uploaded_at'] ?? '').toString()),
+              contentPadding: EdgeInsets.zero,
+              leading: Container(
+                padding: const EdgeInsets.all(9),
+                decoration: BoxDecoration(
+                  color: SmartHrTheme.subtleSurface(context),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(Icons.description_outlined),
+              ),
+              title: Text((doc['file_name'] ?? 'Document').toString(), style: const TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text((doc['uploaded_at'] ?? '').toString().split('T').first),
               trailing: IconButton(icon: const Icon(Icons.open_in_new),
                 onPressed: () => viewDocument(doc['storage_path'].toString())),
             ),
           ]))),
         ],
-        if (profileTab == 4) const Padding(padding: EdgeInsets.all(14), child: Text(
+        if (profileTab == 4) Padding(padding: const EdgeInsets.all(14), child: Text(
           'Bank and statutory details are managed by authorized HR staff.',
-          style: TextStyle(fontSize: 12, color: Color(0xFF637395)))),
+          style: TextStyle(fontSize: 12, color: SmartHrTheme.mutedInk(context)))),
       ]),
   );
 
@@ -1030,38 +1196,63 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
       ])),
     ]);
 
-  Widget _profileTab(String label, IconData icon, int tab) => Padding(
-    padding: const EdgeInsets.only(right: 10),
-    child: ChoiceChip(
-      selected: profileTab == tab,
-      onSelected: (_) => setState(() => profileTab = tab),
-      avatar: Icon(icon, size: 20, color: profileTab == tab ? Colors.white : const Color(0xFF07347E)),
-      label: Text(label),
-      selectedColor: const Color(0xFF0867F5),
-      backgroundColor: Colors.white,
-      labelStyle: TextStyle(color: profileTab == tab ? Colors.white : const Color(0xFF07347E),
-        fontWeight: FontWeight.w700),
-      showCheckmark: false,
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      side: BorderSide.none,
-    ),
-  );
+  Widget _profileTab(String label, IconData icon, int tab) {
+    final isDark = SmartHrTheme.isDark(context);
+    final activeColor = isDark ? SmartHrTheme.darkPrimary : const Color(0xFF0867F5);
+    final idleFg = isDark ? SmartHrTheme.darkInk : const Color(0xFF07347E);
+    return Padding(
+      padding: const EdgeInsets.only(right: 10),
+      child: ChoiceChip(
+        selected: profileTab == tab,
+        onSelected: (_) => setState(() => profileTab = tab),
+        avatar: Icon(icon, size: 19, color: profileTab == tab ? Colors.white : idleFg),
+        label: Text(label),
+        selectedColor: activeColor,
+        backgroundColor: SmartHrTheme.surface(context),
+        labelStyle: TextStyle(
+          color: profileTab == tab ? Colors.white : idleFg,
+          fontWeight: FontWeight.w700,
+        ),
+        showCheckmark: false,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        side: BorderSide(
+          color: profileTab == tab ? activeColor : SmartHrTheme.border(context),
+        ),
+      ),
+    );
+  }
 
-  Widget _summaryCard(String title, IconData icon, List<Widget> rows, double maxWidth) => SizedBox(
-    width: maxWidth >= 1100 ? (maxWidth - 42) / 4 : maxWidth >= 640 ? (maxWidth - 14) / 2 : maxWidth,
-    child: Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20),
-        boxShadow: const [BoxShadow(color: Color(0x16265DA8), blurRadius: 16, offset: Offset(0, 6))]),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [Icon(icon, color: const Color(0xFF0867F5)), const SizedBox(width: 10),
-          Expanded(child: Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800,
-            color: Color(0xFF071B51))))]),
-        const Divider(height: 24),
-        ...rows,
-      ]),
-    ),
-  );
+  Widget _summaryCard(String title, IconData icon, List<Widget> rows, double maxWidth) {
+    final isDark = SmartHrTheme.isDark(context);
+    return SizedBox(
+      width: maxWidth >= 1100 ? (maxWidth - 42) / 4 : maxWidth >= 640 ? (maxWidth - 14) / 2 : maxWidth,
+      child: Container(
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          color: SmartHrTheme.surface(context),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: SmartHrTheme.border(context)),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.05),
+              blurRadius: 16,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(icon, color: isDark ? SmartHrTheme.darkPrimary : const Color(0xFF0867F5)),
+            const SizedBox(width: 10),
+            Expanded(child: Text(title, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800,
+              color: SmartHrTheme.inkColor(context)))),
+          ]),
+          const Divider(height: 24),
+          ...rows,
+        ]),
+      ),
+    );
+  }
 
   String _masked(Object? value, int tail) {
     final v = value?.toString().trim() ?? '';
@@ -1074,26 +1265,80 @@ class _EmployeeProfilePageState extends State<EmployeeProfilePage> {
     padding: const EdgeInsets.symmetric(vertical: 5),
     child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Expanded(flex: 2, child: Text(label,
-        style: const TextStyle(color: Color(0xFF637395), fontSize: 13))),
+        style: TextStyle(color: SmartHrTheme.mutedInk(context), fontSize: 13))),
       Expanded(flex: 3, child: SelectableText(display(value),
-        style: const TextStyle(fontWeight: FontWeight.w600,
-          color: Color(0xFF1D315C), fontSize: 13))),
+        style: TextStyle(fontWeight: FontWeight.w600,
+          color: SmartHrTheme.inkColor(context), fontSize: 13))),
     ]),
   );
 
-  Widget _detailsPanel(String title, IconData icon, List<Widget> rows) => Container(
-    width: double.infinity,
-    padding: const EdgeInsets.all(18),
-    decoration: BoxDecoration(color: Colors.white,
-      borderRadius: BorderRadius.circular(20),
-      boxShadow: const [BoxShadow(color: Color(0x0D243E70), blurRadius: 16)]),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Row(children: [Icon(icon, color: SmartHrTheme.primary),
-        const SizedBox(width: 9), Text(title,
-          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16))]),
-      const Divider(height: 24),
-      ...rows,
-    ]),
-  );
+  Widget _detailsPanel(String title, IconData icon, List<Widget> rows) {
+    final isDark = SmartHrTheme.isDark(context);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: SmartHrTheme.surface(context),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: SmartHrTheme.border(context)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.05),
+            blurRadius: 16,
+          ),
+        ],
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(icon, color: isDark ? SmartHrTheme.darkPrimary : SmartHrTheme.primary),
+          const SizedBox(width: 9),
+          Expanded(child: Text(title,
+            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16, color: SmartHrTheme.inkColor(context)))),
+        ]),
+        const Divider(height: 24),
+        ...rows,
+      ]),
+    );
+  }
 
+}
+
+class _OnboardingRingPainter extends CustomPainter {
+  final double progress;
+  final Color color;
+  final Color trackColor;
+
+  const _OnboardingRingPainter({
+    required this.progress,
+    required this.color,
+    required this.trackColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = (math.min(size.width, size.height) - 5) / 2;
+    final trackPaint = Paint()
+      ..color = trackColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4.8;
+    final arcPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4.8
+      ..strokeCap = StrokeCap.round;
+
+    canvas.drawCircle(center, radius, trackPaint);
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: radius),
+      -math.pi / 2,
+      math.pi * 2 * progress.clamp(0.0, 1.0),
+      false,
+      arcPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _OnboardingRingPainter old) =>
+      old.progress != progress || old.color != color || old.trackColor != trackColor;
 }

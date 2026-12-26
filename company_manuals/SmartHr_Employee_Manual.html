@@ -1,0 +1,674 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SmartHr — Employee User Manual</title>
+  <style>
+    :root {
+      --navy: #071E3E;
+      --blue: #0758B8;
+      --sky: #1594E5;
+      --gold: #C9A86A;
+      --bg: #F3F6FC;
+      --card: #FFFFFF;
+      --ink: #10294B;
+      --muted: #5A6F8A;
+      --border: #DCE6F4;
+      --green: #0F9D68;
+      --green-bg: #ECFDF5;
+      --amber: #B45309;
+      --amber-bg: #FFFBEB;
+      --red: #991B1B;
+      --red-bg: #FEF2F2;
+      --purple: #6D28D9;
+      --purple-bg: #F5F3FF;
+      --blue-bg: #EFF6FF;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-size: 14px;
+      line-height: 1.62;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(7, 30, 62, 0.96);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+      color: #FFFFFF;
+      padding: 10px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .toolbar-title {
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+      color: #DBEAFE;
+    }
+    .toolbar-btn {
+      appearance: none;
+      border: 0;
+      cursor: pointer;
+      border-radius: 10px;
+      padding: 8px 14px;
+      font-size: 12.5px;
+      font-weight: 700;
+      background: linear-gradient(135deg, #1594E5, #0758B8);
+      color: #FFFFFF;
+      box-shadow: 0 3px 10px rgba(7, 88, 184, 0.35);
+    }
+    .toolbar-btn:hover { opacity: 0.94; }
+
+    .container {
+      max-width: 960px;
+      margin: 24px auto 48px;
+      padding: 0 18px;
+    }
+
+    .hero {
+      background: linear-gradient(135deg, #062554 0%, #0752AC 56%, #1291E2 100%);
+      color: #FFFFFF;
+      border-radius: 24px;
+      padding: 36px 38px;
+      box-shadow: 0 16px 40px rgba(7, 30, 62, 0.18);
+      position: relative;
+      overflow: hidden;
+      margin-bottom: 24px;
+      break-inside: avoid;
+    }
+    .hero::after {
+      content: "";
+      position: absolute;
+      width: 260px;
+      height: 260px;
+      border-radius: 999px;
+      background: radial-gradient(circle, rgba(255, 255, 255, 0.14), transparent 70%);
+      top: -70px;
+      right: -50px;
+      pointer-events: none;
+    }
+    .hero-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand {
+      font-size: 32px;
+      font-weight: 900;
+      letter-spacing: -0.5px;
+    }
+    .brand span { color: #7DD3FC; }
+    .role-pill {
+      display: inline-block;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.9px;
+      text-transform: uppercase;
+      background: rgba(255, 255, 255, 0.16);
+      border: 1px solid rgba(255, 255, 255, 0.30);
+      color: #FFFFFF;
+    }
+    .gold-rule {
+      height: 2.5px;
+      width: 100%;
+      background: linear-gradient(90deg, var(--gold), rgba(201, 168, 106, 0.15));
+      margin: 20px 0;
+      border-radius: 4px;
+    }
+    .hero h1 {
+      margin: 0 0 10px;
+      font-size: 27px;
+      line-height: 1.25;
+      font-weight: 800;
+    }
+    .hero p {
+      margin: 0;
+      max-width: 740px;
+      font-size: 14.5px;
+      color: #E0EDFF;
+    }
+
+    .toc-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 22px 24px;
+      margin-bottom: 24px;
+      box-shadow: 0 6px 20px rgba(14, 50, 105, 0.06);
+      break-inside: avoid;
+    }
+    .toc-title {
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--navy);
+      margin: 0 0 14px;
+    }
+    .toc-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .toc-link {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: #F7FAFF;
+      border: 1px solid var(--border);
+      color: var(--ink);
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 12.5px;
+    }
+    .toc-link:hover {
+      border-color: var(--blue);
+      background: var(--blue-bg);
+    }
+    .toc-num {
+      width: 24px;
+      height: 24px;
+      border-radius: 8px;
+      background: var(--blue);
+      color: #FFFFFF;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11.5px;
+      font-weight: 800;
+      flex-shrink: 0;
+    }
+
+    .section {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 24px 26px;
+      margin-bottom: 20px;
+      box-shadow: 0 6px 22px rgba(14, 50, 105, 0.05);
+    }
+    .sec-head {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 14px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+      break-after: avoid;
+    }
+    .sec-badge {
+      width: 36px;
+      height: 36px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #0758B8, #0D3C7C);
+      color: #FFFFFF;
+      font-size: 15px;
+      font-weight: 900;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .sec-head h2 {
+      margin: 0;
+      font-size: 19px;
+      font-weight: 800;
+      color: var(--navy);
+    }
+    .sec-sub {
+      font-size: 12.5px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    h3 {
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--navy);
+      margin: 18px 0 8px;
+      break-after: avoid;
+    }
+    p { margin: 0 0 10px; }
+    ul, ol { margin: 6px 0 12px; padding-left: 20px; }
+    li { margin-bottom: 6px; }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      margin: 12px 0;
+    }
+
+    .mini-card {
+      background: #F8FAFE;
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--blue);
+      border-radius: 14px;
+      padding: 14px 16px;
+      break-inside: avoid;
+    }
+    .mini-card.green { border-left-color: var(--green); background: #F4FBF8; }
+    .mini-card.amber { border-left-color: var(--amber); background: #FFFCF3; }
+    .mini-card.purple { border-left-color: var(--purple); background: #FAF8FF; }
+    .mini-card.red { border-left-color: var(--red); background: #FFF8F8; }
+    .mini-card-title {
+      font-weight: 800;
+      font-size: 13.5px;
+      color: var(--navy);
+      margin-bottom: 6px;
+    }
+
+    .callout {
+      border-radius: 14px;
+      padding: 13px 16px;
+      margin: 12px 0;
+      font-size: 13px;
+      border: 1px solid;
+      break-inside: avoid;
+    }
+    .callout.tip { background: var(--blue-bg); border-color: #BFDBFE; color: #1E3A8A; }
+    .callout.warn { background: var(--amber-bg); border-color: #FDE68A; color: #78350F; }
+    .callout.good { background: var(--green-bg); border-color: #A7F3D0; color: #065F46; }
+    .callout.important { background: var(--red-bg); border-color: #FECACA; color: #7F1D1D; }
+    .callout > strong:first-child { display: block; margin-bottom: 4px; font-size: 13px; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 12px 0;
+      font-size: 13px;
+      break-inside: avoid;
+    }
+    th {
+      background: #0A254B;
+      color: #FFFFFF;
+      text-align: left;
+      padding: 10px 12px;
+      font-weight: 700;
+      font-size: 12.5px;
+    }
+    th:first-child { border-top-left-radius: 10px; }
+    th:last-child { border-top-right-radius: 10px; }
+    td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    tr:nth-child(even) td { background: #F9FBFF; }
+
+    .pill {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 700;
+      background: #E8F1FE;
+      color: #0758B8;
+      margin-right: 4px;
+      margin-bottom: 4px;
+    }
+    .pill.green { background: #DCFCE7; color: #166534; }
+    .pill.amber { background: #FEF3C7; color: #92400E; }
+
+    .step-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      margin-bottom: 10px;
+      break-inside: avoid;
+    }
+    .step-num {
+      width: 26px;
+      height: 26px;
+      border-radius: 999px;
+      background: var(--blue);
+      color: #FFFFFF;
+      font-weight: 800;
+      font-size: 12.5px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      margin-top: 2px;
+    }
+
+    .footer {
+      text-align: center;
+      color: var(--muted);
+      font-size: 12px;
+      margin-top: 26px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+    }
+
+    @media (max-width: 720px) {
+      .toc-grid, .grid-2 { grid-template-columns: 1fr; }
+      .hero { padding: 24px 20px; }
+      .section { padding: 18px 16px; }
+    }
+
+    @media print {
+      @page { size: A4; margin: 11mm 12mm; }
+      body { background: #FFFFFF; font-size: 11.4px; line-height: 1.5; }
+      .no-print { display: none !important; }
+      .container { max-width: 100%; margin: 0; padding: 0; }
+      .hero, .toc-card, .section { box-shadow: none; }
+      .hero { padding: 20px 26px; margin-bottom: 12px; }
+      .toc-card { padding: 13px 18px; margin-bottom: 12px; }
+      .section { padding: 15px 18px; margin-bottom: 11px; }
+      .sec-head { margin-bottom: 10px; padding-bottom: 8px; break-after: avoid; page-break-after: avoid; }
+      #start { break-inside: avoid; page-break-inside: avoid; }
+      .mini-card { padding: 10px 13px; }
+      .callout { padding: 10px 13px; margin: 8px 0; }
+      h3 { margin: 12px 0 6px; }
+      .footer { margin-top: 12px; padding-top: 10px; }
+      .hero, .sec-badge, th, .pill, .step-num, .toc-num, .mini-card, .callout {
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+      a { text-decoration: none; color: inherit; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar no-print">
+    <div class="toolbar-title">SmartHr • Employee Self-Service User Guide</div>
+    <button class="toolbar-btn" onclick="window.print()">Download / Print as PDF</button>
+  </div>
+
+  <div class="container">
+    <!-- Cover Header -->
+    <div class="hero">
+      <div class="hero-top">
+        <div class="brand">Smart<span>Hr</span></div>
+        <div class="role-pill">Employee User Guide</div>
+      </div>
+      <div class="gold-rule"></div>
+      <h1>Your Everyday Guide to SmartHr</h1>
+      <p>
+        Simple, step-by-step instructions to create your account, reset your password, punch in and out with GPS,
+        request attendance corrections, apply for full or half-day leave, log overtime and timesheets, download
+        monthly payslips, acknowledge HR letters, and message HR through Helpdesk.
+      </p>
+    </div>
+
+    <!-- Quick TOC -->
+    <div class="toc-card">
+      <div class="toc-title">What’s Inside</div>
+      <div class="toc-grid">
+        <a class="toc-link" href="#start"><span class="toc-num">1</span>Sign Up, Sign In &amp; Password Reset</a>
+        <a class="toc-link" href="#punch"><span class="toc-num">2</span>Daily Attendance &amp; GPS Punching</a>
+        <a class="toc-link" href="#corrections"><span class="toc-num">3</span>Attendance Correction Requests</a>
+        <a class="toc-link" href="#leave"><span class="toc-num">4</span>Applying Leave, Half-Day &amp; Comp Off</a>
+        <a class="toc-link" href="#ot-time"><span class="toc-num">5</span>Overtime, Timesheets &amp; Holidays</a>
+        <a class="toc-link" href="#payslips"><span class="toc-num">6</span>My Payslips &amp; Salary Emails</a>
+        <a class="toc-link" href="#letters"><span class="toc-num">7</span>My HR Letters &amp; Notifications</a>
+        <a class="toc-link" href="#helpdesk"><span class="toc-num">8</span>Helpdesk &amp; Announcements</a>
+        <a class="toc-link" href="#profile"><span class="toc-num">9</span>My Profile, KYC &amp; Quick Tips</a>
+      </div>
+    </div>
+
+    <!-- Section 1: Account & Password -->
+    <div class="section" id="start">
+      <div class="sec-head">
+        <div class="sec-badge">1</div>
+        <div>
+          <h2>Getting Started: Account Creation, Sign In &amp; Password Reset</h2>
+          <div class="sec-sub">First-time login, administrator approval, and self-service password recovery</div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="mini-card">
+          <div class="mini-card-title">Create a New Account</div>
+          <ol>
+            <li>Open SmartHr and tap <strong>Create account</strong>.</li>
+            <li>Enter your <strong>Full name</strong>, <strong>Work email</strong>, and a password of at least <strong>8 characters</strong>.</li>
+            <li>Verify your email if requested, then wait for your HR/Administrator to approve your account and assign your Employee ID.</li>
+          </ol>
+          <p style="margin-bottom:0"><em>Note:</em> If your email is already registered, SmartHr will ask you to sign in instead of creating a duplicate account.</p>
+        </div>
+        <div class="mini-card amber">
+          <div class="mini-card-title">Forgot Password? (Email Verification Code)</div>
+          <ol>
+            <li>On the Sign In screen, tap <strong>Forgot password?</strong></li>
+            <li>Enter your work email and tap <strong>Send reset code</strong>.</li>
+            <li>Check your inbox or spam folder for the <strong>6–8 digit reset code</strong>.</li>
+            <li>Enter the latest code in the app (do not click old email links), tap <strong>Verify code &amp; reset</strong>, and set your new 8+ character password.</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+
+    <!-- Section 2: GPS Attendance -->
+    <div class="section" id="punch">
+      <div class="sec-head">
+        <div class="sec-badge">2</div>
+        <div>
+          <h2>Daily Attendance: GPS Punch In &amp; Punch Out</h2>
+          <div class="sec-sub">Check your live shift timings on the Dashboard and record verified daily punches</div>
+        </div>
+      </div>
+
+      <div class="step-row"><div class="step-num">1</div><div><strong>Check Today’s Shift on Dashboard:</strong> Your Dashboard Punch Card shows your assigned shift name and timings (including night/overnight or 24-hour duty shifts), plus whether today is a Weekly Off or Holiday.</div></div>
+      <div class="step-row"><div class="step-num">2</div><div><strong>Punch In (Green Button):</strong> Ensure your phone's <strong>Location (GPS)</strong> is turned ON and precise location permission is enabled. Stand inside your assigned branch area and tap <strong>Punch In</strong>.</div></div>
+      <div class="step-row"><div class="step-num">3</div><div><strong>Punch Out:</strong> At the end of your shift, open the Dashboard or <em>My Attendance</em> and tap <strong>Punch Out</strong> so your session closes cleanly with total worked hours recorded.</div></div>
+
+      <div class="callout tip">
+        <strong>GPS Accuracy Check (150m Rule)</strong>
+        For reliable verification, GPS accuracy must be within <strong>150 meters</strong>. If you see a low-accuracy warning indoors, step near a window or open area for a few seconds and tap again.
+      </div>
+
+      <h3>Viewing Your Calendar &amp; Monthly Summary</h3>
+      <p>Open <strong>Attendance Management → My Attendance</strong> to view:</p>
+      <ul>
+        <li>Color-coded calendar for every date (<em>Present</em>, <em>Open</em>, <em>Leave</em>, <em>Holiday</em>, <em>Weekly off</em>, <em>Absent</em>).</li>
+        <li><strong>Monthly Attendance Summary</strong> including Late days, Early Exit days, and Eligible OT indicators, plus a <strong>Export CSV</strong> download for your personal record.</li>
+      </ul>
+    </div>
+
+    <!-- Section 3: Corrections -->
+    <div class="section" id="corrections">
+      <div class="sec-head">
+        <div class="sec-badge">3</div>
+        <div>
+          <h2>Attendance Correction Requests</h2>
+          <div class="sec-sub">Fix a missed punch-in, missed punch-out, or wrong punch time</div>
+        </div>
+      </div>
+      <p>If you forgot to punch in/out or faced a phone/GPS issue during your shift, submit a request under <strong>Attendance Management → Correction Requests</strong>:</p>
+      <ol>
+        <li>Select the <strong>Attendance Date</strong> using the calendar picker.</li>
+        <li>Choose the <strong>Correction Type</strong>:
+          <span class="pill">Missing Punch In</span>
+          <span class="pill">Missing Punch Out</span>
+          <span class="pill">Correct Punch In / Punch Out</span>
+        </li>
+        <li>Select the existing session (if applicable) and pick your actual punch time(s).</li>
+        <li>If your shift finished the following morning (overnight or 24-hour shift), check <strong>Punch out is next day (overnight shift)</strong>.</li>
+        <li>Type a clear <strong>Reason</strong> (minimum <strong>10 characters</strong> required) and tap <strong>Submit request</strong>.</li>
+      </ol>
+      <div class="callout warn">
+        <strong>Correction Rules to Remember</strong>
+        Future dates/times cannot be submitted, corrected shift duration cannot exceed 24 hours, and overlapping sessions are blocked. Duplicate pending requests for the same date/session are not allowed.
+      </div>
+    </div>
+
+    <!-- Section 4: Leave -->
+    <div class="section" id="leave">
+      <div class="sec-head">
+        <div class="sec-badge">4</div>
+        <div>
+          <h2>Applying for Leave (Full Day, Half Day &amp; Comp Off)</h2>
+          <div class="sec-sub">Submit leave applications, check Comp Off balance, and track approvals</div>
+        </div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Leave Option</th>
+            <th>Available Choices</th>
+            <th>How It Works</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Leave Types</strong></td>
+            <td>Casual, Sick, Earned, Unpaid, Comp Off</td>
+            <td>Casual, Sick, Earned, and Comp Off are paid leave types (as configured by HR); Unpaid leave deducts salary when attendance proration applies.</td>
+          </tr>
+          <tr>
+            <td><strong>Full Day (1.0)</strong></td>
+            <td>Single or multi-day date range</td>
+            <td>Select start and end dates from the date picker and provide a reason (minimum <strong>3 characters</strong>).</td>
+          </tr>
+          <tr>
+            <td><strong>Half Day (0.5)</strong></td>
+            <td><strong>First half (0.5)</strong> or <strong>Second half (0.5)</strong></td>
+            <td>Applies to a single date. First half covers late morning start; Second half covers early exit. You can combine two non-overlapping half-days if needed.</td>
+          </tr>
+          <tr>
+            <td><strong>Comp Off</strong></td>
+            <td>Uses earned Comp Off balance</td>
+            <td>Earned when HR approves extra/holiday/off-day Overtime as Comp Off (0.5 or 1.0 day). Your available balance displays right at the top of the Leave screen.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Section 5: OT, Timesheets & Holidays -->
+    <div class="section" id="ot-time">
+      <div class="sec-head">
+        <div class="sec-badge">5</div>
+        <div>
+          <h2>Overtime (OT), Timesheets &amp; Holidays</h2>
+          <div class="sec-sub">Submit extra hours, log daily project work, and view company holidays</div>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="mini-card green">
+          <div class="mini-card-title">Overtime Requests (OT)</div>
+          <p style="margin-bottom:0">Open <strong>OT</strong>, choose the Work Date, enter total Overtime minutes worked beyond your shift, type your reason, and submit. Approved OT is settled by HR either as <strong>Payment</strong> in payroll or as <strong>Comp Off</strong> credit.</p>
+        </div>
+        <div class="mini-card purple">
+          <div class="mini-card-title">Timesheets &amp; Holidays</div>
+          <p><strong>Timesheets:</strong> Log daily project/task name, worked minutes, and work notes to maintain project logs.</p>
+          <p style="margin-bottom:0"><strong>Holidays:</strong> View upcoming company-wide and branch-specific Mandatory &amp; Optional holidays for the year.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Section 6: Payslips -->
+    <div class="section" id="payslips">
+      <div class="sec-head">
+        <div class="sec-badge">6</div>
+        <div>
+          <h2>My Payslips &amp; Salary Credit Emails</h2>
+          <div class="sec-sub">View earnings/deductions breakup, extra payouts, and download official PDF payslips</div>
+        </div>
+      </div>
+      <ul>
+        <li>Open <strong>Payslips</strong> from your Dashboard or menu to select any approved payroll month.</li>
+        <li>Tap any month entry to inspect your complete <strong>Earnings</strong> (Earned Basic, HRA, Allowances, Bonus, Incentive, Arrears, Overtime Pay) and <strong>Deductions</strong> (PF, ESI, Professional Tax, TDS, Salary Advance, Loan Recovery, Other Deductions).</li>
+        <li>Tap the <strong>PDF icon</strong> to preview, download, or share your official Payslip PDF once payroll is approved.</li>
+        <li><strong>Separate Payouts:</strong> Standalone Bonus, Incentive, or Arrears credited outside monthly salary also appear as individual cards with their own downloadable Payment Slip PDF.</li>
+        <li><strong>Email Notification:</strong> Once your administrator confirms bank transfer and sends salary emails, you receive an automatic salary credit summary email (with your verified work email) and attached PDF payslip.</li>
+      </ul>
+    </div>
+
+    <!-- Section 7: HR Letters & Notifications -->
+    <div class="section" id="letters">
+      <div class="sec-head">
+        <div class="sec-badge">7</div>
+        <div>
+          <h2>My HR Letters &amp; Smart Notifications</h2>
+          <div class="sec-sub">Read official HR letters, acknowledge receipt, submit responses, and jump directly from alerts</div>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="mini-card red">
+          <div class="mini-card-title">My HR Letters</div>
+          <ul>
+            <li>Whenever HR issues a letter (Appreciation, Warning, Show Cause, Suspension, or Other), you receive both an in-app alert and an email with the official PDF attached.</li>
+            <li>Open <strong>My HR Letters</strong> to download/view the PDF, tap <strong>Acknowledge</strong> to confirm receipt, or tap <strong>Submit Explanation</strong> (for Show Cause / notices) to send your written response to HR.</li>
+          </ul>
+        </div>
+        <div class="mini-card">
+          <div class="mini-card-title">Alerts &amp; Notification Bell</div>
+          <ul>
+            <li>Tap the top <strong>Notification Bell</strong> to see leave decisions, HR letters, helpdesk replies, missed-punch reminders, payroll alerts, and announcements.</li>
+            <li>Tapping any notification opens the exact matching page (for instance, attendance alerts open your Dashboard punch screen; leave alerts open Leave).</li>
+            <li><strong>New Feature Tag:</strong> Newly updated options show a small dark red <strong>NEW</strong> badge for 24 hours after you first open the update.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- Section 8: Helpdesk & Announcements -->
+    <div class="section" id="helpdesk">
+      <div class="sec-head">
+        <div class="sec-badge">8</div>
+        <div>
+          <h2>Helpdesk Chat &amp; Company Announcements</h2>
+          <div class="sec-sub">Communicate directly with HR and stay updated with company news</div>
+        </div>
+      </div>
+      <ul>
+        <li><strong>Helpdesk Tickets:</strong> Open <strong>Helpdesk</strong> → tap <strong>New ticket</strong>, choose Category (Attendance, Payroll, Leave, HR Query, Technical, Workplace Complaint, Other) and Priority, enter Subject &amp; Message, and send. Chat in real time with HR and attach <strong>PDF, JPG, or PNG</strong> files up to <strong>10 MB</strong>.</li>
+        <li><strong>Live News Ticker &amp; Popups:</strong> Important company announcements &amp; upcoming events scroll across the top News Line on your Dashboard and open as a welcome popup when first published. Tap the ticker anytime to view full details.</li>
+      </ul>
+    </div>
+
+    <!-- Section 9: My Profile -->
+    <div class="section" id="profile">
+      <div class="sec-head">
+        <div class="sec-badge">9</div>
+        <div>
+          <h2>My Profile, One-Time KYC Submission &amp; Security</h2>
+          <div class="sec-sub">Manage personal info, private documents, and account security</div>
+        </div>
+      </div>
+      <p>Open <strong>Profile</strong> (<em>My Profile</em>) to browse six dedicated tabs:</p>
+      <ul>
+        <li><strong>Profile Overview &amp; Employment:</strong> View your Employee ID, Department, Designation, Branch, Joining Date, and monthly attendance counts.</li>
+        <li><strong>Personal Details (One-Time Lock):</strong> Upload your profile photo once (<strong>JPG/PNG</strong>, max <strong>2 MB</strong>) and carefully submit Phone, Address, Date of Birth, Aadhaar (12 digits), PAN, PF/UAN, ESI, or Insurance numbers. Once verified and locked, contact HR if corrections are needed.</li>
+        <li><strong>Documents:</strong> Upload personal employment documents (<strong>PDF, JPG, PNG</strong> up to <strong>5 MB</strong>) and view uploaded files securely.</li>
+        <li><strong>Bank &amp; Statutory:</strong> Bank account and statutory numbers are managed by authorized HR staff.</li>
+        <li><strong>Security:</strong> Change your password anytime using your current password + new 8+ character password, or submit an <strong>Account Deletion &amp; Data Removal</strong> request to HR if exiting the company.</li>
+      </ul>
+
+      <div class="callout good">
+        <strong>Quick Daily Checklist for Employees</strong>
+        <span class="pill green">1. Turn on GPS outdoors (&le; 150m accuracy)</span>
+        <span class="pill green">2. Punch In at shift start &amp; Punch Out at shift end</span>
+        <span class="pill">3. Apply Leave / Correction early with clear reason</span>
+        <span class="pill amber">4. Verify email address to receive Payslips &amp; HR Letters</span>
+      </div>
+    </div>
+
+    <div class="footer">
+      <strong>SmartHr</strong> • Employee Self-Service Handbook &nbsp;|&nbsp; For account help, contact your HR Administrator or open Helpdesk in the app
+    </div>
+  </div>
+</body>
+</html>

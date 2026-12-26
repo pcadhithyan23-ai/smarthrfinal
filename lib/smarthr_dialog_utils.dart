@@ -65,21 +65,25 @@ class SmartHrDialogHeader extends StatelessWidget {
                 children: [
                   Text(
                     title,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w800,
                       letterSpacing: -0.3,
-                      color: Color(0xFF10294B),
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? const Color(0xFFF1F5F9)
+                          : const Color(0xFF10294B),
                     ),
                   ),
                   if (subtitle != null && subtitle!.trim().isNotEmpty) ...[
                     const SizedBox(height: 2),
                     Text(
                       subtitle!,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w500,
-                        color: Color(0xFF64748B),
+                        color: Theme.of(context).brightness == Brightness.dark
+                            ? const Color(0xFF94A3B8)
+                            : const Color(0xFF64748B),
                       ),
                     ),
                   ],
@@ -90,7 +94,12 @@ class SmartHrDialogHeader extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 12),
-        const Divider(height: 1, color: Color(0xFFE7EFFA)),
+        Divider(
+          height: 1,
+          color: Theme.of(context).brightness == Brightness.dark
+              ? const Color(0xFF263859)
+              : const Color(0xFFE7EFFA),
+        ),
       ],
     );
   }
@@ -99,25 +108,35 @@ class SmartHrDialogHeader extends StatelessWidget {
 /// Structured key-value summary panel inside confirmation dialogs.
 class SmartHrDialogInfoCard extends StatelessWidget {
   final List<(String, String)> rows;
-  final Color backgroundColor;
-  final Color borderColor;
+  final Color? backgroundColor;
+  final Color? borderColor;
 
   const SmartHrDialogInfoCard({
     super.key,
     required this.rows,
-    this.backgroundColor = const Color(0xFFF6F9FF),
-    this.borderColor = const Color(0xFFDCE7F5),
+    this.backgroundColor,
+    this.borderColor,
   });
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = backgroundColor ??
+        (isDark ? const Color(0xFF192844) : const Color(0xFFF3F7FF));
+    final border = borderColor ??
+        (isDark ? const Color(0xFF263859) : const Color(0xFFDCE7F5));
+    final labelColor =
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    final valueColor =
+        isDark ? const Color(0xFFF1F5F9) : const Color(0xFF10294B);
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: const Color(0xFFF3F7FF),
+        color: bg,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: borderColor),
+        border: Border.all(color: border),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -127,14 +146,14 @@ class SmartHrDialogInfoCard extends StatelessWidget {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                SizedBox(
-                  width: 112,
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 74, maxWidth: 112),
                   child: Text(
                     rows[i].$1,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w600,
-                      color: Color(0xFF64748B),
+                      color: labelColor,
                     ),
                   ),
                 ),
@@ -142,10 +161,10 @@ class SmartHrDialogInfoCard extends StatelessWidget {
                 Expanded(
                   child: Text(
                     rows[i].$2,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w700,
-                      color: Color(0xFF10294B),
+                      color: valueColor,
                     ),
                   ),
                 ),
@@ -276,7 +295,9 @@ class SmartHrDialogNotice extends StatelessWidget {
                 fontSize: 12.5,
                 height: 1.4,
                 color: accent == const Color(0xFF0756B8)
-                    ? const Color(0xFF1E3A5F)
+                    ? (Theme.of(context).brightness == Brightness.dark
+                        ? const Color(0xFFCBD5E1)
+                        : const Color(0xFF1E3A5F))
                     : accent,
                 fontWeight: FontWeight.w500,
               ),

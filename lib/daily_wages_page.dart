@@ -578,7 +578,7 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
                                     ),
                                   ),
                                   const SizedBox(width: 10),
-                                  const Expanded(
+                                  Expanded(
                                     child: Column(
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
@@ -587,14 +587,14 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
                                           style: TextStyle(
                                             fontSize: 16,
                                             fontWeight: FontWeight.w800,
-                                            color: Color(0xFF10294B),
+                                            color: SmartHrTheme.inkColor(context),
                                           ),
                                         ),
                                         Text(
                                           'Enter 0 to switch employees back to Monthly Fixed salary',
                                           style: TextStyle(
                                             fontSize: 12,
-                                            color: Color(0xFF64748B),
+                                            color: SmartHrTheme.mutedInk(context),
                                           ),
                                         ),
                                       ],
@@ -803,10 +803,10 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
                           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
                           child: Text(
                             'Employees (${filtered.length})',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w800,
-                              color: Color(0xFF10294B),
+                              color: SmartHrTheme.inkColor(context),
                             ),
                           ),
                         ),
@@ -870,10 +870,10 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
                                                     children: [
                                                       Text(
                                                         _employeeName(person),
-                                                        style: const TextStyle(
+                                                        style: TextStyle(
                                                           fontSize: 15,
                                                           fontWeight: FontWeight.w700,
-                                                          color: Color(0xFF10294B),
+                                                          color: SmartHrTheme.inkColor(context),
                                                         ),
                                                       ),
                                                       SmartHrStatusPill(
@@ -882,7 +882,7 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
                                                             : 'Monthly Fixed',
                                                         color: isDw
                                                             ? const Color(0xFF16A34A)
-                                                            : const Color(0xFF64748B),
+                                                            : SmartHrTheme.mutedInk(context),
                                                       ),
                                                       if (edited)
                                                         const SmartHrStatusPill(
@@ -988,10 +988,10 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
                 ),
           bottomNavigationBar: Container(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              border: Border(top: BorderSide(color: Color(0xFFDCE7F5))),
-              boxShadow: [
+            decoration: BoxDecoration(
+              color: SmartHrTheme.surface(context),
+              border: Border(top: BorderSide(color: SmartHrTheme.border(context))),
+              boxShadow: const [
                 BoxShadow(
                   color: Color(0x120E2954),
                   blurRadius: 12,
@@ -1013,9 +1013,9 @@ class _DailyWagesPageState extends State<DailyWagesPage> {
                     children: [
                       Text(
                         'Selected: ${_selectedIds.length}  •  Unsaved edits: $modifiedCount',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontWeight: FontWeight.w700,
-                          color: Color(0xFF10294B),
+                          color: SmartHrTheme.inkColor(context),
                         ),
                       ),
                       Wrap(

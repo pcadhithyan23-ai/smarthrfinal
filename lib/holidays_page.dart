@@ -1,3 +1,4 @@
+import 'corporate_module_ui.dart';
 import 'smarthr_dialog_utils.dart';
 import 'smarthr_keyboard_field.dart';
 import 'smarthr_error_messages.dart';
@@ -232,7 +233,7 @@ class _HolidaysPageState extends State<HolidaysPage> {
               ...branches.map((b) => DropdownMenuItem<String>(value: b['id'].toString(), child: Text(b['name'].toString(), maxLines: 1, overflow: TextOverflow.ellipsis)))],
             onChanged: (v) => updateDialog(() => branchId = v)),
           const SizedBox(height: 6),
-          SwitchListTile(contentPadding: EdgeInsets.zero, secondary: const Icon(Icons.event_note_outlined), title: const Text('Optional holiday'), subtitle: const Text('Employees may choose whether to observe this holiday'), value: optional,
+          SmartHrSwitchTile(leading: const Icon(Icons.event_note_outlined), title: const Text('Optional holiday'), subtitle: const Text('Employees may choose whether to observe this holiday'), value: optional,
             onChanged: (v) => updateDialog(() => optional = v)),
           if (dialogError != null) ...[
             const SizedBox(height: 10),
@@ -248,36 +249,9 @@ class _HolidaysPageState extends State<HolidaysPage> {
       )));
   }
 
-  Widget metric(IconData icon, String number, String label, Color tint) => Expanded(child: Container(
-    decoration: BoxDecoration(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(15),
-      border: Border.all(color: const Color(0xFFDCE7F5)),
-      boxShadow: const [BoxShadow(color: Color(0x0A10294B), blurRadius: 10, offset: Offset(0, 3))],
-    ),
-    child: ClipRRect(
-      borderRadius: BorderRadius.circular(15),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(border: Border(left: BorderSide(color: tint, width: 4))),
-        child: Row(children: [
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(number, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: SmartHrTheme.ink)),
-            const SizedBox(height: 3),
-            Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF60758F))),
-          ])),
-          Container(
-            padding: const EdgeInsets.all(9),
-            decoration: BoxDecoration(color: tint.withValues(alpha: .11), borderRadius: BorderRadius.circular(11)),
-            child: Icon(icon, color: tint, size: 22),
-          ),
-        ]),
-      ),
-    ),
-  ));
-
   static const months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
   Widget employeeView() {
+    final dark = SmartHrTheme.isDark(context);
     final allRecords = filteredHolidays.where((h) => DateTime.tryParse(h['holiday_date'].toString()) != null).toList();
     final today = DateTime.now();
     final start = DateTime(today.year, today.month, today.day);
@@ -335,11 +309,11 @@ class _HolidaysPageState extends State<HolidaysPage> {
                     ? SmartHrTheme.primary.withValues(alpha: 0.12)
                     : null,
                 foregroundColor:
-                    upcomingOnly ? SmartHrTheme.primary : SmartHrTheme.ink,
+                    upcomingOnly ? SmartHrTheme.primary : SmartHrTheme.inkColor(context),
                 side: BorderSide(
                   color: upcomingOnly
                       ? SmartHrTheme.primary
-                      : const Color(0xFFD6E3F5),
+                      : SmartHrTheme.border(context),
                 ),
               ),
               icon: Icon(
@@ -348,20 +322,22 @@ class _HolidaysPageState extends State<HolidaysPage> {
                     : Icons.upcoming_outlined,
                 size: 18,
               ),
-              label: const Text('Upcoming only'),
+              label: const Text('Upcoming only', maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
           ],
         ),
         const SizedBox(height: 12), Text('${records.length} holidays', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-        if (records.isEmpty) const Padding(padding: EdgeInsets.all(20), child: Text('No holidays for this period.')),
+        if (records.isEmpty) const Padding(padding: EdgeInsets.only(top: 12), child: SmartHrEmptyCard(icon: Icons.event_busy_outlined, title: 'No holidays for this period', subtitle: 'Try switching the year, month, or Upcoming only filter.')),
         for (var i = 0; i < records.length; i++) ...[
           Builder(builder: (_) {
             final curDate = DateTime.tryParse(records[i]['holiday_date'].toString()) ?? start;
             final prevDate = i == 0 ? null : DateTime.tryParse(records[i-1]['holiday_date'].toString());
+            final badgeBg = SmartHrTheme.primary.withValues(alpha: dark ? .20 : .10);
+            final badgeFg = dark ? const Color(0xFF60A5FA) : const Color(0xFF095CB9);
             return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               if (i == 0 || prevDate == null || curDate.month != prevDate.month)
                 Padding(padding: const EdgeInsets.only(top: 18, bottom: 8), child: Text(months[curDate.month - 1], style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
-              Card(child: ListTile(contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6), leading: Container(width: 48, height: 52, decoration: BoxDecoration(color: const Color(0xFFE8F1FF), borderRadius: BorderRadius.circular(12)), alignment: Alignment.center, child: Text('${curDate.day}', style: const TextStyle(fontSize: 22, color: Color(0xFF095CB9), fontWeight: FontWeight.bold))), title: Text(records[i]['title'].toString(), style: const TextStyle(fontWeight: FontWeight.w700)), subtitle: Text('${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][curDate.weekday - 1]} • ${branchName(records[i])}'), trailing: SmartHrStatusPill(records[i]['is_optional'] == true ? 'Optional' : curDate.isBefore(start) ? 'Past' : 'Upcoming', color: records[i]['is_optional'] == true ? const Color(0xFF7C3AED) : curDate.isBefore(start) ? const Color(0xFF64748B) : const Color(0xFF0284C7)))),
+              Card(child: ListTile(contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6), leading: Container(width: 48, height: 52, decoration: BoxDecoration(color: badgeBg, borderRadius: BorderRadius.circular(12)), alignment: Alignment.center, child: Text('${curDate.day}', style: TextStyle(fontSize: 22, color: badgeFg, fontWeight: FontWeight.bold))), title: Text(records[i]['title'].toString(), style: const TextStyle(fontWeight: FontWeight.w700)), subtitle: Text('${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][curDate.weekday - 1]} • ${branchName(records[i])}', style: TextStyle(color: SmartHrTheme.mutedInk(context))), trailing: SmartHrStatusPill(records[i]['is_optional'] == true ? 'Optional' : curDate.isBefore(start) ? 'Past' : 'Upcoming', color: records[i]['is_optional'] == true ? const Color(0xFF7C3AED) : curDate.isBefore(start) ? const Color(0xFF64748B) : const Color(0xFF0284C7)))),
             ]);
           }),
         ],
@@ -372,6 +348,7 @@ class _HolidaysPageState extends State<HolidaysPage> {
   @override
   Widget build(BuildContext context) {
     if (!widget.canManage) return employeeView();
+    final dark = SmartHrTheme.isDark(context);
     final records = filteredHolidays;
     final maxPage = records.isEmpty ? 0 : (records.length - 1) ~/ pageSize;
     final currentPage = page > maxPage ? maxPage : page;
@@ -398,16 +375,12 @@ class _HolidaysPageState extends State<HolidaysPage> {
               ),
             ),
           ),
-        LayoutBuilder(builder: (context, constraints) {
-          final cards = [
-            metric(Icons.event_available_outlined, '$holidaysCount', 'Holidays', Colors.green),
-            metric(Icons.event_note_outlined, '$optionalCount', 'Optional', Colors.deepPurple),
-            metric(Icons.calendar_today_outlined, '${records.where((h) => h['holiday_date'].toString().compareTo(iso(DateTime.now())) >= 0).length}', 'Upcoming', Colors.blue),
-            metric(Icons.date_range_outlined, '$viewingYear', 'Year', Colors.orange),
-          ];
-          if (constraints.maxWidth < 700) return Column(children: [Row(children: cards.sublist(0, 2)), const SizedBox(height: 10), Row(children: cards.sublist(2))]);
-          return Row(children: [for (var i = 0; i < cards.length; i++) ...[if (i > 0) const SizedBox(width: 10), cards[i]]]);
-        }),
+        CorporateMetricStrip(items: [
+          CorporateMetricItem('Holidays', '$holidaysCount', Icons.event_available_outlined, const Color(0xFF059669)),
+          CorporateMetricItem('Optional', '$optionalCount', Icons.event_note_outlined, const Color(0xFF7C3AED)),
+          CorporateMetricItem('Upcoming', '${records.where((h) => h['holiday_date'].toString().compareTo(iso(DateTime.now())) >= 0).length}', Icons.calendar_today_outlined, const Color(0xFF0756B8)),
+          CorporateMetricItem('Year', '$viewingYear', Icons.date_range_outlined, const Color(0xFFD97706)),
+        ]),
         const SizedBox(height: 18),
         Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(children: [
           SmartHrResponsiveGrid(
@@ -493,49 +466,118 @@ class _HolidaysPageState extends State<HolidaysPage> {
           if (error != null) Column(children: [Text('Unable to load holidays', style: TextStyle(color: Theme.of(context).colorScheme.error)),
             SelectableText(error!), TextButton(onPressed: refresh, child: const Text('Retry'))]),
           if (!loading && error == null) ...[
-            Container(
-              clipBehavior: Clip.antiAlias,
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: const Color(0xFFDCE7F5)),
-              ),
-              child: LayoutBuilder(builder: (context, tableBounds) => SingleChildScrollView(scrollDirection: Axis.horizontal, child: ConstrainedBox(constraints: BoxConstraints(minWidth: tableBounds.maxWidth), child: DataTable(
-                headingRowHeight: 44, dataRowMinHeight: 44, dataRowMaxHeight: 52, columnSpacing: 18,
-                headingRowColor: WidgetStateProperty.all(const Color(0xFFDCEAFF)),
-                columns: const [DataColumn(label: Text('#')), DataColumn(label: Text('Date')),
-                  DataColumn(label: Text('Day')), DataColumn(label: Text('Holiday Name')),
-                  DataColumn(label: Text('Type')), DataColumn(label: Text('Branch')),
-                  DataColumn(label: Text('Action'))],
-                rows: visible.asMap().entries.map((entry) {
-                  final h = entry.value;
-                  final parsedDate = DateTime.tryParse(h['holiday_date'].toString());
-                  const days = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
-                  final system = h['id'].toString().startsWith('national-');
-                  return DataRow(color: smartHrZebraRowColor(entry.key), cells: [
-                    DataCell(Text('${currentPage * pageSize + entry.key + 1}')),
-                    DataCell(Text(parsedDate == null ? '${h['holiday_date'] ?? '—'}' : '${parsedDate.day.toString().padLeft(2, '0')}/${parsedDate.month.toString().padLeft(2, '0')}/${parsedDate.year}')),
-                    DataCell(Text(parsedDate == null ? '—' : days[parsedDate.weekday - 1])),
-                    DataCell(SizedBox(width: 190, child: Text(h['title'].toString(), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)))),
-                    DataCell(SmartHrStatusPill(
-                      h['is_optional'] == true ? 'Optional' : 'Holiday',
-                      color: h['is_optional'] == true ? const Color(0xFF7C3AED) : const Color(0xFF16A34A),
-                    )),
-                    DataCell(SizedBox(width: 135, child: Text(branchName(h), maxLines: 2, overflow: TextOverflow.ellipsis))),
-                    DataCell(widget.canManage && !system
-                      ? IconButton(onPressed: () => remove(h['id'].toString()),
-                          icon: const Icon(Icons.delete_outline, color: Colors.red), tooltip: 'Delete')
-                      : const Icon(Icons.lock_outline, size: 17, color: Colors.grey)),
-                  ]);
-                }).toList(),
-              )))),
-            ),
-            if (records.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('No holidays found for these filters.')),
+            LayoutBuilder(builder: (context, layout) {
+              const days = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+              if (records.isEmpty) {
+                return const SmartHrEmptyCard(
+                  icon: Icons.calendar_today_outlined,
+                  title: 'No holidays found',
+                  subtitle: 'Adjust the year, branch, or holiday type filter above.',
+                );
+              }
+              if (layout.maxWidth < 700) {
+                return Column(
+                  children: [
+                    for (final h in visible) ...[
+                      Builder(builder: (context) {
+                        final parsedDate = DateTime.tryParse(h['holiday_date'].toString());
+                        final system = h['id'].toString().startsWith('national-');
+                        final optional = h['is_optional'] == true;
+                        final badgeColor = optional ? const Color(0xFF7C3AED) : const Color(0xFF059669);
+                        return Card(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          child: ListTile(
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                            leading: Container(
+                              width: 46,
+                              height: 48,
+                              decoration: BoxDecoration(
+                                color: SmartHrTheme.primary.withValues(alpha: dark ? .20 : .10),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(
+                                parsedDate == null ? '--' : '${parsedDate.day}',
+                                style: TextStyle(
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.w800,
+                                  color: dark ? const Color(0xFF60A5FA) : const Color(0xFF095CB9),
+                                ),
+                              ),
+                            ),
+                            title: Text(h['title'].toString(), style: const TextStyle(fontWeight: FontWeight.w700)),
+                            subtitle: Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    '${parsedDate == null ? h['holiday_date'] : '${parsedDate.day.toString().padLeft(2, '0')}/${parsedDate.month.toString().padLeft(2, '0')}/${parsedDate.year}'} • ${parsedDate == null ? '—' : days[parsedDate.weekday - 1]} • ${branchName(h)}',
+                                    style: TextStyle(fontSize: 12, color: SmartHrTheme.mutedInk(context)),
+                                  ),
+                                  SmartHrStatusPill(optional ? 'Optional' : 'Holiday', color: badgeColor),
+                                ],
+                              ),
+                            ),
+                            trailing: widget.canManage && !system
+                                ? IconButton(
+                                    onPressed: () => remove(h['id'].toString()),
+                                    icon: Icon(Icons.delete_outline, color: Theme.of(context).colorScheme.error),
+                                    tooltip: 'Delete',
+                                  )
+                                : Icon(Icons.lock_outline, size: 17, color: SmartHrTheme.mutedInk(context)),
+                          ),
+                        );
+                      }),
+                    ],
+                  ],
+                );
+              }
+              return Container(
+                clipBehavior: Clip.antiAlias,
+                decoration: BoxDecoration(
+                  color: SmartHrTheme.surface(context),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: SmartHrTheme.border(context)),
+                ),
+                child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: ConstrainedBox(constraints: BoxConstraints(minWidth: layout.maxWidth), child: DataTable(
+                  headingRowHeight: 44, dataRowMinHeight: 44, dataRowMaxHeight: 52, columnSpacing: 18,
+                  headingRowColor: WidgetStateProperty.all(SmartHrTheme.subtleSurface(context)),
+                  columns: const [DataColumn(label: Text('#')), DataColumn(label: Text('Date')),
+                    DataColumn(label: Text('Day')), DataColumn(label: Text('Holiday Name')),
+                    DataColumn(label: Text('Type')), DataColumn(label: Text('Branch')),
+                    DataColumn(label: Text('Action'))],
+                  rows: visible.asMap().entries.map((entry) {
+                    final h = entry.value;
+                    final parsedDate = DateTime.tryParse(h['holiday_date'].toString());
+                    final system = h['id'].toString().startsWith('national-');
+                    return DataRow(color: smartHrZebraRowColor(entry.key), cells: [
+                      DataCell(Text('${currentPage * pageSize + entry.key + 1}')),
+                      DataCell(Text(parsedDate == null ? '${h['holiday_date'] ?? '—'}' : '${parsedDate.day.toString().padLeft(2, '0')}/${parsedDate.month.toString().padLeft(2, '0')}/${parsedDate.year}')),
+                      DataCell(Text(parsedDate == null ? '—' : days[parsedDate.weekday - 1])),
+                      DataCell(SizedBox(width: 190, child: Text(h['title'].toString(), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)))),
+                      DataCell(SmartHrStatusPill(
+                        h['is_optional'] == true ? 'Optional' : 'Holiday',
+                        color: h['is_optional'] == true ? const Color(0xFF7C3AED) : const Color(0xFF16A34A),
+                      )),
+                      DataCell(SizedBox(width: 135, child: Text(branchName(h), maxLines: 2, overflow: TextOverflow.ellipsis))),
+                      DataCell(widget.canManage && !system
+                        ? IconButton(onPressed: () => remove(h['id'].toString()),
+                            icon: Icon(Icons.delete_outline, color: Theme.of(context).colorScheme.error), tooltip: 'Delete')
+                        : Icon(Icons.lock_outline, size: 17, color: SmartHrTheme.mutedInk(context))),
+                    ]);
+                  }).toList(),
+                ))),
+              );
+            }),
             const SizedBox(height: 12),
             Row(children: [Expanded(child: Text(records.isEmpty ? '0 records' :
-              'Showing ${currentPage * pageSize + 1}–${currentPage * pageSize + visible.length} of ${records.length} records')),
+              'Showing ${currentPage * pageSize + 1}–${currentPage * pageSize + visible.length} of ${records.length} records',
+              style: TextStyle(fontSize: 12.5, color: SmartHrTheme.mutedInk(context)))),
               IconButton(onPressed: currentPage == 0 ? null : () => setState(() => page = currentPage - 1), icon: const Icon(Icons.chevron_left)),
-              Text('${currentPage + 1} / ${maxPage + 1}'),
+              Text('${currentPage + 1} / ${maxPage + 1}', style: const TextStyle(fontWeight: FontWeight.w600)),
               IconButton(onPressed: currentPage >= maxPage ? null : () => setState(() => page = currentPage + 1), icon: const Icon(Icons.chevron_right)),
             ]),
           ],

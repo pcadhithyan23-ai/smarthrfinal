@@ -1,9 +1,11 @@
 import 'bulk_shift_assignment_page.dart';
+import 'corporate_module_ui.dart';
 import 'smarthr_dialog_utils.dart';
 import 'smarthr_keyboard_field.dart';
 import 'smarthr_error_messages.dart';
 import 'smarthr_shift_resolver.dart';
 import 'smarthr_theme.dart';
+import 'shifts_roster_swap_widgets.dart';
 
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -11,10 +13,12 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 class ShiftsPage extends StatefulWidget {
   final bool canManage;
   final bool openBulkOnStart;
+  final int initialSection;
   const ShiftsPage({
     super.key,
     required this.canManage,
     this.openBulkOnStart = false,
+    this.initialSection = 0,
   });
 
   @override
@@ -48,6 +52,7 @@ class _ShiftsPageState extends State<ShiftsPage> {
   @override
   void initState() {
     super.initState();
+    _activeSection = widget.initialSection.clamp(0, 2);
     refresh().then((_) {
       if (mounted &&
           widget.openBulkOnStart &&
@@ -159,6 +164,8 @@ class _ShiftsPageState extends State<ShiftsPage> {
       SnackBar(content: Text(text)),
     );
   }
+
+  int _activeSection = 0;
 
   TimeOfDay _parseShiftTime(dynamic raw) {
     final parts = (raw?.toString() ?? '').split(':');
@@ -510,6 +517,9 @@ class _ShiftsPageState extends State<ShiftsPage> {
           initialBranches: branchLabels,
           initialDepartments: departmentLabels,
           initialDate: workDate,
+          onOpenRoster: () {
+            if (mounted) setState(() => _activeSection = 1);
+          },
         ),
       ),
     );
@@ -601,58 +611,73 @@ class _ShiftsPageState extends State<ShiftsPage> {
                 children: [
                   SmartHrReveal(delayMs: 70, child: const SmartHrSectionHeader(title: 'Shifts & Scheduling', subtitle: 'Manage work hours, assignments and shift templates', icon: Icons.schedule_outlined)),
                   const SizedBox(height: 12),
-                  LayoutBuilder(builder: (context, constraints) {
-                    final cols = constraints.maxWidth >= 850 ? 3 :
-                        constraints.maxWidth >= 500 ? 2 : 1;
-                    final metrics = [
-                      ('Shift templates', templates.length, Icons.schedule_rounded,
-                        const Color(0xFF0756B8)),
-                      ('Dated assignments', assignments.length, Icons.event_available_rounded,
-                        const Color(0xFF008F88)),
-                      ('Default shifts', defaults.length, Icons.repeat_rounded,
-                        const Color(0xFF8741CF)),
-                    ];
-                    final width = (constraints.maxWidth - 12 * (cols - 1)) / cols;
-                    return Wrap(
-                      spacing: 12,
-                      runSpacing: 12,
-                      children: [
-                        for (final metric in metrics)
-                          SizedBox(
-                            width: width,
-                            child: Card(
-                            color: Colors.white,
-                            child: Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: Row(children: [
-                                CircleAvatar(
-                                  backgroundColor: metric.$4.withValues(alpha: .12),
-                                  child: Icon(metric.$3, color: metric.$4)),
-                                const SizedBox(width: 12),
-                                Expanded(child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Text('${metric.$2}', style: TextStyle(
-                                      fontSize: 22, fontWeight: FontWeight.w800,
-                                      color: metric.$4)),
-                                    Text(metric.$1, style: const TextStyle(fontSize: 12)),
-                                  ],
-                                )),
-                              ]),
-                            ),
-                          ),
-                          ),
-                      ],
-                    );
-                  }),
+                  CorporateMetricStrip(items: [
+                    CorporateMetricItem(
+                      'Shift templates',
+                      '${templates.length}',
+                      Icons.schedule_rounded,
+                      const Color(0xFF0756B8),
+                    ),
+                    CorporateMetricItem(
+                      'Dated assignments',
+                      '${assignments.length}',
+                      Icons.event_available_rounded,
+                      const Color(0xFF008F88),
+                    ),
+                    CorporateMetricItem(
+                      'Default shifts',
+                      '${defaults.length}',
+                      Icons.repeat_rounded,
+                      const Color(0xFF8741CF),
+                    ),
+                  ]),
                   const SizedBox(height: 12),
                   if (error != null)
                     Text(
                       error!,
                       style: const TextStyle(color: Colors.red),
                     ),
+                  SmartHrSingleRowSegmentBar<int>(
+                    selected: _activeSection,
+                    options: const [
+                      SmartHrSegmentOption(
+                        value: 0,
+                        label: 'Templates & Assign',
+                        icon: Icons.schedule_outlined,
+                      ),
+                      SmartHrSegmentOption(
+                        value: 1,
+                        label: 'Monthly Roster',
+                        icon: Icons.grid_view_rounded,
+                      ),
+                      SmartHrSegmentOption(
+                        value: 2,
+                        label: 'Shift Swaps',
+                        icon: Icons.swap_horiz_rounded,
+                      ),
+                    ],
+                    onSelected: (v) => setState(() => _activeSection = v),
+                  ),
+                  const SizedBox(height: 12),
+                  if (_activeSection == 1)
+                    ShiftRosterMatrixSection(
+                      api: api,
+                      employees: employees,
+                      templates: templates,
+                      assignments: assignments,
+                      defaults: defaults,
+                      branches: branchLabels,
+                      departments: departmentLabels,
+                      canManage: widget.canManage,
+                      onChanged: refresh,
+                    ),
+                  if (_activeSection == 2)
+                    ShiftSwapSection(
+                      api: api,
+                      employees: employees,
+                      canManage: widget.canManage,
+                    ),
+                  if (_activeSection == 0) ...[
 
                   if (widget.canManage) ...[
                     Card(
@@ -661,10 +686,24 @@ class _ShiftsPageState extends State<ShiftsPage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Text(
-                              'Create Shift Template',
-                              style: Theme.of(context)
-                                  .textTheme.titleLarge,
+                            Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(
+                                    color: SmartHrTheme.primary.withValues(alpha: .10),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: const Icon(Icons.add_alarm_rounded, color: SmartHrTheme.primary, size: 20),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    'Create Shift Template',
+                                    style: Theme.of(context).textTheme.titleLarge,
+                                  ),
+                                ),
+                              ],
                             ),
                             const SizedBox(height: 12),
                             SmartHrKeyboardField(
@@ -685,25 +724,25 @@ class _ShiftsPageState extends State<ShiftsPage> {
                                 OutlinedButton.icon(
                                   onPressed: () => chooseTime(true),
                                   icon: const Icon(Icons.login_rounded, size: 17),
-                                  label: Text('Start ${start.format(context)}'),
+                                  label: Text('Start ${start.format(context)}', maxLines: 1, overflow: TextOverflow.ellipsis),
                                 ),
                                 OutlinedButton.icon(
                                   onPressed: () => chooseTime(false),
                                   icon: const Icon(Icons.logout_rounded, size: 17),
-                                  label: Text('End ${end.format(context)}'),
+                                  label: Text('End ${end.format(context)}', maxLines: 1, overflow: TextOverflow.ellipsis),
                                 ),
                                 OutlinedButton.icon(
                                   onPressed: () => setState(() => end = start),
                                   icon: const Icon(Icons.schedule_rounded, size: 17),
-                                  label: const Text('24-Hour Shift (End = Start)'),
+                                  label: const Text('24-Hour Shift (End = Start)', maxLines: 1, overflow: TextOverflow.ellipsis),
                                 ),
                               ],
                             ),
-                            const Padding(
-                              padding: EdgeInsets.only(top: 4, bottom: 8),
+                            Padding(
+                              padding: const EdgeInsets.only(top: 6, bottom: 10),
                               child: Text(
                                 'Tip: For a 24-hour duty shift, set Start and End to the same time (e.g. 9:00 AM — 9:00 AM).',
-                                style: TextStyle(fontSize: 12, color: Color(0xFF536684)),
+                                style: TextStyle(fontSize: 12, color: SmartHrTheme.mutedInk(context)),
                               ),
                             ),
                             Align(alignment: Alignment.centerRight, child: FilledButton.icon(
@@ -717,10 +756,17 @@ class _ShiftsPageState extends State<ShiftsPage> {
                     ),
                   ],
 
-                  const SizedBox(height: 12),
-                  Text(
-                    'Shift Templates',
-                    style: Theme.of(context).textTheme.titleLarge,
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Shift Templates',
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                      ),
+                      SmartHrStatusPill('${templates.length}', color: SmartHrTheme.primary),
+                    ],
                   ),
                   const SizedBox(height: 10),
                   SmartHrKeyboardField(
@@ -739,17 +785,30 @@ class _ShiftsPageState extends State<ShiftsPage> {
                   const SizedBox(height: 8),
                   if (!templates.any((t) => (t['name']?.toString() ?? '')
                       .toLowerCase().contains(templateSearch.text.trim().toLowerCase())))
-                    const Padding(
-                      padding: EdgeInsets.all(12),
-                      child: Text('No matching shift templates.'),
+                    const SmartHrEmptyCard(
+                      icon: Icons.schedule_outlined,
+                      title: 'No matching shift templates',
+                      subtitle: 'Try another search term or create a new shift template.',
                     ),
                   ...templates.where((t) => (t['name']?.toString() ?? '')
                       .toLowerCase().contains(templateSearch.text.trim().toLowerCase())).map(
                     (t) => Card(
                       child: ListTile(
-                        title: Text('${t['name']}'),
+                        leading: Container(
+                          padding: const EdgeInsets.all(9),
+                          decoration: BoxDecoration(
+                            color: SmartHrTheme.primary.withValues(alpha: .10),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Icon(Icons.access_time_rounded, color: SmartHrTheme.primary, size: 20),
+                        ),
+                        title: Text(
+                          '${t['name']}',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
                         subtitle: Text(
                           '${t['start_time']} — ${t['end_time']}${smarthrShiftBadge(t['start_time'], t['end_time'])}  •  Grace: ${t['grace_minutes'] ?? '—'} min',
+                          style: TextStyle(color: SmartHrTheme.mutedInk(context)),
                         ),
                         trailing: widget.canManage
                             ? Row(
@@ -762,10 +821,10 @@ class _ShiftsPageState extends State<ShiftsPage> {
                                   ),
                                   IconButton(
                                     tooltip: 'Delete shift template',
-                                    icon: const Icon(
+                                    icon: Icon(
                                       Icons.delete_outline,
                                       size: 20,
-                                      color: Colors.redAccent,
+                                      color: Theme.of(context).colorScheme.error,
                                     ),
                                     onPressed: busy ? null : () => deleteShift(t),
                                   ),
@@ -784,14 +843,48 @@ class _ShiftsPageState extends State<ShiftsPage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Text('Shift Assignment',style:Theme.of(context).textTheme.titleLarge),
+                            Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF008F88).withValues(alpha: .10),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: const Icon(Icons.groups_2_outlined, color: Color(0xFF008F88), size: 20),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    'Shift Assignment',
+                                    style: Theme.of(context).textTheme.titleLarge,
+                                  ),
+                                ),
+                              ],
+                            ),
                             const SizedBox(height: 8),
-                            const Text('Assign one employee or multiple employees from the same screen. Each employee can have a different shift.'),
+                            Text(
+                              'Assign one employee or multiple employees from the same screen. Each employee can have a different shift.',
+                              style: TextStyle(color: SmartHrTheme.mutedInk(context), height: 1.4),
+                            ),
                             const SizedBox(height: 14),
-                            FilledButton.icon(
-                              onPressed: busy ? null : bulkAssignShifts,
-                              icon: const Icon(Icons.groups_2),
-                              label: const Text('Bulk Shift Assignment'),
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 10,
+                              children: [
+                                FilledButton.icon(
+                                  onPressed: busy ? null : bulkAssignShifts,
+                                  icon: const Icon(Icons.groups_2),
+                                  label: const Text('Bulk Shift Assignment'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: busy
+                                      ? null
+                                      : () => setState(() => _activeSection = 1),
+                                  icon: const Icon(Icons.grid_view_rounded),
+                                  label: const Text('Monthly Roster'),
+                                ),
+                              ],
                             ),
                           ],
                         ),
@@ -800,44 +893,94 @@ class _ShiftsPageState extends State<ShiftsPage> {
                   ],
 
                   const SizedBox(height: 18),
-                  Text(
-                    'Assigned Shifts',
-                    style: Theme.of(context).textTheme.titleLarge,
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Assigned Shifts',
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                      ),
+                      SmartHrStatusPill(
+                        '${currentDefaults.length + upcomingAssignments.length}',
+                        color: const Color(0xFF008F88),
+                      ),
+                    ],
                   ),
-                  const Padding(padding: EdgeInsets.only(top: 4, bottom: 8), child: Text('Current shifts only. Older dated assignments are kept under Previous shift history.', style: TextStyle(fontSize: 12, color: Color(0xFF64748B)))),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4, bottom: 10),
+                    child: Text(
+                      'Current shifts only. Older dated assignments are kept under Previous shift history.',
+                      style: TextStyle(fontSize: 12.5, color: SmartHrTheme.mutedInk(context)),
+                    ),
+                  ),
                   for (final item in currentDefaults) Card(child: ListTile(
-                    leading: const Icon(Icons.repeat),
-                    title: Text('${employeeName(item['employee_id'])}: ${shiftName(item['shift_id'])}'),
-                    subtitle: Text('Recurring from ${item['effective_from']} until changed'),
+                    leading: Container(
+                      padding: const EdgeInsets.all(9),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF8741CF).withValues(alpha: .10),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(Icons.repeat, color: Color(0xFF8741CF), size: 20),
+                    ),
+                    title: Text(
+                      '${employeeName(item['employee_id'])}: ${shiftName(item['shift_id'])}',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: Text(
+                      'Recurring from ${item['effective_from']} until changed',
+                      style: TextStyle(color: SmartHrTheme.mutedInk(context)),
+                    ),
                   )),
                   if (assignments.isEmpty && defaults.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.all(16),
-                      child: Text('No shifts assigned yet'),
+                    const SmartHrEmptyCard(
+                      icon: Icons.event_busy_outlined,
+                      title: 'No shifts assigned yet',
+                      subtitle: 'Use Bulk Shift Assignment above to schedule shifts.',
                     ),
                   ...upcomingAssignments.map(
                     (a) => Card(
                       child: ListTile(
-                        leading: const Icon(Icons.event_available),
+                        leading: Container(
+                          padding: const EdgeInsets.all(9),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF008F88).withValues(alpha: .10),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Icon(Icons.event_available, color: Color(0xFF008F88), size: 20),
+                        ),
                         title: Text(
                           employeeName(a['employee_id']),
+                          style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                         subtitle: Text(
                           '${shiftName(a['shift_id'])}\n'
                           'Date: ${a['work_date']}',
+                          style: TextStyle(color: SmartHrTheme.mutedInk(context), height: 1.35),
                         ),
                         isThreeLine: true,
                       ),
                     ),
                   ),
                   if (pastAssignments.isNotEmpty)
-                    ExpansionTile(
-                      title: Text('Previous shift history (${pastAssignments.length})'),
-                      children: [
-                        for (final a in pastAssignments.take(300))
-                          ListTile(dense: true, title: Text('${employeeName(a['employee_id'])}: ${shiftName(a['shift_id'])}'), subtitle: Text('Date: ${a['work_date']}')),
-                      ],
+                    Card(
+                      clipBehavior: Clip.antiAlias,
+                      child: ExpansionTile(
+                        title: Text(
+                          'Previous shift history (${pastAssignments.length})',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        children: [
+                          for (final a in pastAssignments.take(300))
+                            ListTile(
+                              dense: true,
+                              title: Text('${employeeName(a['employee_id'])}: ${shiftName(a['shift_id'])}'),
+                              subtitle: Text('Date: ${a['work_date']}', style: TextStyle(color: SmartHrTheme.mutedInk(context))),
+                            ),
+                        ],
+                      ),
                     ),
+                  ],
                 ],
               ),
       );

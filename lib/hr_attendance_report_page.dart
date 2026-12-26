@@ -5,6 +5,7 @@ import 'employee_code_lookup.dart';
 import 'smarthr_keyboard_field.dart';
 import 'smarthr_error_messages.dart';
 import 'smarthr_theme.dart';
+import 'smarthr_charts.dart';
 import 'smarthr_pdf_style.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -48,6 +49,73 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
   void dispose() {
     searchController.dispose();
     super.dispose();
+  }
+
+  Widget _buildAnalyticsSummaryCard() {
+    if (selectedReportDate != null) {
+      var present = 0;
+      var absent = 0;
+      var onLeave = 0;
+      var offHoliday = 0;
+      var other = 0;
+      for (final r in visible) {
+        final st = attendanceStatus(r, selectedReportDate!);
+        if (st == 'Present') {
+          present++;
+        } else if (st == 'Absent') {
+          absent++;
+        } else if (st == 'On leave') {
+          onLeave++;
+        } else if (st == 'Weekly off' || st == 'Holiday') {
+          offHoliday++;
+        } else {
+          other++;
+        }
+      }
+      return SmartHrAnalyticsCard(
+        title: 'Day Attendance Analytics (${dateKey(selectedReportDate!)})',
+        subtitle: '${visible.length} filtered employees • Tap slices to inspect',
+        icon: Icons.donut_large_rounded,
+        centerTitle: '${visible.length}',
+        centerSubtitle: 'Employees',
+        slices: [
+          SmartHrChartSlice(label: 'Present', value: present.toDouble(), color: const Color(0xFF16A34A)),
+          SmartHrChartSlice(label: 'Absent', value: absent.toDouble(), color: const Color(0xFFDC2626)),
+          SmartHrChartSlice(label: 'On Leave', value: onLeave.toDouble(), color: const Color(0xFF7C3AED)),
+          SmartHrChartSlice(label: 'Off / Holiday', value: offHoliday.toDouble(), color: const Color(0xFF0D9488)),
+          SmartHrChartSlice(label: 'Not Scheduled', value: other.toDouble(), color: const Color(0xFF64748B)),
+        ],
+      );
+    }
+
+    var punchedDays = 0;
+    var lateCount = 0;
+    var earlyCount = 0;
+    var openCount = 0;
+    for (final r in visible) {
+      punchedDays += (r['days'] as num?)?.toInt() ?? 0;
+      openCount += (r['open'] as num?)?.toInt() ?? 0;
+      final punct = _punctualityCache.putIfAbsent(
+        r['id'].toString(),
+        () => punctuality(r['id'].toString()),
+      );
+      lateCount += punct['late'] ?? 0;
+      earlyCount += punct['early'] ?? 0;
+    }
+    final regularDays = (punchedDays - lateCount).clamp(0, punchedDays);
+    return SmartHrAnalyticsCard(
+      title: 'Attendance & Punctuality Mix',
+      subtitle: '${visible.length} filtered employees • Donut & Bar view',
+      icon: Icons.insights_rounded,
+      centerTitle: '$punchedDays',
+      centerSubtitle: 'Punched days',
+      slices: [
+        SmartHrChartSlice(label: 'On-time Days', value: regularDays.toDouble(), color: const Color(0xFF16A34A)),
+        SmartHrChartSlice(label: 'Late Check-ins', value: lateCount.toDouble(), color: const Color(0xFFF59E0B)),
+        SmartHrChartSlice(label: 'Early Exits', value: earlyCount.toDouble(), color: const Color(0xFFEF4444)),
+        SmartHrChartSlice(label: 'Open Sessions', value: openCount.toDouble(), color: const Color(0xFF0284C7)),
+      ],
+    );
   }
 
   void resetFilters() {
@@ -823,8 +891,22 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
           .eq('employee_id', id)
           .order('reviewed_at', ascending: false).limit(1000));
       if (!mounted) return;
+      final reviewerNames = <String, String>{
+        for (final row in report)
+          if ((row['id']?.toString() ?? '').isNotEmpty)
+            row['id'].toString():
+                '${row['name'] ?? 'HR Reviewer'}'
+                '${(row['employee_code']?.toString().isNotEmpty ?? false) && row['employee_code'] != 'Not assigned' ? ' (${row['employee_code']})' : ''}',
+      };
+      String formatAuditStamp(Object? raw) {
+        final dt = DateTime.tryParse('${raw ?? ''}')?.toLocal();
+        if (dt == null) return '${raw ?? '—'}';
+        String two(int n) => n.toString().padLeft(2, '0');
+        return '${two(dt.day)}/${two(dt.month)}/${dt.year} ${two(dt.hour)}:${two(dt.minute)}';
+      }
       String decisionFilter = 'all';
       DateTimeRange? range;
+      final dialogSize = smartHrBulkDialogSize(context, maxWidth: 650, maxHeight: 540);
       await showDialog<void>(context: context, builder: (dialogContext) =>
         StatefulBuilder(builder: (dialogContext, update) {
           final filtered = rows.where((r) {
@@ -851,22 +933,29 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
             final auditIds = <String>{id, ...filtered.map((r) => r['reviewed_by']?.toString() ?? '').where((v) => v.isNotEmpty)};
             final codes = await loadAssignedEmployeeCodes(client, auditIds);
             final employeeCode = requiredAssignedEmployeeCode(codes, id);
+            String reviewerExportCode(Object? reviewerId) {
+              final key = reviewerId?.toString().trim() ?? '';
+              if (key.isEmpty) return '';
+              final code = codes[key]?.trim() ?? '';
+              return code.isEmpty ? 'Not assigned' : code;
+            }
             final csvRows = <List<Object?>>[
               ['Employee', 'Employee ID', 'Work date', 'Decision', 'Previous decision', 'Note', 'Reviewer Employee ID', 'Reviewed at'],
               for (final r in filtered) [employee['name'],employeeCode,r['work_date'],r['decision'],r['previous_decision'],r['note'],
-                r['reviewed_by'] == null ? '' : requiredAssignedEmployeeCode(codes, r['reviewed_by']),r['reviewed_at']],
+                reviewerExportCode(r['reviewed_by']),r['reviewed_at']],
             ];
             final csv = '\uFEFF${csvRows.map((r) => r.map(cell).join(',')).join('\r\n')}\r\n';
             await saveCsv(Uint8List.fromList(utf8.encode(csv)),
                 'smarthr_exception_audit_${safeEmployeeCodeFilename(employeeCode)}.csv');
           }
           return AlertDialog(
+            insetPadding: smartHrDialogInsetPadding,
             title: SmartHrDialogHeader(
               icon: Icons.history_rounded,
               title: 'Review Audit History',
               subtitle: '${employee['name']}',
             ),
-            content: SizedBox(width: 650, height: 490, child: Column(children: [
+            content: SizedBox(width: dialogSize.width, height: dialogSize.height, child: Column(children: [
               Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
                 DropdownButton<String>(value: decisionFilter, items: const [
                   DropdownMenuItem(value: 'all', child: Text('All decisions', maxLines: 1, overflow: TextOverflow.ellipsis)),
@@ -874,7 +963,13 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
                   DropdownMenuItem(value: 'rejected', child: Text('Rejected', maxLines: 1, overflow: TextOverflow.ellipsis)),
                 ], onChanged: (value) => update(() => decisionFilter = value ?? 'all')),
                 OutlinedButton.icon(icon: const Icon(Icons.date_range),
-                  label: Text(range == null ? 'Review date range' : '${range!.start.year}-${range!.start.month}-${range!.start.day} to ${range!.end.year}-${range!.end.month}-${range!.end.day}'),
+                  label: Text(
+                    range == null
+                        ? 'Review date range'
+                        : '${range!.start.year}-${range!.start.month.toString().padLeft(2, '0')}-${range!.start.day.toString().padLeft(2, '0')} to ${range!.end.year}-${range!.end.month.toString().padLeft(2, '0')}-${range!.end.day.toString().padLeft(2, '0')}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                   onPressed: () async {
                     final picked = await showDateRangePicker(
                       context: dialogContext,
@@ -885,7 +980,8 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
                   }),
                 if (range != null) TextButton(onPressed: () => update(() => range = null), child: const Text('Clear dates')),
               ]),
-              Align(alignment: Alignment.centerLeft, child: Text('Showing ${filtered.length} of ${rows.length} loaded audit entries')),
+              const SizedBox(height: 6),
+              Align(alignment: Alignment.centerLeft, child: Text('Showing ${filtered.length} of ${rows.length} loaded audit entries', style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)))),
               const SizedBox(height: 8),
               Expanded(child: filtered.isEmpty
                 ? const Center(child: Text('No matching audit entries'))
@@ -893,9 +989,13 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
                     separatorBuilder: (_, __) => const Divider(),
                     itemBuilder: (_, index) {
                       final r = filtered[index];
+                      final reviewerId = r['reviewed_by']?.toString() ?? '';
+                      final reviewerDisplay = reviewerId.isEmpty
+                          ? 'HR Reviewer'
+                          : (reviewerNames[reviewerId] ?? 'HR Reviewer');
                       return ListTile(
-                        title: Text('${r['work_date']} • ${r['decision']}'),
-                        subtitle: Text('${r['note']}\nPrevious: ${r['previous_decision'] ?? 'none'} • Reviewed: ${r['reviewed_at']}\nReviewer: ${r['reviewed_by']}'),
+                        title: Text('${r['work_date']} • ${r['decision']}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                        subtitle: Text('${r['note']}\nPrevious: ${r['previous_decision'] ?? 'none'} • Reviewed: ${formatAuditStamp(r['reviewed_at'])}\nReviewer: $reviewerDisplay'),
                         isThreeLine: true,
                       );
                     })),
@@ -1261,24 +1361,38 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
             label: const Text('Clear date filter'),
           ),
         ),
-      const Padding(padding: EdgeInsets.only(top: 6), child: Text(
-        'Absent = assigned shift without a punch. Check approved leave and holidays before treating as payroll absence.',
-        style: TextStyle(fontSize: 11))),
-      const SizedBox(height: 8),
+      Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Text(
+          'Absent = assigned shift without a punch. Check approved leave and holidays before treating as payroll absence.',
+          style: TextStyle(fontSize: 11.5, color: SmartHrTheme.mutedInk(context), height: 1.35),
+        ),
+      ),
+      const SizedBox(height: 10),
       Row(children: [
         Expanded(child: Text('Showing ${visible.length} of ${report.length} employees',
-          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600))),
+          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: SmartHrTheme.mutedInk(context)))),
         if (search.isNotEmpty || branchFilter != 'all' || departmentFilter != 'all' || selectedReportDate != null || dayStatusFilter != 'all')
           TextButton.icon(onPressed: resetFilters, icon: const Icon(Icons.filter_alt_off_outlined, size: 18), label: const Text('Clear filters')),
       ]),
       const SizedBox(height: 8),
       if (loading) const LinearProgressIndicator(),
-      if (error != null) SelectableText('Report unavailable: $error'),
+      if (error != null) SelectableText('Report unavailable: $error', style: TextStyle(color: Theme.of(context).colorScheme.error)),
       const SizedBox(height: 4),
       if (!loading && error == null && visible.isEmpty)
-        const Padding(padding: EdgeInsets.all(16), child: Text(
-          'No employee records match the selected report filters.')),
+        const Padding(
+          padding: EdgeInsets.only(top: 8),
+          child: SmartHrEmptyCard(
+            icon: Icons.event_busy_outlined,
+            title: 'No matching report records',
+            subtitle: 'Try adjusting your month, branch, department, or status filters.',
+          ),
+        ),
       const SizedBox(height: 8),
+      if (!loading && error == null && visible.isNotEmpty) ...[
+        _buildAnalyticsSummaryCard(),
+        const SizedBox(height: 10),
+      ],
       for (final r in visible)
         Builder(builder: (_) {
           final punct = _punctualityCache.putIfAbsent(
@@ -1288,22 +1402,25 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
           return Card(
             margin: const EdgeInsets.only(bottom: 10),
             child: Padding(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.all(14),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Row(children: [
-                  const CircleAvatar(child: Icon(Icons.person_outline)),
+                  CircleAvatar(
+                    backgroundColor: SmartHrTheme.primary.withValues(alpha: SmartHrTheme.isDark(context) ? .20 : .10),
+                    child: const Icon(Icons.person_outline, color: SmartHrTheme.primary),
+                  ),
                   const SizedBox(width: 10),
                   Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(r['name'].toString(), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                    Text('Employee ID: ${r['employee_code']}', style: const TextStyle(fontSize: 12)),
-                    Text('${unitName(branches,r['branch_id'])} • ${unitName(departments,r['department_id'])}',
-                      style: const TextStyle(fontSize: 12)),
+                    Text(r['name'].toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5), maxLines: 1, overflow: TextOverflow.ellipsis),
+                    const SizedBox(height: 2),
+                    Text('Employee ID: ${r['employee_code']}  •  ${unitName(branches,r['branch_id'])} • ${unitName(departments,r['department_id'])}',
+                      style: TextStyle(fontSize: 12, color: SmartHrTheme.mutedInk(context))),
                   ])),
                   IconButton(tooltip: 'Review late/early details',
                     icon: const Icon(Icons.fact_check_outlined),
                     onPressed: () => showShiftReview(r)),
                 ]),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 SmartHrResponsiveGrid(
                   mobileColumns: 2,
                   tabletColumns: 3,
@@ -1322,12 +1439,12 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
                     SmartHrCompactMetricChip(
                       label: 'Late',
                       value: '${punct['late']}',
-                      accent: const Color(0xFFB45309),
+                      accent: const Color(0xFFD97706),
                     ),
                     SmartHrCompactMetricChip(
                       label: 'Early',
                       value: '${punct['early']}',
-                      accent: const Color(0xFFB45309),
+                      accent: const Color(0xFFD97706),
                     ),
                     if ((r['open'] as int) > 0)
                       SmartHrCompactMetricChip(
@@ -1337,9 +1454,10 @@ class _HrAttendanceReportPageState extends State<HrAttendanceReportPage> {
                       ),
                   ],
                 ),
+                const Divider(height: 18),
                 Align(alignment: Alignment.centerRight,
                   child: TextButton.icon(onPressed: () => showEmployeeDetails(r),
-                    icon: const Icon(Icons.visibility_outlined), label: const Text('View sessions'))),
+                    icon: const Icon(Icons.visibility_outlined, size: 18), label: const Text('View sessions'))),
               ]),
             ),
           );

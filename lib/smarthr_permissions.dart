@@ -122,37 +122,41 @@ const List<SmartHrModuleDef> smartHrSelectableModules = [
 ];
 
 const List<String> _superAdminDefaultModules = [
-  'User Approvals',
-  'Employees',
-  'Organization',
   'Attendance Management',
   'Leave',
-  'Comp Off',
+  'Shifts',
   'OT',
   'Timesheets',
   'Holidays',
   'Payroll',
-  'Shifts',
+  'Comp Off',
+  'Employees',
+  'User Approvals',
+  'Organization',
   'Reports',
-  'Audit Logs',
+  'Auto Reports',
   'HR Letters',
+  'Email',
   'Helpdesk',
   'Announcements & Events',
+  'Audit Logs',
 ];
 
 const List<String> _hrDefaultModules = [
-  'Employees',
-  'Organization',
   'Attendance Management',
   'Leave',
-  'Comp Off',
+  'Shifts',
   'OT',
   'Timesheets',
   'Holidays',
   'Payroll',
-  'Shifts',
+  'Comp Off',
+  'Employees',
+  'Organization',
   'Reports',
+  'Auto Reports',
   'HR Letters',
+  'Email',
   'Helpdesk',
   'Announcements & Events',
 ];
@@ -173,33 +177,44 @@ const List<String> _employeeDefaultModules = [
   'Timesheets',
   'Holidays',
   'Payslips',
-  'Profile',
   'My HR Letters',
   'Helpdesk',
   'Announcements & Events',
+  'Profile',
 ];
 
 const List<String> _orderedDashboardModules = [
-  'User Approvals',
-  'Employees',
-  'Organization',
   'Attendance Management',
   'Leave',
-  'Comp Off',
+  'Shifts',
   'OT',
   'Timesheets',
   'Holidays',
   'Payroll',
   'Payslips',
-  'Shifts',
+  'Comp Off',
+  'Employees',
+  'User Approvals',
+  'Organization',
   'Reports',
-  'Audit Logs',
+  'Auto Reports',
   'HR Letters',
   'My HR Letters',
-  'Profile',
+  'Email',
   'Helpdesk',
   'Announcements & Events',
+  'Profile',
+  'Audit Logs',
 ];
+
+List<String> orderDashboardModules(Iterable<String> modules) {
+  final present = modules.toSet();
+  final ordered = _orderedDashboardModules.where(present.contains).toList();
+  for (final m in modules) {
+    if (!ordered.contains(m)) ordered.add(m);
+  }
+  return ordered;
+}
 
 List<String> defaultModulesForRole(String role) => switch (role) {
       'super_admin' => List<String>.from(_superAdminDefaultModules),

@@ -1,6 +1,47 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class SmartHrThemeController {
+  SmartHrThemeController._();
+
+  static const _kThemeModeKey = 'smarthr_theme_mode_v1';
+  static final ValueNotifier<ThemeMode> mode = ValueNotifier<ThemeMode>(ThemeMode.light);
+  static bool _loaded = false;
+  static bool get isLoaded => _loaded;
+
+  static Future<void> init() async {
+    if (_loaded) return;
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_kThemeModeKey) ?? 'light';
+    mode.value = switch (raw) {
+      'dark' => ThemeMode.dark,
+      'system' => ThemeMode.system,
+      _ => ThemeMode.light,
+    };
+    _loaded = true;
+  }
+
+  static Future<void> setMode(ThemeMode next) async {
+    mode.value = next;
+    final prefs = await SharedPreferences.getInstance();
+    final raw = switch (next) {
+      ThemeMode.dark => 'dark',
+      ThemeMode.system => 'system',
+      ThemeMode.light => 'light',
+    };
+    await prefs.setString(_kThemeModeKey, raw);
+  }
+
+  static bool get isDarkResolved {
+    final current = mode.value;
+    if (current == ThemeMode.dark) return true;
+    if (current == ThemeMode.light) return false;
+    return WidgetsBinding.instance.platformDispatcher.platformBrightness ==
+        Brightness.dark;
+  }
+}
 
 /// Shared design system applied to every page via MaterialApp.
 class SmartHrTheme {
@@ -8,6 +49,298 @@ class SmartHrTheme {
   static const secondary = Color(0xFF00A7A0);
   static const canvas = Color(0xFFF1F5FC);
   static const ink = Color(0xFF10294B);
+
+  static const darkPrimary = Color(0xFF3B82F6);
+  static const darkSecondary = Color(0xFF14B8A6);
+  static const darkCanvas = Color(0xFF09101E);
+  static const darkSurface = Color(0xFF131F36);
+  static const darkSubtleSurface = Color(0xFF192844);
+  static const darkBorder = Color(0xFF263859);
+  static const darkInk = Color(0xFFF1F5F9);
+  static const darkMutedInk = Color(0xFF94A3B8);
+
+  static bool isDark(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark;
+
+  static Color surface(BuildContext context) =>
+      isDark(context) ? darkSurface : Colors.white;
+
+  static Color subtleSurface(BuildContext context) =>
+      isDark(context) ? darkSubtleSurface : const Color(0xFFF6F9FF);
+
+  static Color border(BuildContext context) =>
+      isDark(context) ? darkBorder : const Color(0xFFD6E3F5);
+
+  static Color inkColor(BuildContext context) =>
+      isDark(context) ? darkInk : ink;
+
+  static Color mutedInk(BuildContext context) =>
+      isDark(context) ? darkMutedInk : const Color(0xFF546A87);
+
+  static ThemeData get dark {
+    const scheme = ColorScheme.dark(
+      primary: darkPrimary,
+      onPrimary: Colors.white,
+      secondary: darkSecondary,
+      onSecondary: Color(0xFF042F2E),
+      surface: darkSurface,
+      onSurface: darkInk,
+      surfaceContainerLowest: darkCanvas,
+      surfaceContainerLow: Color(0xFF0F182B),
+      surfaceContainer: darkSurface,
+      surfaceContainerHigh: darkSubtleSurface,
+      surfaceContainerHighest: Color(0xFF1F3152),
+      outline: darkBorder,
+      outlineVariant: Color(0xFF1E2D4A),
+      error: Color(0xFFF87171),
+      onError: Color(0xFF450A0A),
+    );
+    final baseDark = ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.dark,
+      colorScheme: scheme,
+      visualDensity: VisualDensity.standard,
+    );
+    return baseDark.copyWith(
+      scaffoldBackgroundColor: Colors.transparent,
+      canvasColor: darkCanvas,
+      cardColor: darkSurface,
+      dividerColor: darkBorder,
+      textTheme: _buildTextTheme(baseDark.textTheme, darkInk, darkMutedInk),
+      appBarTheme: const AppBarTheme(
+        backgroundColor: Color(0xFF0D182C),
+        foregroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        centerTitle: false,
+        titleTextStyle: TextStyle(
+          color: Colors.white,
+          fontSize: 20,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.35,
+        ),
+        iconTheme: IconThemeData(color: Colors.white),
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: IconButton.styleFrom(
+          foregroundColor: const Color(0xFF93C5FD),
+          highlightColor: const Color(0x263B82F6),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        ),
+      ),
+      drawerTheme: const DrawerThemeData(
+        backgroundColor: Color(0xFF0E172A),
+        surfaceTintColor: Colors.transparent,
+      ),
+      dividerTheme: const DividerThemeData(
+        color: darkBorder,
+        thickness: 1,
+        space: 16,
+      ),
+      cardTheme: CardThemeData(
+        color: darkSurface,
+        elevation: 1,
+        shadowColor: const Color(0x33000000),
+        margin: const EdgeInsets.symmetric(vertical: 5),
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: const BorderSide(color: darkBorder),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: darkSurface,
+        surfaceTintColor: Colors.transparent,
+        actionsPadding: const EdgeInsets.fromLTRB(22, 8, 22, 20),
+        titleTextStyle: const TextStyle(
+          color: darkInk,
+          fontSize: 18,
+          fontWeight: FontWeight.w800,
+        ),
+        contentTextStyle: const TextStyle(
+          color: darkInk,
+          fontSize: 13.5,
+          height: 1.45,
+        ),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: const BorderSide(color: darkBorder),
+        ),
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: darkSurface,
+        surfaceTintColor: Colors.transparent,
+      ),
+      chipTheme: baseDark.chipTheme.copyWith(
+        backgroundColor: darkSubtleSurface,
+        selectedColor: const Color(0xFF1E3A63),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        labelStyle: const TextStyle(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w600,
+          color: darkInk,
+        ),
+        side: const BorderSide(color: darkBorder),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: darkSurface,
+        surfaceTintColor: Colors.transparent,
+        textStyle: const TextStyle(color: darkInk, fontSize: 13.5),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: darkBorder),
+        ),
+      ),
+      expansionTileTheme: const ExpansionTileThemeData(
+        textColor: darkInk,
+        collapsedTextColor: darkInk,
+        iconColor: darkMutedInk,
+        collapsedIconColor: darkMutedInk,
+      ),
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        backgroundColor: darkPrimary,
+        foregroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: const Color(0xFF0F192E),
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        prefixIconConstraints: const BoxConstraints(minWidth: 42, minHeight: 42),
+        suffixIconConstraints: const BoxConstraints(minWidth: 42, minHeight: 42),
+        labelStyle: const TextStyle(color: Color(0xFFA7B8D4), fontWeight: FontWeight.w500),
+        hintStyle: const TextStyle(color: Color(0xFF6B7F9E)),
+        helperStyle: const TextStyle(color: darkMutedInk, fontSize: 11.5),
+        prefixIconColor: darkMutedInk,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(13),
+          borderSide: const BorderSide(color: darkBorder),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(13),
+          borderSide: const BorderSide(color: darkBorder),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(13),
+          borderSide: const BorderSide(color: darkPrimary, width: 1.5),
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: darkPrimary,
+          foregroundColor: Colors.white,
+          minimumSize: const Size(0, 44),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: darkInk,
+          side: const BorderSide(color: darkBorder),
+          minimumSize: const Size(0, 44),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: const Color(0xFF93C5FD),
+        ),
+      ),
+      dataTableTheme: const DataTableThemeData(
+        headingRowColor: WidgetStatePropertyAll(darkSubtleSurface),
+        dividerThickness: 0.6,
+        headingTextStyle: TextStyle(
+          color: darkInk,
+          fontWeight: FontWeight.w700,
+          fontSize: 13,
+        ),
+        dataTextStyle: TextStyle(color: darkInk, fontSize: 13),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: const Color(0xFF1A2945),
+        contentTextStyle: const TextStyle(color: Colors.white),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: const BorderSide(color: darkBorder),
+        ),
+      ),
+      listTileTheme: const ListTileThemeData(
+        textColor: darkInk,
+        iconColor: darkMutedInk,
+      ),
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: _SmartHrPageTransitionsBuilder(),
+          TargetPlatform.iOS: _SmartHrPageTransitionsBuilder(),
+          TargetPlatform.windows: _SmartHrPageTransitionsBuilder(),
+          TargetPlatform.macOS: _SmartHrPageTransitionsBuilder(),
+          TargetPlatform.linux: _SmartHrPageTransitionsBuilder(),
+        },
+      ),
+    );
+  }
+
+  static TextTheme _buildTextTheme(
+    TextTheme base,
+    Color textColor,
+    Color mutedColor,
+  ) {
+    final themed = base.apply(bodyColor: textColor, displayColor: textColor);
+    return themed.copyWith(
+      titleLarge: themed.titleLarge?.copyWith(
+        fontSize: 19,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -0.3,
+        color: textColor,
+      ),
+      titleMedium: themed.titleMedium?.copyWith(
+        fontSize: 15.5,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.15,
+        color: textColor,
+      ),
+      titleSmall: themed.titleSmall?.copyWith(
+        fontSize: 14,
+        fontWeight: FontWeight.w700,
+        color: textColor,
+      ),
+      bodyLarge: themed.bodyLarge?.copyWith(
+        fontSize: 14.5,
+        height: 1.4,
+        color: textColor,
+      ),
+      bodyMedium: themed.bodyMedium?.copyWith(
+        fontSize: 13.5,
+        height: 1.4,
+        color: textColor,
+      ),
+      bodySmall: themed.bodySmall?.copyWith(
+        fontSize: 12,
+        height: 1.35,
+        color: mutedColor,
+      ),
+      labelMedium: themed.labelMedium?.copyWith(
+        fontSize: 11.5,
+        fontWeight: FontWeight.w600,
+        color: mutedColor,
+      ),
+    );
+  }
+
+  static ThemeData get employeeDark => dark.copyWith(
+    appBarTheme: dark.appBarTheme.copyWith(
+      backgroundColor: const Color(0xFF0E293D),
+    ),
+    colorScheme: dark.colorScheme.copyWith(
+      primary: const Color(0xFF14B8A6),
+    ),
+  );
 
   static ThemeData get employee => light.copyWith(
     scaffoldBackgroundColor: Colors.transparent,
@@ -37,7 +370,7 @@ class SmartHrTheme {
         TargetPlatform.macOS: _SmartHrPageTransitionsBuilder(),
         TargetPlatform.linux: _SmartHrPageTransitionsBuilder(),
       }),
-      textTheme: base.textTheme.apply(bodyColor: ink, displayColor: ink),
+      textTheme: _buildTextTheme(base.textTheme, ink, const Color(0xFF60758F)),
       appBarTheme: const AppBarTheme(
         backgroundColor: primary,
         foregroundColor: Colors.white,
@@ -59,14 +392,14 @@ class SmartHrTheme {
         ),
       ),
       cardTheme: CardThemeData(
-        color: Colors.white,
-        elevation: 2,
-        shadowColor: const Color(0x180F294A),
+        color: const Color(0xFFFEFFFF),
+        elevation: 2.5,
+        shadowColor: const Color(0x140A1E3D),
         surfaceTintColor: Colors.transparent,
-        margin: const EdgeInsets.symmetric(vertical: 5),
+        margin: const EdgeInsets.symmetric(vertical: 6),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: const BorderSide(color: Color(0xFFE0E9F6)),
+          borderRadius: BorderRadius.circular(20),
+          side: const BorderSide(color: Color(0xFFDCE7F7)),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
@@ -165,10 +498,22 @@ class SmartHrTheme {
           states.contains(WidgetState.selected) ? primary : null),
       ),
       switchTheme: SwitchThemeData(
-        thumbColor: WidgetStateProperty.resolveWith((states) =>
-          states.contains(WidgetState.selected) ? Colors.white : null),
-        trackColor: WidgetStateProperty.resolveWith((states) =>
-          states.contains(WidgetState.selected) ? primary : null),
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return const Color(0xFFF1F5F9);
+          }
+          return Colors.white;
+        }),
+        trackColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return const Color(0xFFE2E8F0);
+          }
+          return states.contains(WidgetState.selected)
+              ? primary
+              : const Color(0xFFCBD5E1);
+        }),
       ),
       dividerTheme: const DividerThemeData(
         color: Color(0xFFE7ECF4), thickness: 1,
@@ -369,24 +714,29 @@ class SmartHrSectionHeader extends StatelessWidget {
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-            child: Row(children: [
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: .16),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: Colors.white.withValues(alpha: .24)),
-                ),
-                child: Icon(icon, color: Colors.white, size: 26),
-              ),
-              const SizedBox(width: 15),
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(title, style: const TextStyle(color: Colors.white, fontSize: 21, fontWeight: FontWeight.w800, letterSpacing: -0.35)),
-                const SizedBox(height: 3),
-                Text(subtitle, style: const TextStyle(color: Color(0xFFE0EAFF), fontSize: 12.5)),
-              ])),
-              const SizedBox(width: 72),
-            ]),
+            child: LayoutBuilder(
+              builder: (context, bounds) {
+                final tight = bounds.maxWidth < 380;
+                return Row(children: [
+                  Container(
+                    padding: EdgeInsets.all(tight ? 10 : 12),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: .16),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: Colors.white.withValues(alpha: .24)),
+                    ),
+                    child: Icon(icon, color: Colors.white, size: tight ? 22 : 26),
+                  ),
+                  SizedBox(width: tight ? 12 : 15),
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(title, style: TextStyle(color: Colors.white, fontSize: tight ? 18.5 : 21, fontWeight: FontWeight.w800, letterSpacing: -0.35)),
+                    const SizedBox(height: 3),
+                    Text(subtitle, style: const TextStyle(color: Color(0xFFE0EAFF), fontSize: 12.5, height: 1.35)),
+                  ])),
+                  SizedBox(width: tight ? 42 : 72),
+                ]);
+              },
+            ),
           ),
         ],
       ),
@@ -405,28 +755,32 @@ class SmartHrReviewSummary extends StatelessWidget {
     required this.description, required this.icon, this.metrics = const []});
 
   @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(padding: const EdgeInsets.all(18), child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(
-            color: const Color(0xFFF0F5FC), borderRadius: BorderRadius.circular(15)),
-            child: Icon(icon, color: SmartHrTheme.primary, size: 25)),
-          const SizedBox(width: 12),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(title, style: Theme.of(context).textTheme.titleLarge?.copyWith(
-              fontWeight: FontWeight.w800, color: SmartHrTheme.ink)),
-            const SizedBox(height: 5),
-            Text(description, style: Theme.of(context).textTheme.bodyMedium),
-          ])),
-        ]),
-        if (metrics.isNotEmpty) ...[
-          const SizedBox(height: 14),
-          Wrap(spacing: 8, runSpacing: 8, children: metrics),
+  Widget build(BuildContext context) {
+    final isDark = SmartHrTheme.isDark(context);
+    return Card(
+      child: Padding(padding: const EdgeInsets.all(18), child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(
+              color: SmartHrTheme.subtleSurface(context), borderRadius: BorderRadius.circular(15)),
+              child: Icon(icon, color: isDark ? SmartHrTheme.darkPrimary : SmartHrTheme.primary, size: 25)),
+            const SizedBox(width: 12),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title, style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w800, color: SmartHrTheme.inkColor(context))),
+              const SizedBox(height: 5),
+              Text(description, style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: SmartHrTheme.mutedInk(context))),
+            ])),
+          ]),
+          if (metrics.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Wrap(spacing: 8, runSpacing: 8, children: metrics),
+          ],
         ],
-      ],
-    )),
-  );
+      )),
+    );
+  }
 }
 
 class SmartHrReviewMetric extends StatelessWidget {
@@ -436,34 +790,50 @@ class SmartHrReviewMetric extends StatelessWidget {
   const SmartHrReviewMetric({super.key, required this.label, required this.value, this.color});
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-    decoration: BoxDecoration(color: color?.withValues(alpha: 0.09) ?? const Color(0xFFF1F5FF),
-      borderRadius: BorderRadius.circular(13)),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(value, style: Theme.of(context).textTheme.titleMedium?.copyWith(
-        color: color ?? SmartHrTheme.primary, fontWeight: FontWeight.w800)),
-      Text(label, style: Theme.of(context).textTheme.labelMedium),
-    ]),
-  );
+  Widget build(BuildContext context) {
+    final isDark = SmartHrTheme.isDark(context);
+    final accent = color ?? (isDark ? SmartHrTheme.darkPrimary : SmartHrTheme.primary);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: isDark ? 0.18 : 0.09),
+        borderRadius: BorderRadius.circular(13),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(value, style: Theme.of(context).textTheme.titleMedium?.copyWith(
+          color: accent, fontWeight: FontWeight.w800)),
+        Text(label, style: Theme.of(context).textTheme.labelMedium),
+      ]),
+    );
+  }
 }
 
 class SmartHrReviewNotice extends StatelessWidget {
   final String message;
   const SmartHrReviewNotice({super.key, required this.message});
   @override
-  Widget build(BuildContext context) => Container(
-    margin: const EdgeInsets.symmetric(vertical: 8),
-    padding: const EdgeInsets.all(14),
-    decoration: BoxDecoration(color: const Color(0xFFFFF8E9),
-      border: Border.all(color: const Color(0xFFF2DBA6)),
-      borderRadius: BorderRadius.circular(15)),
-    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const Icon(Icons.info_outline, color: Color(0xFF9A6511)),
-      const SizedBox(width: 10),
-      Expanded(child: Text(message, style: Theme.of(context).textTheme.bodyMedium)),
-    ]),
-  );
+  Widget build(BuildContext context) {
+    final isDark = SmartHrTheme.isDark(context);
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF281F0E) : const Color(0xFFFFF8E9),
+        border: Border.all(
+          color: isDark ? const Color(0xFF785819) : const Color(0xFFF2DBA6),
+        ),
+        borderRadius: BorderRadius.circular(15),
+      ),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(
+          Icons.info_outline,
+          color: isDark ? const Color(0xFFFBBF24) : const Color(0xFF9A6511),
+        ),
+        const SizedBox(width: 10),
+        Expanded(child: Text(message, style: Theme.of(context).textTheme.bodyMedium)),
+      ]),
+    );
+  }
 }
 
 
@@ -515,7 +885,7 @@ class SmartHrHoverCard extends StatefulWidget {
     required this.child,
     this.onTap,
     this.accent = SmartHrTheme.primary,
-    this.borderRadius = 18,
+    this.borderRadius = 20,
     this.padding,
     this.color,
     this.lift = 3,
@@ -531,6 +901,7 @@ class _SmartHrHoverCardState extends State<SmartHrHoverCard> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = SmartHrTheme.isDark(context);
     final radius = BorderRadius.circular(widget.borderRadius);
     final dy = _pressed ? 0.0 : (_hovered ? -widget.lift : 0.0);
     return MouseRegion(
@@ -542,19 +913,24 @@ class _SmartHrHoverCardState extends State<SmartHrHoverCard> {
         curve: Curves.easeOutCubic,
         transform: Matrix4.translationValues(0, dy, 0),
         decoration: BoxDecoration(
-          color: widget.color ?? Colors.white,
+          color: widget.color ??
+              (isDark ? SmartHrTheme.darkSurface : Colors.white),
           borderRadius: radius,
           border: Border.all(
             color: _hovered
-                ? widget.accent.withValues(alpha: 0.42)
-                : const Color(0xFFDCE7F5),
+                ? widget.accent.withValues(alpha: isDark ? 0.55 : 0.42)
+                : (isDark
+                    ? SmartHrTheme.darkBorder
+                    : const Color(0xFFDCE7F5)),
             width: _hovered ? 1.3 : 1.0,
           ),
           boxShadow: [
             BoxShadow(
               color: _hovered
-                  ? widget.accent.withValues(alpha: 0.16)
-                  : const Color(0x0E0F294A),
+                  ? widget.accent.withValues(alpha: isDark ? 0.24 : 0.16)
+                  : (isDark
+                      ? Colors.black.withValues(alpha: 0.28)
+                      : const Color(0x0E0F294A)),
               blurRadius: _hovered ? 22 : 12,
               offset: Offset(0, _hovered ? 8 : 4),
             ),
@@ -712,7 +1088,7 @@ class SmartHrSectionTitle extends StatelessWidget {
       const SizedBox(width: 10),
       Expanded(child: Text(title,
         style: Theme.of(context).textTheme.titleLarge?.copyWith(
-          fontWeight: FontWeight.w800, color: SmartHrTheme.ink))),
+          fontWeight: FontWeight.w800, color: SmartHrTheme.inkColor(context)))),
     ]),
   );
 }
@@ -755,13 +1131,19 @@ class SmartHrStatusPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accent = color ?? _inferColor(label);
+    final isDark = SmartHrTheme.isDark(context);
+    var accent = color ?? _inferColor(label);
+    if (isDark && accent == SmartHrTheme.primary) {
+      accent = SmartHrTheme.darkPrimary;
+    } else if (isDark && accent == const Color(0xFF475569)) {
+      accent = const Color(0xFF94A3B8);
+    }
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: accent.withValues(alpha: 0.11),
+        color: accent.withValues(alpha: isDark ? 0.18 : 0.11),
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: accent.withValues(alpha: 0.3)),
+        border: Border.all(color: accent.withValues(alpha: isDark ? 0.42 : 0.3)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -772,12 +1154,16 @@ class SmartHrStatusPill extends StatelessWidget {
             decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
           ),
           const SizedBox(width: 6),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: accent,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: accent,
+              ),
             ),
           ),
         ],
@@ -799,56 +1185,72 @@ class SmartHrEmptyCard extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => SmartHrReveal(
-    travel: 10,
-    child: Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Stack(
-              alignment: Alignment.center,
-              children: [
-                SmartHrBlendedSpotArt(
-                  size: 74,
-                  opacity: 0.28,
-                  floatAmplitude: 2.5,
-                ),
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF0F5FF).withValues(alpha: 0.92),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: const Color(0xFFD6E4FA)),
+  Widget build(BuildContext context) {
+    final isDark = SmartHrTheme.isDark(context);
+    return SmartHrReveal(
+      travel: 10,
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Stack(
+                alignment: Alignment.center,
+                children: [
+                  if (!isDark)
+                    const SmartHrBlendedSpotArt(
+                      size: 74,
+                      opacity: 0.28,
+                      floatAmplitude: 2.5,
+                    ),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? SmartHrTheme.darkSubtleSurface
+                          : const Color(0xFFF0F5FF).withValues(alpha: 0.92),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: isDark
+                            ? SmartHrTheme.darkBorder
+                            : const Color(0xFFD6E4FA),
+                      ),
+                    ),
+                    child: Icon(
+                      icon,
+                      size: 28,
+                      color: isDark
+                          ? SmartHrTheme.darkPrimary
+                          : SmartHrTheme.primary,
+                    ),
                   ),
-                  child: Icon(icon, size: 28, color: SmartHrTheme.primary),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: SmartHrTheme.inkColor(context),
+                ),
+              ),
+              if (subtitle != null && subtitle!.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  subtitle!,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12.5, color: SmartHrTheme.mutedInk(context)),
                 ),
               ],
-            ),
-            const SizedBox(height: 12),
-            Text(
-              title,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-                color: SmartHrTheme.ink,
-              ),
-            ),
-            if (subtitle != null && subtitle!.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Text(
-                subtitle!,
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
-              ),
             ],
-          ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// Seamless radial-faded 3D hero artwork that melts into royal blue gradients
@@ -890,6 +1292,424 @@ class SmartHrBlendedHeroArt extends StatelessWidget {
         ? SmartHrFloatMotion(amplitude: floatAmplitude, child: art)
         : art;
   }
+}
+
+/// Seamless architectural 3D corporate company campus illustration for the
+/// login showcase panel, painted natively at full resolution with zero halo.
+class SmartHrCompanyHeroArt extends StatelessWidget {
+  final double width;
+  final double height;
+  final double floatAmplitude;
+
+  const SmartHrCompanyHeroArt({
+    super.key,
+    this.width = 320,
+    this.height = 240,
+    this.floatAmplitude = 5.0,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final illustration = SizedBox(
+      width: width,
+      height: height,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(
+            child: CustomPaint(
+              painter: _CompanyHeroPainter(),
+            ),
+          ),
+          Positioned(
+            left: width * 0.04,
+            top: height * 0.24,
+            child: _heroBadge(
+              icon: Icons.verified_user_rounded,
+              color: const Color(0xFF34D399),
+            ),
+          ),
+          Positioned(
+            right: width * 0.05,
+            top: height * 0.16,
+            child: _heroBadge(
+              icon: Icons.groups_rounded,
+              color: const Color(0xFF38BDF8),
+            ),
+          ),
+        ],
+      ),
+    );
+    return floatAmplitude > 0
+        ? SmartHrFloatMotion(amplitude: floatAmplitude, child: illustration)
+        : illustration;
+  }
+
+  Widget _heroBadge({required IconData icon, required Color color}) => Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.13),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: Colors.white.withValues(alpha: 0.26),
+            width: 1.1,
+          ),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x22041536),
+              blurRadius: 14,
+              offset: Offset(0, 6),
+            ),
+          ],
+        ),
+        child: Icon(icon, color: color, size: 20),
+      );
+}
+
+class _CompanyHeroPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final sx = size.width / 320.0;
+    final sy = size.height / 240.0;
+    canvas.save();
+    canvas.scale(sx, sy);
+
+    // 1. Soft ambient aura (no sharp circle edges)
+    final glowPaint = Paint()
+      ..shader = const RadialGradient(
+        center: Alignment.center,
+        radius: 0.5,
+        colors: [
+          Color(0x4238BDF8),
+          Color(0x181D4ED8),
+          Color(0x000756B8),
+        ],
+        stops: [0.0, 0.55, 1.0],
+      ).createShader(const Rect.fromLTWH(10, 0, 300, 230));
+    canvas.drawCircle(const Offset(160, 118), 145, glowPaint);
+
+    // 2. Distant translucent corporate skyline silhouettes
+    final bgTowerPaint = Paint()..color = Colors.white.withValues(alpha: 0.08);
+    canvas.drawRRect(
+      RRect.fromRectAndCorners(
+        const Rect.fromLTWH(24, 82, 42, 116),
+        topLeft: const Radius.circular(6),
+        topRight: const Radius.circular(6),
+      ),
+      bgTowerPaint,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndCorners(
+        const Rect.fromLTWH(254, 92, 40, 106),
+        topLeft: const Radius.circular(6),
+        topRight: const Radius.circular(6),
+      ),
+      bgTowerPaint,
+    );
+
+    // 3. Architectural campus plaza base
+    final plazaRect = const Rect.fromLTWH(24, 184, 272, 32);
+    final plazaPaint = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Color(0x4293C5FD), Color(0x0D1E3A8A)],
+      ).createShader(plazaRect);
+    canvas.drawOval(plazaRect, plazaPaint);
+    canvas.drawOval(
+      plazaRect,
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.25)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0,
+    );
+
+    // 4. Left corporate glass wing
+    final leftWing = const Rect.fromLTWH(46, 94, 62, 104);
+    canvas.drawRRect(
+      RRect.fromRectAndCorners(
+        leftWing,
+        topLeft: const Radius.circular(8),
+        topRight: const Radius.circular(4),
+      ),
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF3B82F6), Color(0xFF1E3A8A)],
+        ).createShader(leftWing),
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndCorners(
+        leftWing,
+        topLeft: const Radius.circular(8),
+        topRight: const Radius.circular(4),
+      ),
+      Paint()
+        ..color = const Color(0x6693C5FD)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0,
+    );
+    _drawWindowGrid(
+      canvas,
+      left: 55,
+      top: 105,
+      cols: 3,
+      rows: 6,
+      w: 11,
+      h: 9,
+      gapX: 5,
+      gapY: 5.5,
+      litPattern: const {1, 4, 8, 11, 14, 16},
+      litColor: const Color(0xFFBAE6FD),
+      dimColor: const Color(0x440F172A),
+    );
+
+    // 5. Right corporate glass annex
+    final rightWing = const Rect.fromLTWH(212, 106, 62, 92);
+    canvas.drawRRect(
+      RRect.fromRectAndCorners(
+        rightWing,
+        topLeft: const Radius.circular(4),
+        topRight: const Radius.circular(8),
+      ),
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topRight,
+          end: Alignment.bottomLeft,
+          colors: [Color(0xFF2563EB), Color(0xFF172554)],
+        ).createShader(rightWing),
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndCorners(
+        rightWing,
+        topLeft: const Radius.circular(4),
+        topRight: const Radius.circular(8),
+      ),
+      Paint()
+        ..color = const Color(0x5593C5FD)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0,
+    );
+    _drawWindowGrid(
+      canvas,
+      left: 221,
+      top: 116,
+      cols: 3,
+      rows: 5,
+      w: 11,
+      h: 9,
+      gapX: 5,
+      gapY: 6,
+      litPattern: const {0, 3, 7, 10, 13},
+      litColor: const Color(0xFFFDE68A),
+      dimColor: const Color(0x440F172A),
+    );
+
+    // 6. Centerpiece Main 3D Glass Headquarters Tower
+    // Left bright sunlit glass face
+    final mainLeft = Path()
+      ..moveTo(100, 50)
+      ..lineTo(160, 34)
+      ..lineTo(160, 198)
+      ..lineTo(100, 198)
+      ..close();
+    canvas.drawPath(
+      mainLeft,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFFF0F9FF), Color(0xFFBAE6FD), Color(0xFF60A5FA)],
+        ).createShader(const Rect.fromLTWH(100, 34, 60, 164)),
+    );
+
+    // Right shaded architectural glass face
+    final mainRight = Path()
+      ..moveTo(160, 34)
+      ..lineTo(220, 50)
+      ..lineTo(220, 198)
+      ..lineTo(160, 198)
+      ..close();
+    canvas.drawPath(
+      mainRight,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF60A5FA), Color(0xFF1D4ED8), Color(0xFF1E3A8A)],
+        ).createShader(const Rect.fromLTWH(160, 34, 60, 164)),
+    );
+
+    // Rooftop crown trim & corporate spire beacon
+    canvas.drawLine(
+      const Offset(100, 50),
+      const Offset(160, 34),
+      Paint()
+        ..color = Colors.white
+        ..strokeWidth = 2.0,
+    );
+    canvas.drawLine(
+      const Offset(160, 34),
+      const Offset(220, 50),
+      Paint()
+        ..color = const Color(0xFF93C5FD)
+        ..strokeWidth = 2.0,
+    );
+    canvas.drawLine(
+      const Offset(160, 14),
+      const Offset(160, 34),
+      Paint()
+        ..color = const Color(0xFFBAE6FD)
+        ..strokeWidth = 2.2
+        ..strokeCap = StrokeCap.round,
+    );
+    canvas.drawCircle(
+      const Offset(160, 13),
+      4.5,
+      Paint()..color = const Color(0x5534D399),
+    );
+    canvas.drawCircle(
+      const Offset(160, 13),
+      2.4,
+      Paint()..color = const Color(0xFF34D399),
+    );
+
+    // Center spire divider edge
+    canvas.drawLine(
+      const Offset(160, 34),
+      const Offset(160, 198),
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.55)
+        ..strokeWidth = 1.2,
+    );
+
+    // Sunlit left facade window panes
+    _drawWindowGrid(
+      canvas,
+      left: 110,
+      top: 62,
+      cols: 3,
+      rows: 7,
+      w: 11,
+      h: 10,
+      gapX: 5,
+      gapY: 5,
+      litPattern: const {1, 5, 9, 13, 17, 19},
+      litColor: const Color(0xFFFEF08A),
+      dimColor: const Color(0x9E0746A0),
+    );
+
+    // Shaded right facade window panes
+    _drawWindowGrid(
+      canvas,
+      left: 170,
+      top: 62,
+      cols: 3,
+      rows: 7,
+      w: 11,
+      h: 10,
+      gapX: 5,
+      gapY: 5,
+      litPattern: const {0, 4, 7, 11, 15, 18},
+      litColor: const Color(0xFFE0F2FE),
+      dimColor: const Color(0x660F172A),
+    );
+
+    // Grand warm glass lobby entrance
+    final lobby = RRect.fromRectAndCorners(
+      const Rect.fromLTWH(137, 170, 46, 28),
+      topLeft: const Radius.circular(6),
+      topRight: const Radius.circular(6),
+    );
+    canvas.drawRRect(
+      lobby,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFFFEF9C3), Color(0xFF38BDF8)],
+        ).createShader(lobby.outerRect),
+    );
+    canvas.drawRRect(
+      lobby,
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.8)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2,
+    );
+    // Entrance canopy awning
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTWH(130, 166, 60, 5),
+        const Radius.circular(3),
+      ),
+      Paint()..color = const Color(0xFF38BDF8),
+    );
+
+    // 7. Flanking campus trees
+    _drawTree(canvas, const Offset(84, 198), 14);
+    _drawTree(canvas, const Offset(236, 198), 13);
+
+    canvas.restore();
+  }
+
+  void _drawWindowGrid(
+    Canvas canvas, {
+    required double left,
+    required double top,
+    required int cols,
+    required int rows,
+    required double w,
+    required double h,
+    required double gapX,
+    required double gapY,
+    required Set<int> litPattern,
+    required Color litColor,
+    required Color dimColor,
+  }) {
+    var idx = 0;
+    for (var r = 0; r < rows; r++) {
+      for (var c = 0; c < cols; c++) {
+        final rect = Rect.fromLTWH(
+          left + c * (w + gapX),
+          top + r * (h + gapY),
+          w,
+          h,
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(rect, const Radius.circular(2)),
+          Paint()..color = litPattern.contains(idx) ? litColor : dimColor,
+        );
+        idx++;
+      }
+    }
+  }
+
+  void _drawTree(Canvas canvas, Offset base, double r) {
+    canvas.drawLine(
+      base,
+      Offset(base.dx, base.dy - r * 1.15),
+      Paint()
+        ..color = const Color(0xFF1E3A8A)
+        ..strokeWidth = 2.6
+        ..strokeCap = StrokeCap.round,
+    );
+    final crownCenter = Offset(base.dx, base.dy - r * 1.45);
+    canvas.drawCircle(
+      crownCenter,
+      r,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF34D399), Color(0xFF059669)],
+        ).createShader(Rect.fromCircle(center: crownCenter, radius: r)),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _CompanyHeroPainter oldDelegate) => false;
 }
 
 /// Seamless borderless spot illustration whose pure white backdrop blends
@@ -967,11 +1787,15 @@ class _SmartHrPageTransitionsBuilder extends PageTransitionsBuilder {
 /// Shared zebra row color resolver with subtle blue hover & selection highlight.
 WidgetStateProperty<Color?> smartHrZebraRowColor(int index) {
   return WidgetStateProperty.resolveWith((states) {
+    final isDark = SmartHrThemeController.isDarkResolved;
     if (states.contains(WidgetState.hovered)) {
-      return const Color(0xFFECF4FF);
+      return isDark ? const Color(0xFF1E3254) : const Color(0xFFECF4FF);
     }
     if (states.contains(WidgetState.selected)) {
-      return const Color(0xFFE0ECFF);
+      return isDark ? const Color(0xFF233A63) : const Color(0xFFE0ECFF);
+    }
+    if (isDark) {
+      return index.isOdd ? const Color(0xFF17253E) : const Color(0xFF131F36);
     }
     return index.isOdd ? const Color(0xFFF8FBFF) : Colors.white;
   });
@@ -1012,7 +1836,7 @@ class _SmartHrSkeletonLoaderState extends State<SmartHrSkeletonLoader>
     super.dispose();
   }
 
-  Widget _bar(double sweep, double? width, double height, {double radius = 10}) {
+  Widget _bar(double sweep, double? width, double height, {double radius = 10, bool isDark = false}) {
     return Container(
       width: width,
       height: height,
@@ -1021,11 +1845,17 @@ class _SmartHrSkeletonLoaderState extends State<SmartHrSkeletonLoader>
         gradient: LinearGradient(
           begin: Alignment(-1.5 + (sweep * 3.0), -0.2),
           end: Alignment(-0.5 + (sweep * 3.0), 0.2),
-          colors: const [
-            Color(0xFFE2EAF5),
-            Color(0xFFF4F8FF),
-            Color(0xFFE2EAF5),
-          ],
+          colors: isDark
+              ? const [
+                  Color(0xFF192844),
+                  Color(0xFF24385E),
+                  Color(0xFF192844),
+                ]
+              : const [
+                  Color(0xFFE2EAF5),
+                  Color(0xFFF4F8FF),
+                  Color(0xFFE2EAF5),
+                ],
         ),
       ),
     );
@@ -1033,6 +1863,9 @@ class _SmartHrSkeletonLoaderState extends State<SmartHrSkeletonLoader>
 
   @override
   Widget build(BuildContext context) {
+    final isDark = SmartHrTheme.isDark(context);
+    final cardSurface = SmartHrTheme.surface(context);
+    final cardBorder = SmartHrTheme.border(context);
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, _) {
@@ -1048,21 +1881,21 @@ class _SmartHrSkeletonLoaderState extends State<SmartHrSkeletonLoader>
                 Container(
                   padding: const EdgeInsets.all(20),
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: cardSurface,
                     borderRadius: BorderRadius.circular(24),
-                    border: Border.all(color: const Color(0xFFDCE7F5)),
+                    border: Border.all(color: cardBorder),
                   ),
                   child: Row(
                     children: [
-                      _bar(sweep, 48, 48, radius: 14),
+                      _bar(sweep, 48, 48, radius: 14, isDark: isDark),
                       const SizedBox(width: 14),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            _bar(sweep, 200, 18, radius: 8),
+                            _bar(sweep, 200, 18, radius: 8, isDark: isDark),
                             const SizedBox(height: 8),
-                            _bar(sweep, 260, 12, radius: 6),
+                            _bar(sweep, 260, 12, radius: 6, isDark: isDark),
                           ],
                         ),
                       ),
@@ -1074,22 +1907,22 @@ class _SmartHrSkeletonLoaderState extends State<SmartHrSkeletonLoader>
                   Container(
                     padding: const EdgeInsets.all(18),
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: cardSurface,
                       borderRadius: BorderRadius.circular(22),
-                      border: Border.all(color: const Color(0xFFDCE7F5)),
+                      border: Border.all(color: cardBorder),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _bar(sweep, 150, 26, radius: 8),
+                        _bar(sweep, 150, 26, radius: 8, isDark: isDark),
                         const SizedBox(height: 10),
-                        _bar(sweep, double.infinity, 34, radius: 10),
+                        _bar(sweep, double.infinity, 34, radius: 10, isDark: isDark),
                         const SizedBox(height: 14),
                         Row(
                           children: [
-                            Expanded(child: _bar(sweep, null, 46, radius: 14)),
+                            Expanded(child: _bar(sweep, null, 46, radius: 14, isDark: isDark)),
                             const SizedBox(width: 10),
-                            Expanded(child: _bar(sweep, null, 46, radius: 14)),
+                            Expanded(child: _bar(sweep, null, 46, radius: 14, isDark: isDark)),
                           ],
                         ),
                       ],
@@ -1111,16 +1944,16 @@ class _SmartHrSkeletonLoaderState extends State<SmartHrSkeletonLoader>
                               width: w,
                               padding: const EdgeInsets.all(14),
                               decoration: BoxDecoration(
-                                color: Colors.white,
+                                color: cardSurface,
                                 borderRadius: BorderRadius.circular(16),
-                                border: Border.all(color: const Color(0xFFDCE7F5)),
+                                border: Border.all(color: cardBorder),
                               ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  _bar(sweep, 54, 22, radius: 7),
+                                  _bar(sweep, 54, 22, radius: 7, isDark: isDark),
                                   const SizedBox(height: 8),
-                                  _bar(sweep, 96, 12, radius: 6),
+                                  _bar(sweep, 96, 12, radius: 6, isDark: isDark),
                                 ],
                               ),
                             ),
@@ -1135,13 +1968,13 @@ class _SmartHrSkeletonLoaderState extends State<SmartHrSkeletonLoader>
                     margin: const EdgeInsets.only(bottom: 10),
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: cardSurface,
                       borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: const Color(0xFFDCE7F5)),
+                      border: Border.all(color: cardBorder),
                     ),
                     child: Row(
                       children: [
-                        _bar(sweep, 42, 42, radius: 21),
+                        _bar(sweep, 42, 42, radius: 21, isDark: isDark),
                         const SizedBox(width: 12),
                         Expanded(
                           child: Column(
@@ -1288,10 +2121,10 @@ class _SmartHrNewsTickerState extends State<SmartHrNewsTicker>
             '${item.tag}: ',
             maxLines: 1,
             softWrap: false,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w800,
-              color: SmartHrTheme.ink,
+              color: SmartHrTheme.inkColor(context),
               height: 1.1,
             ),
           ),
@@ -1299,10 +2132,12 @@ class _SmartHrNewsTickerState extends State<SmartHrNewsTicker>
             item.text,
             maxLines: 1,
             softWrap: false,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w500,
-              color: Color(0xFF1E3A5F),
+              color: SmartHrTheme.isDark(context)
+                  ? const Color(0xFFCBD9F0)
+                  : const Color(0xFF1E3A5F),
               height: 1.1,
             ),
           ),
@@ -1340,10 +2175,17 @@ class _SmartHrNewsTickerState extends State<SmartHrNewsTicker>
         child: Container(
           height: 24,
           width: double.infinity,
-          decoration: const BoxDecoration(
-            color: Color(0xFFE8F1FF),
+          decoration: BoxDecoration(
+            color: SmartHrTheme.isDark(context)
+                ? const Color(0xFF101C33)
+                : const Color(0xFFE8F1FF),
             border: Border(
-              bottom: BorderSide(color: Color(0xFFC8DCF8), width: 1),
+              bottom: BorderSide(
+                color: SmartHrTheme.isDark(context)
+                    ? SmartHrTheme.darkBorder
+                    : const Color(0xFFC8DCF8),
+                width: 1,
+              ),
             ),
           ),
           child: Row(
@@ -1428,14 +2270,16 @@ class _SmartHrNewsTickerState extends State<SmartHrNewsTicker>
                 ),
               ),
               if (widget.onTap != null)
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 10),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
                   child: Text(
                     'All ›',
                     style: TextStyle(
                       fontSize: 10.5,
                       fontWeight: FontWeight.w700,
-                      color: SmartHrTheme.primary,
+                      color: SmartHrTheme.isDark(context)
+                          ? const Color(0xFF93C5FD)
+                          : SmartHrTheme.primary,
                       height: 1.0,
                     ),
                   ),
@@ -1529,43 +2373,50 @@ class SmartHrCompactMetricChip extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
-    decoration: BoxDecoration(
-      color: const Color(0xFFF5F8FE),
-      borderRadius: BorderRadius.circular(12),
-      border: Border.all(color: const Color(0xFFD8E4F5)),
-    ),
-    child: Row(
-      children: [
-        if (dotColor != null) ...[
-          Icon(Icons.circle, size: 8, color: dotColor),
-          const SizedBox(width: 6),
-        ],
-        Expanded(
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: Color(0xFF334155),
+  Widget build(BuildContext context) {
+    final isDark = SmartHrTheme.isDark(context);
+    final effectiveAccent =
+        isDark && accent == SmartHrTheme.primary
+            ? SmartHrTheme.darkPrimary
+            : accent;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+      decoration: BoxDecoration(
+        color: SmartHrTheme.subtleSurface(context),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: SmartHrTheme.border(context)),
+      ),
+      child: Row(
+        children: [
+          if (dotColor != null) ...[
+            Icon(Icons.circle, size: 8, color: dotColor),
+            const SizedBox(width: 6),
+          ],
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: SmartHrTheme.mutedInk(context),
+              ),
             ),
           ),
-        ),
-        const SizedBox(width: 6),
-        Text(
-          value,
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w800,
-            color: accent,
+          const SizedBox(width: 6),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w800,
+              color: effectiveAccent,
+            ),
           ),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 }
 
 /// Symmetrical status legend chip for responsive grid rows.
@@ -1580,32 +2431,37 @@ class SmartHrLegendChip extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-    decoration: BoxDecoration(
-      color: const Color(0xFFF5F8FE),
-      borderRadius: BorderRadius.circular(999),
-      border: Border.all(color: const Color(0xFFD8E4F5)),
-    ),
-    child: Row(
-      children: [
-        Icon(Icons.circle, size: 9, color: color),
-        const SizedBox(width: 7),
-        Expanded(
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: SmartHrTheme.ink,
+  Widget build(BuildContext context) {
+    final isDark = SmartHrTheme.isDark(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: isDark ? SmartHrTheme.darkSubtleSurface : const Color(0xFFF5F8FE),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: isDark ? SmartHrTheme.darkBorder : const Color(0xFFD8E4F5),
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.circle, size: 9, color: color),
+          const SizedBox(width: 7),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: SmartHrTheme.inkColor(context),
+              ),
             ),
           ),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 }
 
 /// Single-row equal-width option selector where all options remain visible
@@ -1666,11 +2522,11 @@ class SmartHrSingleRowSegmentBar<T> extends StatelessWidget {
                       ),
                       decoration: BoxDecoration(
                         color: active
-                            ? accent.withValues(alpha: 0.12)
-                            : const Color(0xFFF6F9FF),
+                            ? accent.withValues(alpha: SmartHrTheme.isDark(context) ? 0.22 : 0.12)
+                            : SmartHrTheme.subtleSurface(context),
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(
-                          color: active ? accent : const Color(0xFFD6E3F5),
+                          color: active ? accent : SmartHrTheme.border(context),
                           width: active ? 1.3 : 1,
                         ),
                       ),
@@ -1686,7 +2542,7 @@ class SmartHrSingleRowSegmentBar<T> extends StatelessWidget {
                                   size: 15,
                                   color: active
                                       ? accent
-                                      : const Color(0xFF475569),
+                                      : SmartHrTheme.mutedInk(context),
                                 ),
                                 const SizedBox(width: 4),
                               ] else if (active) ...[
@@ -1703,7 +2559,7 @@ class SmartHrSingleRowSegmentBar<T> extends StatelessWidget {
                                       : FontWeight.w600,
                                   color: active
                                       ? accent
-                                      : SmartHrTheme.ink,
+                                      : SmartHrTheme.inkColor(context),
                                 ),
                               ),
                             ],
@@ -1811,13 +2667,15 @@ class SmartHrWeekdayChipRow extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
                       decoration: BoxDecoration(
                         color: active
-                            ? const Color(0xFFDDEAFF)
-                            : const Color(0xFFF6F9FF),
+                            ? (SmartHrTheme.isDark(context)
+                                ? SmartHrTheme.darkPrimary.withValues(alpha: 0.25)
+                                : const Color(0xFFDDEAFF))
+                            : SmartHrTheme.subtleSurface(context),
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(
                           color: active
                               ? SmartHrTheme.primary
-                              : const Color(0xFFD6E3F5),
+                              : SmartHrTheme.border(context),
                           width: active ? 1.2 : 1,
                         ),
                       ),
@@ -1830,7 +2688,11 @@ class SmartHrWeekdayChipRow extends StatelessWidget {
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-                              color: active ? SmartHrTheme.primary : SmartHrTheme.ink,
+                              color: active
+                                  ? (SmartHrTheme.isDark(context)
+                                      ? const Color(0xFF93C5FD)
+                                      : SmartHrTheme.primary)
+                                  : SmartHrTheme.inkColor(context),
                             ),
                           ),
                         ),
@@ -1845,4 +2707,151 @@ class SmartHrWeekdayChipRow extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// Compact, consistently scaled On/Off switch across forms, settings & tables.
+class SmartHrSwitch extends StatelessWidget {
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+  final Color? activeColor;
+  final double width;
+  final double height;
+
+  const SmartHrSwitch({
+    super.key,
+    required this.value,
+    required this.onChanged,
+    this.activeColor,
+    this.width = 38,
+    this.height = 24,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = SmartHrTheme.isDark(context);
+    final accent = activeColor ??
+        (isDark ? SmartHrTheme.darkPrimary : SmartHrTheme.primary);
+    return SizedBox(
+      width: width,
+      height: height,
+      child: FittedBox(
+        fit: BoxFit.contain,
+        child: Switch(
+          value: value,
+          onChanged: onChanged,
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          thumbColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.disabled)) {
+              return isDark ? const Color(0xFF94A3B8) : const Color(0xFFF8FAFC);
+            }
+            return Colors.white;
+          }),
+          trackColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.disabled)) {
+              return isDark
+                  ? const Color(0xFF283548)
+                  : const Color(0xFFE2E8F0);
+            }
+            if (states.contains(WidgetState.selected)) return accent;
+            return isDark ? const Color(0xFF3B4A62) : const Color(0xFFCBD5E1);
+          }),
+          trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact toggle row replacing bulky [SwitchListTile] controls app-wide.
+class SmartHrSwitchTile extends StatelessWidget {
+  final Widget? leading;
+  final Widget title;
+  final Widget? subtitle;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+  final EdgeInsetsGeometry contentPadding;
+  final bool dense;
+  final Color? activeColor;
+
+  const SmartHrSwitchTile({
+    super.key,
+    this.leading,
+    required this.title,
+    this.subtitle,
+    required this.value,
+    required this.onChanged,
+    this.contentPadding = EdgeInsets.zero,
+    this.dense = false,
+    this.activeColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onChanged != null;
+    final ink = SmartHrTheme.inkColor(context);
+    final muted = SmartHrTheme.mutedInk(context);
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: enabled ? () => onChanged!(!value) : null,
+        child: Padding(
+          padding: contentPadding == EdgeInsets.zero
+              ? EdgeInsets.symmetric(vertical: dense ? 6 : 8, horizontal: 2)
+              : contentPadding,
+          child: Row(
+            crossAxisAlignment: subtitle != null
+                ? CrossAxisAlignment.start
+                : CrossAxisAlignment.center,
+            children: [
+              if (leading != null) ...[
+                IconTheme(
+                  data: IconThemeData(
+                    size: 20,
+                    color: SmartHrTheme.isDark(context)
+                        ? SmartHrTheme.darkPrimary
+                        : SmartHrTheme.primary,
+                  ),
+                  child: leading!,
+                ),
+                const SizedBox(width: 12),
+              ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    DefaultTextStyle(
+                      style: Theme.of(context).textTheme.bodyMedium!.copyWith(
+                            fontSize: dense ? 13.5 : 14.5,
+                            fontWeight: FontWeight.w600,
+                            color: enabled ? ink : muted,
+                          ),
+                      child: title,
+                    ),
+                    if (subtitle != null) ...[
+                      const SizedBox(height: 2),
+                      DefaultTextStyle(
+                        style: Theme.of(context).textTheme.bodySmall!.copyWith(
+                              fontSize: dense ? 11.5 : 12,
+                              color: muted,
+                            ),
+                        child: subtitle!,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              SmartHrSwitch(
+                value: value,
+                onChanged: onChanged,
+                activeColor: activeColor,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

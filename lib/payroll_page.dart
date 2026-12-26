@@ -17,6 +17,8 @@ import 'smarthr_error_messages.dart';
 import 'smarthr_payslip_pdf.dart';
 import 'corporate_module_ui.dart';
 import 'smarthr_theme.dart';
+import 'smarthr_charts.dart';
+import 'payroll_draft_editor.dart';
 import 'dart:convert';
 import 'package:excel/excel.dart' as xl;
 import 'xlsx_export.dart' as xlsx_export;
@@ -732,7 +734,7 @@ class _PayrollPageState extends State<PayrollPage> {
       title:const Text('Attendance salary proration'),
       content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
         employeePicker(ctx, employee, (v) => update(() => employee = v)),
-        SwitchListTile(title:const Text('Prorate base salary'),value:enabled,onChanged:(v)=>update(()=>enabled=v)),
+        SmartHrSwitchTile(title:const Text('Prorate base salary'),value:enabled,onChanged:(v)=>update(()=>enabled=v)),
         SmartHrKeyboardField(controller:days,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'Expected work days (1–31)',border:OutlineInputBorder())),
         const SmartHrHelpNote('Pay is based on eligible attendance and paid days. Review before saving.'),
       ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),
@@ -1066,6 +1068,52 @@ class _PayrollPageState extends State<PayrollPage> {
           : ListView(children: [
               const Text('Figures are from saved payroll runs; draft runs may change.'),
               const SizedBox(height: 12),
+              SmartHrBarChart(
+                height: 165,
+                bars: [
+                  for (final row in summaries.take(6).toList().reversed)
+                    SmartHrChartSlice(
+                      label: row['month'].toString().length >= 7
+                          ? row['month'].toString().substring(0, 7)
+                          : row['month'].toString(),
+                      value: numValue(row['net']),
+                      valueText: '₹${(numValue(row['net']) / 1000).toStringAsFixed(1)}k',
+                      color: row['status'] == 'approved'
+                          ? const Color(0xFF059669)
+                          : const Color(0xFF2563EB),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Builder(builder: (_) {
+                final latest = summaries.first;
+                return SmartHrDonutChart(
+                  size: 145,
+                  centerTitle: money(latest['net']),
+                  centerSubtitle: '${latest['month'].toString().length >= 7 ? latest['month'].toString().substring(0, 7) : latest['month'].toString()} Net',
+                  slices: [
+                    SmartHrChartSlice(
+                      label: 'Net Salary',
+                      value: numValue(latest['net']),
+                      valueText: money(latest['net']),
+                      color: const Color(0xFF16A34A),
+                    ),
+                    SmartHrChartSlice(
+                      label: 'Deductions',
+                      value: numValue(latest['deductions']),
+                      valueText: money(latest['deductions']),
+                      color: const Color(0xFFDC2626),
+                    ),
+                    SmartHrChartSlice(
+                      label: 'Overtime Pay',
+                      value: numValue(latest['overtime']),
+                      valueText: money(latest['overtime']),
+                      color: const Color(0xFFF59E0B),
+                    ),
+                  ],
+                );
+              }),
+              const SizedBox(height: 14),
               for (final row in summaries) Card(child: Padding(
                 padding: const EdgeInsets.all(12),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1195,17 +1243,115 @@ class _PayrollPageState extends State<PayrollPage> {
 
 
 
+  String _formatAuditTime(Object? raw) {
+    final dt = DateTime.tryParse('${raw ?? ''}')?.toLocal();
+    if (dt == null) return '${raw ?? 'Unknown'}';
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(dt.day)}/${two(dt.month)}/${dt.year} ${two(dt.hour)}:${two(dt.minute)}';
+  }
+
+  String _auditTableLabel(Object? raw) {
+    switch ('${raw ?? ''} '.trim()) {
+      case 'payroll_runs':
+        return 'Payroll Run';
+      case 'payroll_items':
+        return 'Payroll Item';
+      case 'salary_structures':
+        return 'Salary Structure';
+      case 'salary_structure_versions':
+        return 'Salary Version';
+      case 'employee_loans':
+        return 'Employee Loan';
+      case 'salary_advances':
+        return 'Salary Advance';
+      case 'payroll_extra_payments':
+        return 'Extra Payment';
+      default:
+        final cleaned = '${raw ?? 'Payroll'}'.replaceAll('_', ' ').trim();
+        return cleaned.isEmpty ? 'Payroll' : cleaned;
+    }
+  }
+
+  String _auditActionLabel(Object? raw) {
+    switch ('${raw ?? ''}'.toUpperCase()) {
+      case 'INSERT':
+        return 'Created';
+      case 'UPDATE':
+        return 'Updated';
+      case 'DELETE':
+        return 'Removed';
+      default:
+        return '${raw ?? 'Action'}';
+    }
+  }
+
+  String _auditActorLabel(Object? actorId) {
+    final id = actorId?.toString().trim() ?? '';
+    if (id.isEmpty) return 'System';
+    final name = employeeName(id);
+    final code = assignedEmployeeCodes[id]?.trim() ?? '';
+    if (name == 'Employee' && !employees.any((e) => e['id']?.toString() == id)) {
+      return code.isNotEmpty ? 'Staff ($code)' : 'HR / Admin';
+    }
+    return code.isNotEmpty ? '$name ($code)' : name;
+  }
+
+  String _auditSummaryLine(Map<String, dynamic> entry, Map<String, dynamic> details) {
+    final parts = <String>[];
+    final payMonth = details['pay_month']?.toString().trim() ?? '';
+    if (payMonth.isNotEmpty) parts.add('Month: $payMonth');
+    final empId = details['employee_id']?.toString().trim() ?? '';
+    if (empId.isNotEmpty) {
+      final code = assignedEmployeeCodes[empId]?.trim() ?? '';
+      parts.add('Employee: ${employeeName(empId)}${code.isNotEmpty ? ' ($code)' : ''}');
+    }
+    if (details['old_status'] != null && details['new_status'] != null) {
+      parts.add('Status: ${details['old_status']} -> ${details['new_status']}');
+    } else if (details['new_status'] != null) {
+      parts.add('Status: ${details['new_status']}');
+    }
+    for (final k in const ['net', 'gross', 'bonus', 'overtime_pay', 'deductions']) {
+      if (details[k] != null) {
+        parts.add('${k.replaceAll('_', ' ')}: ${details[k]}');
+      }
+    }
+    if (parts.isEmpty) {
+      final recId = entry['record_id']?.toString() ?? '';
+      if (recId.isNotEmpty) parts.add('Ref: $recId');
+    }
+    return parts.join(' • ');
+  }
+
   // Export the same HR-authorized audit records shown in the history dialog.
   // CSV cells are escaped to avoid spreadsheet formula execution.
   Future<void> exportPayrollAudit(List<Map<String, dynamic>> entries) async {
     if (!widget.admin || entries.isEmpty) return;
     final rows = <String>[
-      ['Timestamp (UTC)', 'Actor ID', 'Table', 'Action', 'Record ID',
+      ['Timestamp (Local)', 'Timestamp (UTC)', 'Actor', 'Actor Employee ID',
+       'Section', 'Action', 'Status', 'Summary', 'Record ID',
        'Payroll Run ID', 'Details'].map(csvCell).join(','),
       for (final entry in entries)
-        [entry['created_at'], entry['actor_id'], entry['table_name'],
-         entry['action'], entry['record_id'], entry['run_id'],
-         jsonEncode(entry['details'] ?? {})].map(csvCell).join(','),
+        () {
+          final details = entry['details'] is Map
+              ? Map<String, dynamic>.from(entry['details'] as Map)
+              : <String, dynamic>{};
+          final actorId = entry['actor_id']?.toString() ?? '';
+          final actorName = actorId.isEmpty ? 'System' : employeeName(actorId);
+          final actorCode = actorId.isEmpty ? '' : (assignedEmployeeCodes[actorId] ?? 'Not assigned');
+          return [
+            _formatAuditTime(entry['created_at']),
+            entry['created_at'],
+            actorName,
+            actorCode,
+            _auditTableLabel(entry['table_name']),
+            _auditActionLabel(entry['action']),
+            details['new_status'] ?? '',
+            _auditSummaryLine(entry, details),
+            entry['record_id'],
+            entry['run_id'],
+            jsonEncode(details),
+          ].map(csvCell).join(',');
+        }(),
     ];
     try {
       final bytes = Uint8List.fromList(
@@ -1227,28 +1373,57 @@ class _PayrollPageState extends State<PayrollPage> {
           .order('created_at', ascending: false).limit(150);
       if (!mounted) return;
       final entries = List<Map<String, dynamic>>.from(result);
-      await showDialog<void>(context: context, builder: (ctx) => _PayrollDialog(
-        title: const Text('Payroll audit & approval history (latest 150)'),
-        content: SizedBox(width: 680, height: 480, child: entries.isEmpty
-          ? const Center(child: Text('No audit events recorded yet.'))
+      final size = smartHrBulkDialogSize(context, maxWidth: 680, maxHeight: 560);
+      await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+        insetPadding: smartHrDialogInsetPadding,
+        title: SmartHrDialogHeader(
+          icon: Icons.manage_history,
+          title: 'Payroll Audit History',
+          subtitle: entries.isEmpty ? 'No recorded events yet' : 'Latest ${entries.length} recorded changes',
+        ),
+        content: SizedBox(width: size.width, height: size.height, child: entries.isEmpty
+          ? const SmartHrEmptyCard(
+              icon: Icons.history_toggle_off,
+              title: 'No audit events recorded yet',
+              subtitle: 'Payroll generation, adjustments, and approvals will appear here.',
+            )
           : ListView.builder(itemCount: entries.length, itemBuilder: (context, index) {
               final e = entries[index];
-              final details = e['details'] as Map<String, dynamic>? ?? {};
-              final timestamp = DateTime.tryParse('${e['created_at']}')?.toLocal().toString() ?? '${e['created_at']}';
-              final status = details['new_status'] == null ? '' : ' • Status: ${details['new_status']}';
-              return ListTile(
-                leading: const Icon(Icons.history),
-                title: Text('${e['table_name']} • ${e['action']}$status'),
-                subtitle: SelectableText('$timestamp\nActor: ${e['actor_id'] ?? 'unknown'}\nRecord: ${e['record_id']}'),
-                isThreeLine: true,
+              final details = e['details'] is Map
+                  ? Map<String, dynamic>.from(e['details'] as Map)
+                  : <String, dynamic>{};
+              final timestamp = _formatAuditTime(e['created_at']);
+              final status = details['new_status']?.toString();
+              final summary = _auditSummaryLine(e, details);
+              return Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                child: ListTile(
+                  leading: const CircleAvatar(
+                    backgroundColor: Color(0xFFEAF2FF),
+                    child: Icon(Icons.history, color: Color(0xFF0756B8), size: 20),
+                  ),
+                  title: Text(
+                    '${_auditTableLabel(e['table_name'])} • ${_auditActionLabel(e['action'])}',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: SelectableText(
+                    '$timestamp  •  Actor: ${_auditActorLabel(e['actor_id'])}'
+                    '${summary.isNotEmpty ? '\n$summary' : ''}',
+                  ),
+                  trailing: status == null || status.isEmpty
+                      ? null
+                      : SmartHrStatusPill(status),
+                  isThreeLine: true,
+                ),
               );
             })),
         actions: [
-          TextButton(
+          OutlinedButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+          FilledButton.icon(
             onPressed: entries.isEmpty ? null : () => exportPayrollAudit(entries),
-            child: const Text('Export audit CSV'),
+            icon: const Icon(Icons.file_download_outlined, size: 18),
+            label: const Text('Export audit CSV'),
           ),
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
         ],
       ));
     } catch (e) {
@@ -1329,6 +1504,22 @@ class _PayrollPageState extends State<PayrollPage> {
         ),
         actions: [
           if (widget.admin && selectedStatus == 'draft') ...[
+            FilledButton.icon(
+              onPressed: () async {
+                Navigator.pop(dialogContext);
+                final id = item['employee_id'].toString();
+                final changed = await showPayrollDraftEditDialog(
+                  context: context,
+                  db: db,
+                  item: item,
+                  employeeName: employeeName(id),
+                  employeeCode: employeeCode(id),
+                );
+                if (changed && mounted) await load();
+              },
+              icon: const Icon(Icons.edit_outlined, size: 18),
+              label: const Text('Edit salary'),
+            ),
             OutlinedButton.icon(
               onPressed: () {
                 Navigator.pop(dialogContext);
@@ -1416,6 +1607,10 @@ class _PayrollPageState extends State<PayrollPage> {
     final maxPage = filtered.isEmpty ? 0 : (filtered.length - 1) ~/ _registerPageSize;
     final page = _registerPage.clamp(0, maxPage).toInt();
     final visible = filtered.skip(page * _registerPageSize).take(_registerPageSize).toList();
+    final isDark = SmartHrTheme.isDark(context);
+    final totalBasicHra = items.fold<double>(0, (a, b) => a + numValue(b['basic']) + numValue(b['hra']));
+    final totalExtras = items.fold<double>(0, (a, b) => a + numValue(b['allowances']) + numValue(b['bonus']) + numValue(b['incentive']) + numValue(b['arrears']) + numValue(b['overtime_pay']));
+    final totalDed = items.fold<double>(0, (a, b) => a + numValue(b['deductions']));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const SizedBox(height: 18),
       Row(children: [
@@ -1425,10 +1620,40 @@ class _PayrollPageState extends State<PayrollPage> {
         Expanded(child: _registerMetric('Total Net Salary', money(net),
           Icons.account_balance_wallet_outlined, const Color(0xFFE1F9EE), const Color(0xFF08743D))),
       ]),
+      if (items.isNotEmpty) ...[
+        const SizedBox(height: 14),
+        SmartHrAnalyticsCard(
+          title: 'Payroll Cost Breakdown',
+          subtitle: '${items.length} employees in this run • Tap chart or toggle bar view',
+          icon: Icons.pie_chart_outline_rounded,
+          centerTitle: money(net),
+          centerSubtitle: 'Total Net Pay',
+          slices: [
+            SmartHrChartSlice(
+              label: 'Basic & HRA',
+              value: totalBasicHra,
+              valueText: money(totalBasicHra),
+              color: const Color(0xFF2563EB),
+            ),
+            SmartHrChartSlice(
+              label: 'Allowances & Bonus/OT',
+              value: totalExtras,
+              valueText: money(totalExtras),
+              color: const Color(0xFF0D9488),
+            ),
+            SmartHrChartSlice(
+              label: 'Total Deductions',
+              value: totalDed,
+              valueText: money(totalDed),
+              color: const Color(0xFFEF4444),
+            ),
+          ],
+        ),
+      ],
       const SizedBox(height: 20),
       Row(children: [
-        const Expanded(child: Text('All Employees · Salary Register',
-          style: TextStyle(fontSize: 17, color: ink, fontWeight: FontWeight.w800))),
+        Expanded(child: Text('All Employees · Salary Register',
+          style: TextStyle(fontSize: 17, color: isDark ? SmartHrTheme.darkInk : ink, fontWeight: FontWeight.w800))),
         PopupMenuButton<String>(tooltip: 'Export complete payroll run',
           enabled: !busy && items.isNotEmpty,
           onSelected: (v) {
@@ -1448,11 +1673,23 @@ class _PayrollPageState extends State<PayrollPage> {
         ),
       ]),
       const SizedBox(height: 10),
-      const Row(children: [Icon(Icons.swipe, size: 15, color: Color(0xFF64748B)), SizedBox(width: 6), Text('Scroll horizontally to view all salary columns', style: TextStyle(fontSize: 11, color: Color(0xFF64748B)))]),
+      const Row(children: [
+        Icon(Icons.swipe, size: 15, color: Color(0xFF64748B)),
+        SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            'Scroll horizontally to view all salary columns',
+            style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+          ),
+        ),
+      ]),
       const SizedBox(height: 6),
       Container(clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0xFFD5E3F5))),
+        decoration: BoxDecoration(
+          color: SmartHrTheme.surface(context),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: SmartHrTheme.border(context)),
+        ),
         child: Scrollbar(controller: _registerHorizontalController, thumbVisibility: true, trackVisibility: true, scrollbarOrientation: ScrollbarOrientation.bottom, child: SingleChildScrollView(controller: _registerHorizontalController, scrollDirection: Axis.horizontal, child: DataTable(
           headingRowColor: WidgetStateProperty.all(navy),
           dataRowMinHeight: 48, dataRowMaxHeight: 54,
@@ -1464,19 +1701,20 @@ class _PayrollPageState extends State<PayrollPage> {
                 child: Text(h, style: const TextStyle(color: Colors.white,
                   fontSize: 12, fontWeight: FontWeight.w800)))),
               if (h == 'Employee Name')
-                const DataColumn(label: SizedBox(
-                  width: 64,
-                  child: Text('Payslip', style: TextStyle(color: Colors.white,
-                    fontSize: 12, fontWeight: FontWeight.w800)))),
+                DataColumn(label: SizedBox(
+                  width: widget.admin && selectedStatus == 'draft' ? 92 : 64,
+                  child: Text(
+                    widget.admin && selectedStatus == 'draft'
+                        ? 'Edit / Slip'
+                        : 'Payslip',
+                    style: const TextStyle(color: Colors.white,
+                      fontSize: 12, fontWeight: FontWeight.w800),
+                  ),
+                )),
             ],
           ],
           rows: [for (var j = 0; j < visible.length; j++) DataRow(
-            color: WidgetStateProperty.resolveWith((states) {
-              if (states.contains(WidgetState.hovered)) {
-                return const Color(0xFFE8F1FF);
-              }
-              return j.isEven ? Colors.white : const Color(0xFFF6F9FF);
-            }),
+            color: smartHrZebraRowColor(j),
             onSelectChanged: (_) => showPayslipBreakdown(visible[j]),
             cells: [
               for (var c = 0; c < _registerHeaders.length; c++) ...[
@@ -1486,58 +1724,106 @@ class _PayrollPageState extends State<PayrollPage> {
                     style: TextStyle(fontSize: 12,
                       fontWeight: _registerHeaders[c] == 'Net Salary' ? FontWeight.w800 : FontWeight.w500,
                       color: _registerHeaders[c] == 'Net Salary'
-                          ? const Color(0xFF08743D)
+                          ? (isDark ? const Color(0xFF4ADE80) : const Color(0xFF08743D))
                           : (_registerHeaders[c] == 'LOP Cut' || _registerHeaders[c] == 'Total Deductions'
-                              ? const Color(0xFFB42318)
-                              : ink)))),
+                              ? (isDark ? const Color(0xFFFCA5A5) : const Color(0xFFB42318))
+                              : (isDark ? SmartHrTheme.darkInk : ink))))),
                 if (_registerHeaders[c] == 'Employee Name')
-                  DataCell(IconButton(
-                    tooltip: selectedStatus == 'approved'
-                        ? 'Download individual payslip PDF'
-                        : 'Payslip PDF available after approval',
-                    onPressed: selectedStatus == 'approved'
-                        ? () => sharePayslip(visible[j])
-                        : null,
-                    icon: Icon(
-                      Icons.picture_as_pdf_outlined,
-                      color: selectedStatus == 'approved'
-                          ? const Color(0xFF1763BD)
-                          : Colors.grey,
-                    ),
+                  DataCell(Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (widget.admin && selectedStatus == 'draft')
+                        IconButton(
+                          tooltip: 'Edit draft salary',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () async {
+                            final row = visible[j];
+                            final id = row['employee_id'].toString();
+                            final changed = await showPayrollDraftEditDialog(
+                              context: context,
+                              db: db,
+                              item: row,
+                              employeeName: employeeName(id),
+                              employeeCode: employeeCode(id),
+                            );
+                            if (changed && mounted) await load();
+                          },
+                          icon: const Icon(
+                            Icons.edit_outlined,
+                            size: 20,
+                            color: Color(0xFF0756B8),
+                          ),
+                        ),
+                      IconButton(
+                        tooltip: selectedStatus == 'approved'
+                            ? 'Download individual payslip PDF'
+                            : 'Payslip PDF available after approval',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: selectedStatus == 'approved'
+                            ? () => sharePayslip(visible[j])
+                            : null,
+                        icon: Icon(
+                          Icons.picture_as_pdf_outlined,
+                          size: 20,
+                          color: selectedStatus == 'approved'
+                              ? const Color(0xFF1763BD)
+                              : Colors.grey,
+                        ),
+                      ),
+                    ],
                   )),
               ],
             ])],
         )))),
-      if (filtered.isEmpty) const Padding(padding: EdgeInsets.all(14),
-        child: Text('No employees match the selected filters.')),
+      if (filtered.isEmpty) const Padding(padding: EdgeInsets.only(top: 10),
+        child: SmartHrEmptyCard(
+          icon: Icons.filter_alt_off_outlined,
+          title: 'No matching payroll records',
+          subtitle: 'Adjust your employee search or salary status filter.',
+        )),
       const SizedBox(height: 10),
       Row(children: [
         Expanded(child: Text('Showing ${filtered.isEmpty ? 0 : page * _registerPageSize + 1}–${(page * _registerPageSize + visible.length)} of ${filtered.length} employees',
-          style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)))),
+          style: TextStyle(fontSize: 12, color: SmartHrTheme.mutedInk(context)))),
         IconButton(tooltip: 'Previous page', onPressed: page == 0 ? null :
           () => setState(() => _registerPage = page - 1), icon: const Icon(Icons.chevron_left)),
         Text('${page + 1} / ${maxPage + 1}', style: const TextStyle(fontSize: 12)),
         IconButton(tooltip: 'Next page', onPressed: page >= maxPage ? null :
           () => setState(() => _registerPage = page + 1), icon: const Icon(Icons.chevron_right)),
       ]),
-      const Text('LOP estimate = calendar days of the month − payable days (present, weekly off, paid holiday, paid leave). Absent and unpaid leave days are deducted; payroll amounts remain unchanged.',
-        style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+      Text('LOP estimate = calendar days of the month − payable days (present, weekly off, paid holiday, paid leave). Absent and unpaid leave days are deducted; payroll amounts remain unchanged.',
+        style: TextStyle(fontSize: 11, color: SmartHrTheme.mutedInk(context), height: 1.35)),
     ]);
   }
 
-  Widget _registerMetric(String title, String value, IconData icon, Color bg, Color accent) =>
-    Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(
-      color: bg, borderRadius: BorderRadius.circular(12),
-      border: Border.all(color: const Color(0xFFC6DCF7))),
-      child: Row(children: [Icon(icon, size: 29, color: accent),
+  Widget _registerMetric(String title, String value, IconData icon, Color bg, Color accent) {
+    final dark = SmartHrTheme.isDark(context);
+    final tileBg = dark
+        ? Color.alphaBlend(accent.withValues(alpha: .16), SmartHrTheme.surface(context))
+        : bg;
+    final tileBorder = dark ? accent.withValues(alpha: .36) : const Color(0xFFC6DCF7);
+    final labelColor = dark ? SmartHrTheme.mutedInk(context) : const Color(0xFF244264);
+    return Container(padding: const EdgeInsets.all(14), decoration: BoxDecoration(
+      color: tileBg, borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: tileBorder)),
+      child: Row(children: [
+        Container(
+          padding: const EdgeInsets.all(9),
+          decoration: BoxDecoration(
+            color: accent.withValues(alpha: dark ? .20 : .12),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Icon(icon, size: 22, color: accent),
+        ),
         const SizedBox(width: 12), Expanded(child: Column(
           crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(title, style: const TextStyle(fontSize: 12, color: Color(0xFF244264))),
-          const SizedBox(height: 5),
+          Text(title, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: labelColor)),
+          const SizedBox(height: 4),
           FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
-            child: Text(value, style: TextStyle(fontSize: 22, color: accent,
+            child: Text(value, style: TextStyle(fontSize: 21, color: accent,
               fontWeight: FontWeight.w800))),
         ]))]));
+  }
 
   Future<void> exportPayrollRegisterPdf() async {
     if (selectedRun == null || items.isEmpty || busy) return;
@@ -1630,23 +1916,27 @@ class _PayrollPageState extends State<PayrollPage> {
     final label = kind == 'Arrears' ? 'Increment Arrears' : kind;
     const names = ['January','February','March','April','May','June','July','August','September','October','November','December'];
     final monthLabel = '${names[month.month - 1]} ${month.year}';
+    final dark = SmartHrTheme.isDark(context);
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
-      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         child: Row(children: [
           Container(padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(color: const Color(0xFFFFF0E3), borderRadius: BorderRadius.circular(12)),
+            decoration: BoxDecoration(
+              color: const Color(0xFFE87919).withValues(alpha: dark ? .20 : .12),
+              borderRadius: BorderRadius.circular(12),
+            ),
             child: Icon(kind == 'Bonus' ? Icons.card_giftcard : kind == 'Incentive' ? Icons.emoji_events_outlined : Icons.trending_up, color: const Color(0xFFE87919))),
           const SizedBox(width: 12),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('$monthLabel – $label', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
             const SizedBox(height: 4),
-            Text('Credited: ${extraDate(row['paid_at'])}', style: const TextStyle(fontSize: 12, color: Color(0xFF637395))),
+            Text('Credited: ${extraDate(row['paid_at'])}', style: TextStyle(fontSize: 12, color: SmartHrTheme.mutedInk(context))),
             const SizedBox(height: 4),
             Text('$label amount: ${money(row['amount'])}  •  Paid', style: const TextStyle(fontWeight: FontWeight.w600)),
           ])),
           IconButton(tooltip: 'Download / share PDF', onPressed: () => shareExtraPayment(row),
-            icon: const Icon(Icons.picture_as_pdf_outlined, color: Color(0xFF1763BD))),
+            icon: Icon(Icons.picture_as_pdf_outlined, color: dark ? const Color(0xFF60A5FA) : const Color(0xFF1763BD))),
         ])),
     );
   }
@@ -1694,7 +1984,7 @@ class _PayrollPageState extends State<PayrollPage> {
       ]),
       const SizedBox(height: 16),
     ],
-    if(widget.admin)Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18), border: Border.all(color: const Color(0xFFDCE7F5))), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    if(widget.admin)Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: SmartHrTheme.surface(context), borderRadius: BorderRadius.circular(18), border: Border.all(color: SmartHrTheme.border(context))), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       SmartHrResponsiveGrid(
         mobileColumns: 2,
         tabletColumns: 3,
@@ -1742,12 +2032,16 @@ class _PayrollPageState extends State<PayrollPage> {
     ])),
     if (widget.admin && _monthUnlockError != null && !selectedMonthHasRun)
       Padding(padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Text(_monthUnlockError!, style: const TextStyle(color: Colors.red))),
+        child: Text(_monthUnlockError!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
     if(widget.admin && selectedStatus=='approved' && items.isNotEmpty)Padding(padding:const EdgeInsets.symmetric(vertical:8),child:OutlinedButton.icon(onPressed:busy?null:exportBankSheet,icon:const Icon(Icons.file_download),label:const Text('Export bank payment CSV'))),
     if(widget.admin && !selectedMonthHasRun && !busy)
       const Padding(
         padding: EdgeInsets.symmetric(vertical: 8),
-        child: Text('No payroll generated for the selected month. Review salary settings before generating.'),
+        child: SmartHrEmptyCard(
+          icon: Icons.account_balance_wallet_outlined,
+          title: 'No payroll generated',
+          subtitle: 'Review salary settings before generating payroll for the selected month.',
+        ),
       ),
     if (!widget.admin)
       Padding(
@@ -1965,11 +2259,20 @@ class _PayrollPageState extends State<PayrollPage> {
       });
     }})),
     if (widget.admin) _payrollRegister(),
-    if(items.isEmpty && !busy)Padding(padding:const EdgeInsets.all(16),child:Text(widget.admin || runs.isEmpty ? 'No payroll entries available.' : 'No payslip available for ${month.year}-${month.month.toString().padLeft(2, '0')}. Choose another month above.')),
-    if(items.isNotEmpty)const Padding(
-      padding: EdgeInsets.symmetric(vertical: 8),
+    if(items.isEmpty && !busy) Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: SmartHrEmptyCard(
+        icon: Icons.receipt_long_outlined,
+        title: 'No payslip entries available',
+        subtitle: widget.admin || runs.isEmpty
+            ? 'No payroll entries available for the selected run.'
+            : 'No payslip available for ${month.year}-${month.month.toString().padLeft(2, '0')}. Choose another month above.',
+      ),
+    ),
+    if(items.isNotEmpty) Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Text('Tap any payroll entry to view a detailed salary breakdown.',
-        style: TextStyle(fontSize: 12, color: Color(0xFF637395))),
+        style: TextStyle(fontSize: 12, color: SmartHrTheme.mutedInk(context))),
     ),
     if (!widget.admin) ...[
     for(final item in items.where((item) {
@@ -1977,11 +2280,14 @@ class _PayrollPageState extends State<PayrollPage> {
       return currentUid != null && item['employee_id']?.toString() == currentUid;
     }))Card(
       margin: const EdgeInsets.only(bottom: 10),
-      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         child: Row(children: [
           Container(padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(color: const Color(0xFFEAF2FF), borderRadius: BorderRadius.circular(12)),
-            child: const Icon(Icons.receipt_long_outlined, color: Color(0xFF1763BD))),
+            decoration: BoxDecoration(
+              color: SmartHrTheme.primary.withValues(alpha: SmartHrTheme.isDark(context) ? .20 : .10),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(Icons.receipt_long_outlined, color: SmartHrTheme.isDark(context) ? const Color(0xFF60A5FA) : const Color(0xFF1763BD))),
           const SizedBox(width: 12),
           Expanded(child: InkWell(onTap: () => showPayslipBreakdown(item),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1989,14 +2295,20 @@ class _PayrollPageState extends State<PayrollPage> {
                 style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
               const SizedBox(height: 4),
               Text('Month: $payslipMonthLabel  •  Created: $payslipCreatedDate',
-                style: const TextStyle(fontSize: 12, color: Color(0xFF637395))),
-              const SizedBox(height: 4),
-              Text('Net salary: ${money(item['net'])}  •  ${selectedStatus ?? 'Unknown'}',
-                style: const TextStyle(fontWeight: FontWeight.w600)),
+                style: TextStyle(fontSize: 12, color: SmartHrTheme.mutedInk(context))),
+              const SizedBox(height: 6),
+              Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                Text('Net salary: ${money(item['net'])}',
+                  style: const TextStyle(fontWeight: FontWeight.w700)),
+                SmartHrStatusPill(
+                  (selectedStatus ?? 'Unknown').toUpperCase(),
+                  color: selectedStatus == 'approved' ? const Color(0xFF16A34A) : const Color(0xFFD97706),
+                ),
+              ]),
             ]))),
           IconButton(tooltip: selectedStatus == 'approved' ? 'Download / share PDF' : 'PDF available after approval',
             onPressed: selectedStatus == 'approved' ? () => sharePayslip(item) : null,
-            icon: const Icon(Icons.picture_as_pdf_outlined, color: Color(0xFF1763BD))),
+            icon: Icon(Icons.picture_as_pdf_outlined, color: selectedStatus == 'approved' ? (SmartHrTheme.isDark(context) ? const Color(0xFF60A5FA) : const Color(0xFF1763BD)) : SmartHrTheme.mutedInk(context))),
           if (widget.admin && selectedStatus == 'draft')
             PopupMenuButton<String>(tooltip: 'Payroll actions',
               onSelected: (action) { if (action == 'adjust') { adjust(item); }
@@ -2020,19 +2332,34 @@ class _PayrollTile extends StatelessWidget {
   final Widget icon;
   final Widget label;
   @override
-  Widget build(BuildContext context) => ConstrainedBox(
-    constraints: const BoxConstraints(minHeight: 60),
-    child: Material(
-      color: const Color(0xFFF8FAFF),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: const BorderSide(color: Color(0xFFD5E4F8))),
-      child: InkWell(onTap: onPressed, borderRadius: BorderRadius.circular(12), child: Padding(
-        padding: const EdgeInsets.all(8), child: Row(children: [
-          Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: const Color(0xFFE4EFFF), borderRadius: BorderRadius.circular(9)), child: IconTheme(data: IconThemeData(color: onPressed == null ? Colors.grey : const Color(0xFF0964CE), size: 20), child: icon)),
-          const SizedBox(width: 8), Expanded(child: DefaultTextStyle(maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: onPressed == null ? Colors.grey : const Color(0xFF102C52)), child: label)),
-        ]),
-      )),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final dark = SmartHrTheme.isDark(context);
+    final disabled = onPressed == null;
+    final accent = dark ? const Color(0xFF60A5FA) : const Color(0xFF0964CE);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 60),
+      child: Material(
+        color: SmartHrTheme.subtleSurface(context),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: SmartHrTheme.border(context))),
+        child: InkWell(onTap: onPressed, borderRadius: BorderRadius.circular(12), child: Padding(
+          padding: const EdgeInsets.all(8), child: Row(children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: dark ? .18 : .12),
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: IconTheme(
+                data: IconThemeData(color: disabled ? SmartHrTheme.mutedInk(context) : accent, size: 20),
+                child: icon,
+              ),
+            ),
+            const SizedBox(width: 8), Expanded(child: DefaultTextStyle(maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: disabled ? SmartHrTheme.mutedInk(context) : SmartHrTheme.inkColor(context)), child: label)),
+          ]),
+        )),
+      ),
+    );
+  }
 }
 
 class _PayrollDialog extends StatelessWidget {
@@ -2043,7 +2370,7 @@ class _PayrollDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) => AlertDialog(
     insetPadding: smartHrDialogInsetPadding,
-    backgroundColor: Colors.white,
+    backgroundColor: SmartHrTheme.surface(context),
     surfaceTintColor: Colors.transparent,
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
     titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 12),

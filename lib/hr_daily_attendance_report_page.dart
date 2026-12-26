@@ -28,6 +28,7 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
   final db = Supabase.instance.client;
   DateTime day = DateTime.now();
   bool loading = false;
+  bool shiftViewMode = false;
   int _loadSeq = 0;
   String? error;
   String branch = 'all', department = 'all', shift = 'all', status = 'All', search = '';
@@ -97,7 +98,7 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
         final allShifts = <Map<String, dynamic>>[];
         for (var offset = 0; ; offset += 500) {
           final batch = await db.from('shift_assignments')
-              .select('employee_id,work_date,shift_templates(start_time,end_time,grace_minutes)')
+              .select('employee_id,work_date,shift_templates(name,start_time,end_time,grace_minutes)')
               .gte('work_date', previousKey).lte('work_date', selectedKey)
               .order('work_date').order('employee_id').range(offset, offset + 499);
           allShifts.addAll(List<Map<String, dynamic>>.from(batch));
@@ -244,7 +245,11 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
               clockIn.isBefore(nextDayStart) &&
               (previousShiftCutoff == null || !clockIn.isBefore(previousShiftCutoff));
         }).toList();
-        final shiftLabel = assigned == null ? 'Unassigned' : '${shiftTime(startTime)} - ${shiftTime(endTime)}${smarthrShiftBadge(startTime, endTime)}';
+        final shiftTitle = shiftData['name']?.toString().trim() ?? '';
+        final shiftRange = '${shiftTime(startTime)} - ${shiftTime(endTime)}${smarthrShiftBadge(startTime, endTime)}';
+        final shiftLabel = assigned == null
+            ? 'Unassigned'
+            : (shiftTitle.isNotEmpty ? '$shiftTitle ($shiftRange)' : shiftRange);
         final first = sessions.isEmpty ? null : sessions.first['clock_in'];
         final hasOpenSession = sessions.any((s) => s['clock_out'] == null);
         final last = hasOpenSession
@@ -371,14 +376,14 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
     final safeValue = choices.contains(selected) ? selected : 'all';
     return DropdownButtonFormField<String>(
       key: ValueKey('$title-$safeValue-${choices.length}'), initialValue:safeValue, isExpanded:true,
-      decoration:InputDecoration(labelText:title,filled:true,fillColor:Colors.white,border:OutlineInputBorder(borderRadius:BorderRadius.circular(12))),
+      decoration:InputDecoration(labelText:title,filled:true,fillColor:SmartHrTheme.surface(context),border:OutlineInputBorder(borderRadius:BorderRadius.circular(12))),
       items:choices.map((s)=>DropdownMenuItem(value:s,child:Text(s=='all'?'All Shifts':s, maxLines: 1, overflow:TextOverflow.ellipsis))).toList(),onChanged:changed);
   }
   Widget unitDropdown(String title,String value,List<Map<String,dynamic>> options,ValueChanged<String?> changed) {
     final safeValue = (value == 'all' || options.any((r) => r['id'].toString() == value)) ? value : 'all';
     return DropdownButtonFormField<String>(
       key:ValueKey('$title-$safeValue-${options.length}'),initialValue:safeValue,isExpanded:true,
-      decoration:InputDecoration(labelText:title,filled:true,fillColor:Colors.white,border:OutlineInputBorder(borderRadius:BorderRadius.circular(12))),
+      decoration:InputDecoration(labelText:title,filled:true,fillColor:SmartHrTheme.surface(context),border:OutlineInputBorder(borderRadius:BorderRadius.circular(12))),
       items:[DropdownMenuItem(value:'all',child:Text('All $title', maxLines: 1, overflow: TextOverflow.ellipsis)), ...options.map((r)=>DropdownMenuItem(value:r['id'].toString(),child:Text(r['name']?.toString() ?? 'Unnamed', maxLines: 1, overflow:TextOverflow.ellipsis)))],onChanged:changed);
   }
   ({Color accent, Color bg, Color border, Color text}) _statusStyle(String state) {
@@ -490,22 +495,26 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
         }),
         child: Container(
           decoration: BoxDecoration(
-            color: selectedCard ? s.bg.withValues(alpha: 0.45) : Colors.white,
-            borderRadius: BorderRadius.circular(14),
+            color: selectedCard
+                ? s.bg.withValues(alpha: SmartHrTheme.isDark(context) ? 0.22 : 0.45)
+                : SmartHrTheme.surface(context),
+            borderRadius: BorderRadius.circular(18),
             border: Border.all(
-              color: selectedCard ? s.accent : const Color(0xFFE2E8F0),
+              color: selectedCard ? s.accent : SmartHrTheme.border(context),
               width: selectedCard ? 1.5 : 1,
             ),
-            boxShadow: const [
+            boxShadow: [
               BoxShadow(
-                color: Color(0x0A10294B),
-                blurRadius: 10,
-                offset: Offset(0, 3),
+                color: s.accent.withValues(
+                  alpha: SmartHrTheme.isDark(context) ? 0.14 : 0.06,
+                ),
+                blurRadius: 12,
+                offset: const Offset(0, 4),
               ),
             ],
           ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(18),
             child: Container(
               padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
               decoration: BoxDecoration(
@@ -522,7 +531,9 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
                     child: Container(
                       padding: const EdgeInsets.all(7),
                       decoration: BoxDecoration(
-                        color: s.bg,
+                        color: s.bg.withValues(
+                          alpha: SmartHrTheme.isDark(context) ? 0.24 : 1.0,
+                        ),
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: Icon(icon, size: 18, color: s.accent),
@@ -531,10 +542,10 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
                   const SizedBox(height: 6),
                   Text(
                     '$count',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 22,
                       fontWeight: FontWeight.w800,
-                      color: Color(0xFF10294B),
+                      color: SmartHrTheme.inkColor(context),
                       height: 1.1,
                     ),
                   ),
@@ -543,10 +554,10 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
                     name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w600,
-                      color: Color(0xFF475569),
+                      color: SmartHrTheme.mutedInk(context),
                     ),
                   ),
                 ],
@@ -557,15 +568,179 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
       ),
     );
   }
+  Widget _buildShiftBreakdownCard(BuildContext context, List<String> shiftNames, List<Map<String, dynamic>> unitRows) {
+    final isDark = SmartHrTheme.isDark(context);
+    final entries = <String>['all', ...shiftNames];
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(9),
+                  decoration: BoxDecoration(
+                    color: SmartHrTheme.primary.withValues(alpha: isDark ? 0.22 : 0.10),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Icon(
+                    Icons.layers_rounded,
+                    size: 20,
+                    color: isDark ? SmartHrTheme.darkPrimary : SmartHrTheme.primary,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Shift Attendance Overview',
+                        style: TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w800,
+                          color: SmartHrTheme.inkColor(context),
+                        ),
+                      ),
+                      Text(
+                        'Tap any shift below to filter employees (${shiftNames.length} shift groups)',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: SmartHrTheme.mutedInk(context),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (shift != 'all')
+                  TextButton(
+                    onPressed: () => setState(() {
+                      shift = 'all';
+                      pageIndex = 0;
+                      selectedEmployeeIds.clear();
+                    }),
+                    child: const Text('Show all'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (shiftNames.isEmpty)
+              const SmartHrEmptyCard(
+                icon: Icons.layers_clear_outlined,
+                title: 'No shifts found',
+                subtitle: 'No active shift assignments match the current date or unit filters.',
+              )
+            else
+              SmartHrResponsiveGrid(
+                mobileColumns: 1,
+                tabletColumns: 2,
+                desktopColumns: 3,
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  for (final s in entries)
+                    Builder(builder: (context) {
+                      final isAll = s == 'all';
+                      final isSelected = shift == s;
+                      final list = isAll
+                          ? unitRows
+                          : unitRows.where((r) => r['shift'] == s).toList();
+                      final presentCnt = list.where((r) => r['status'] == 'Present' || r['status'] == 'On Duty').length;
+                      final lateCnt = list.where((r) => r['status'] == 'Late').length;
+                      final absentCnt = list.where((r) => r['status'] == 'Absent').length;
+                      final accent = isAll
+                          ? SmartHrTheme.primary
+                          : (s == 'Unassigned' ? const Color(0xFF64748B) : const Color(0xFF008F88));
+                      return Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: () => setState(() {
+                            shift = isAll ? 'all' : (isSelected ? 'all' : s);
+                            pageIndex = 0;
+                            selectedEmployeeIds.clear();
+                          }),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 160),
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: isSelected
+                                  ? accent.withValues(alpha: isDark ? 0.20 : 0.09)
+                                  : SmartHrTheme.subtleSurface(context),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: isSelected ? accent : SmartHrTheme.border(context),
+                                width: isSelected ? 1.5 : 1.0,
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        isAll ? 'All Shifts' : s,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: SmartHrTheme.inkColor(context),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    SmartHrStatusPill('${list.length}', color: accent),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  'Present/Duty: $presentCnt  •  Late: $lateCnt  •  Absent: $absentCnt',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: SmartHrTheme.mutedInk(context),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    }),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    const navy=Color(0xFF10294B);
+    final inkColor = SmartHrTheme.inkColor(context);
+    final mutedColor = SmartHrTheme.mutedInk(context);
+    final isDark = SmartHrTheme.isDark(context);
+    final unitFiltered = rows.where((r) =>
+      (branch == 'all' || r['branch_id']?.toString() == branch) &&
+      (department == 'all' || r['department_id']?.toString() == department)
+    ).toList();
     final selected=filtered;
     final pages = selected.isEmpty ? 1 : (selected.length + pageSize - 1) ~/ pageSize;
     final safePage = pageIndex.clamp(0, pages - 1);
     final visibleRows = selected.skip(safePage * pageSize).take(pageSize).toList();
-    final shiftNames=rows.map((r)=>r['shift'].toString()).toSet().toList()..sort();
-    return Scaffold(backgroundColor:const Color(0xFFF2F6FD),appBar:AppBar(title:const Text('Attendance Report'),actions:[IconButton(tooltip:'Refresh',onPressed:loading?null:load,icon:const Icon(Icons.refresh))]),
+    final shiftNames=rows.map((r)=>r['shift'].toString()).toSet().toList()
+      ..sort((a, b) {
+        if (a == 'Unassigned' && b != 'Unassigned') return 1;
+        if (b == 'Unassigned' && a != 'Unassigned') return -1;
+        return a.compareTo(b);
+      });
+    return Scaffold(appBar:AppBar(title:const Text('Attendance Report'),actions:[IconButton(tooltip:'Refresh',onPressed:loading?null:load,icon:const Icon(Icons.refresh))]),
       body:ListView(padding:const EdgeInsets.all(16),children:[
         const SmartHrSectionHeader(title:'Attendance Report',subtitle:'View, filter and download employees’ attendance',icon:Icons.calendar_month_rounded),
         const SizedBox(height:12),
@@ -576,21 +751,53 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
           spacing: 10,
           runSpacing: 10,
           children: [
-            FilledButton.icon(
-              onPressed: () {},
-              icon: const Icon(Icons.today, size: 18),
-              label: const Text('Daily Attendance', maxLines: 1, overflow: TextOverflow.ellipsis),
-            ),
+            if (!shiftViewMode)
+              FilledButton.icon(
+                onPressed: () => setState(() {
+                  shiftViewMode = false;
+                  shift = 'all';
+                  pageIndex = 0;
+                  selectedEmployeeIds.clear();
+                }),
+                icon: const Icon(Icons.today, size: 18),
+                label: const Text('Daily Attendance', maxLines: 1, overflow: TextOverflow.ellipsis),
+              )
+            else
+              OutlinedButton.icon(
+                onPressed: () => setState(() {
+                  shiftViewMode = false;
+                  shift = 'all';
+                  pageIndex = 0;
+                  selectedEmployeeIds.clear();
+                }),
+                icon: const Icon(Icons.today, size: 18),
+                label: const Text('Daily Attendance', maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
             OutlinedButton.icon(
               onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HrAttendanceReportPage())),
               icon: const Icon(Icons.calendar_view_month, size: 18),
               label: const Text('Monthly Attendance', maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
-            OutlinedButton.icon(
-              onPressed: () => setState(() => shift = shift == 'all' && shiftNames.isNotEmpty ? shiftNames.first : 'all'),
-              icon: const Icon(Icons.layers_outlined, size: 18),
-              label: const Text('Shift Attendance', maxLines: 1, overflow: TextOverflow.ellipsis),
-            ),
+            if (shiftViewMode)
+              FilledButton.icon(
+                onPressed: () => setState(() {
+                  shiftViewMode = false;
+                  pageIndex = 0;
+                  selectedEmployeeIds.clear();
+                }),
+                icon: const Icon(Icons.layers_rounded, size: 18),
+                label: const Text('Shift Attendance', maxLines: 1, overflow: TextOverflow.ellipsis),
+              )
+            else
+              OutlinedButton.icon(
+                onPressed: () => setState(() {
+                  shiftViewMode = true;
+                  pageIndex = 0;
+                  selectedEmployeeIds.clear();
+                }),
+                icon: const Icon(Icons.layers_outlined, size: 18),
+                label: const Text('Shift Attendance', maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
             PopupMenuButton<String>(
               tooltip: 'Export',
               onSelected: export,
@@ -603,7 +810,7 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
                 height: 48,
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFE5F8EA),
+                  color: isDark ? const Color(0xFF143322) : const Color(0xFFE5F8EA),
                   borderRadius: BorderRadius.circular(15),
                   border: Border.all(color: Colors.green),
                 ),
@@ -620,13 +827,17 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
             ),
           ],
         ),
-        const SizedBox(height:16),Container(padding:const EdgeInsets.all(16),decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(16)),child:Column(children:[
+        if (shiftViewMode) ...[
+          const SizedBox(height: 12),
+          _buildShiftBreakdownCard(context, shiftNames, unitFiltered),
+        ],
+        const SizedBox(height:14),Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(children:[
           LayoutBuilder(builder:(context,constraints){final narrow=constraints.maxWidth<750; final width=narrow?constraints.maxWidth:(constraints.maxWidth-36)/4;return Wrap(spacing:12,runSpacing:12,children:[
             SizedBox(width:width,child:InkWell(onTap:() async {final d=await showDatePicker(context:context,initialDate:day,firstDate:DateTime(2020),lastDate:DateTime.now().add(const Duration(days:365)));if(d!=null&&mounted){setState(()=>day=d);load();}},child:InputDecorator(decoration:InputDecoration(labelText:'Date',prefixIcon:const Icon(Icons.calendar_today),border:OutlineInputBorder(borderRadius:BorderRadius.circular(12))),child:Text(dateKey)))),
-            SizedBox(width:width,child:unitDropdown('Branches',branch,branches,(v)=>setState(()=>branch=v??'all'))),
-            SizedBox(width:width,child:unitDropdown('Departments',department,departments,(v)=>setState(()=>department=v??'all'))),
-            SizedBox(width:width,child:dropdown('Shift',shift,['all',...shiftNames],(v)=>setState(()=>shift=v??'all'))),
-          ]);}),const SizedBox(height:14),Align(alignment:Alignment.centerLeft,child:Text('Attendance Status',style:TextStyle(fontWeight:FontWeight.bold,color:navy))),const SizedBox(height:8),SmartHrResponsiveGrid(
+            SizedBox(width:width,child:unitDropdown('Branches',branch,branches,(v)=>setState((){branch=v??'all';pageIndex=0;selectedEmployeeIds.clear();}))),
+            SizedBox(width:width,child:unitDropdown('Departments',department,departments,(v)=>setState((){department=v??'all';pageIndex=0;selectedEmployeeIds.clear();}))),
+            SizedBox(width:width,child:dropdown('Shift',shift,['all',...shiftNames],(v)=>setState((){shift=v??'all';pageIndex=0;selectedEmployeeIds.clear();}))),
+          ]);}),const SizedBox(height:14),Align(alignment:Alignment.centerLeft,child:Text('Attendance Status',style:TextStyle(fontWeight:FontWeight.bold,color:inkColor))),const SizedBox(height:8),SmartHrResponsiveGrid(
             mobileColumns: 3,
             tabletColumns: 5,
             desktopColumns: 9,
@@ -646,9 +857,13 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
                         duration: const Duration(milliseconds: 150),
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                         decoration: BoxDecoration(
-                          color: isSel ? st.bg : const Color(0xFFF6F9FF),
+                          color: isSel
+                              ? st.bg.withValues(alpha: isDark ? 0.28 : 1.0)
+                              : SmartHrTheme.subtleSurface(context),
                           borderRadius: BorderRadius.circular(999),
-                          border: Border.all(color: isSel ? st.border : const Color(0xFFE2E8F0)),
+                          border: Border.all(
+                            color: isSel ? st.accent : SmartHrTheme.border(context),
+                          ),
                         ),
                         child: Center(
                           child: FittedBox(
@@ -666,7 +881,7 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
                                   style: TextStyle(
                                     fontSize: 12,
                                     fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
-                                    color: isSel ? st.text : navy,
+                                    color: isSel ? (isDark ? st.bg : st.text) : inkColor,
                                   ),
                                 ),
                               ],
@@ -678,8 +893,8 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
                   );
                 }),
             ],
-          ),const SizedBox(height:12),Row(children:[Expanded(child:SmartHrKeyboardField(controller:searchInput,onChanged:(s)=>setState((){search=s;pageIndex=0;selectedEmployeeIds.clear();}),decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Search employee name or ID',border:OutlineInputBorder()))),const SizedBox(width:8),TextButton.icon(onPressed:(){searchInput.clear();setState((){branch='all';department='all';shift='all';status='All';search='';pageIndex=0;selectedEmployeeIds.clear();});},icon:const Icon(Icons.restart_alt),label:const Text('Reset'))])])),
-        const SizedBox(height:16),LayoutBuilder(builder:(context,c)=>Wrap(spacing:10,runSpacing:10,children:[
+          ),const SizedBox(height:12),Row(children:[Expanded(child:SmartHrKeyboardField(controller:searchInput,onChanged:(s)=>setState((){search=s;pageIndex=0;selectedEmployeeIds.clear();}),decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Search employee name or ID',border:OutlineInputBorder()))),const SizedBox(width:8),TextButton.icon(onPressed:(){searchInput.clear();setState((){branch='all';department='all';shift='all';status='All';search='';pageIndex=0;selectedEmployeeIds.clear();});},icon:const Icon(Icons.restart_alt),label:const Text('Reset'))])]))),
+        const SizedBox(height:14),LayoutBuilder(builder:(context,c)=>Wrap(spacing:10,runSpacing:10,children:[
           for(final entry in <(String,int,IconData,String)>[
             ('Present',rows.where((r)=>r['status']=='Present').length,Icons.check_circle_outline_rounded,'Present'),
             ('Absent',rows.where((r)=>r['status']=='Absent').length,Icons.cancel_outlined,'Absent'),
@@ -689,11 +904,11 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
             ('Total Employees',rows.length,Icons.groups_rounded,'All'),
           ])
             SizedBox(width:c.maxWidth<700?(c.maxWidth-10)/2:(c.maxWidth<1050?(c.maxWidth-20)/3:(c.maxWidth-50)/6),child:statCard(entry.$1,entry.$2,entry.$3,entry.$4))])),
-        const SizedBox(height:16),if(loading)const LinearProgressIndicator(),if(error!=null)Padding(padding:const EdgeInsets.all(12),child:Text('Report unavailable: $error',style:const TextStyle(color:Colors.red))),
-        Container(decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(16),border:Border.all(color:const Color(0xFFE1E9F5))),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        const SizedBox(height:14),if(loading)const LinearProgressIndicator(),if(error!=null)Padding(padding:const EdgeInsets.all(12),child:Text('Report unavailable: $error',style:TextStyle(color:Theme.of(context).colorScheme.error))),
+        Card(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
           Padding(padding:const EdgeInsets.fromLTRB(14,14,14,6),child:LayoutBuilder(builder: (context, bounds) {
-            final title = Text('Employee attendance  •  ${selected.length} employees${hasSelection ? '  •  ${selectedEmployeeIds.length} selected' : ''}',style:const TextStyle(fontWeight:FontWeight.bold,color:navy));
-            const hint = Row(mainAxisSize:MainAxisSize.min,children:[Icon(Icons.swipe,size:15,color:Color(0xFF64748B)),SizedBox(width:4),Text('Scroll horizontally for all columns',style:TextStyle(fontSize:11,color:Color(0xFF64748B)))]);
+            final title = Text('Employee attendance  •  ${selected.length} employees${hasSelection ? '  •  ${selectedEmployeeIds.length} selected' : ''}',style:TextStyle(fontWeight:FontWeight.bold,color:inkColor));
+            final hint = Row(mainAxisSize:MainAxisSize.min,children:[Icon(Icons.swipe,size:15,color:mutedColor),const SizedBox(width:4),Text('Scroll horizontally for all columns',style:TextStyle(fontSize:11,color:mutedColor))]);
             if (bounds.maxWidth >= 560) {
               return Row(children:[Expanded(child:title), const SizedBox(width: 8), hint]);
             }
@@ -712,9 +927,9 @@ class _HrDailyAttendanceReportPageState extends State<HrDailyAttendanceReportPag
                 child:DataTable(
                   columnSpacing:16,
                   horizontalMargin:12,
-                  headingRowColor:WidgetStateProperty.all(const Color(0xFFDCEAFF)),
+                  headingRowColor:WidgetStateProperty.all(isDark ? SmartHrTheme.darkSubtleSurface : const Color(0xFFDCEAFF)),
                   columns:[DataColumn(label:Checkbox(value:visibleRows.isNotEmpty && visibleRows.every((r)=>selectedEmployeeIds.contains(r['id'].toString())),onChanged:(checked)=>setState((){for(final r in visibleRows){if(checked==true){selectedEmployeeIds.add(r['id'].toString());}else{selectedEmployeeIds.remove(r['id'].toString());}}}))),const DataColumn(label:Text('Employee Code')),const DataColumn(label:Text('Employee Name')),const DataColumn(label:Text('Department')),const DataColumn(label:Text('Branch')),const DataColumn(label:Text('Shift')),const DataColumn(label:Text('Status')),const DataColumn(label:Text('In Time')),const DataColumn(label:Text('Out Time')),const DataColumn(label:Text('Work Duration'))],
-                  rows:visibleRows.asMap().entries.map((entry){final r=entry.value;return DataRow(color:smartHrZebraRowColor(entry.key),cells:[DataCell(Checkbox(value:selectedEmployeeIds.contains(r['id'].toString()),onChanged:(checked)=>setState((){if(checked==true){selectedEmployeeIds.add(r['id'].toString());}else{selectedEmployeeIds.remove(r['id'].toString());}}))),DataCell(Text(r['employee_code'].toString().isEmpty ? 'Not assigned' : r['employee_code'].toString())),DataCell(Column(mainAxisAlignment:MainAxisAlignment.center,crossAxisAlignment:CrossAxisAlignment.start,children:[Text(r['name'].toString(),style:const TextStyle(fontWeight:FontWeight.w600)),Text(r['employee_code'].toString().isEmpty ? 'Code not assigned' : r['employee_code'].toString(),style:const TextStyle(fontSize:10,color:Colors.grey))])),DataCell(Text(label(departments,r['department_id']))),DataCell(Text(label(branches,r['branch_id']))),DataCell(Text(r['shift'].toString())),DataCell(_statusPill(r['status'].toString())),DataCell(Text(r['in'].toString())),DataCell(Text(r['out'].toString())),DataCell(Text(duration(r['minutes'] as int)))]);}).toList()))))),
+                  rows:visibleRows.asMap().entries.map((entry){final r=entry.value;return DataRow(color:smartHrZebraRowColor(entry.key),cells:[DataCell(Checkbox(value:selectedEmployeeIds.contains(r['id'].toString()),onChanged:(checked)=>setState((){if(checked==true){selectedEmployeeIds.add(r['id'].toString());}else{selectedEmployeeIds.remove(r['id'].toString());}}))),DataCell(Text(r['employee_code'].toString().isEmpty ? 'Not assigned' : r['employee_code'].toString())),DataCell(Column(mainAxisAlignment:MainAxisAlignment.center,crossAxisAlignment:CrossAxisAlignment.start,children:[Text(r['name'].toString(),style:const TextStyle(fontWeight:FontWeight.w600)),Text(r['employee_code'].toString().isEmpty ? 'Code not assigned' : r['employee_code'].toString(),style:TextStyle(fontSize:10,color:mutedColor))])),DataCell(Text(label(departments,r['department_id']))),DataCell(Text(label(branches,r['branch_id']))),DataCell(Text(r['shift'].toString())),DataCell(_statusPill(r['status'].toString())),DataCell(Text(r['in'].toString())),DataCell(Text(r['out'].toString())),DataCell(Text(duration(r['minutes'] as int)))]);}).toList()))))),
           Padding(padding:const EdgeInsets.symmetric(horizontal:14,vertical:10),child:Wrap(spacing:12,runSpacing:8,crossAxisAlignment:WrapCrossAlignment.center,children:[Text(selected.isEmpty ? 'Showing 0 employees' : 'Showing ${safePage*pageSize+1}–${safePage*pageSize+visibleRows.length} of ${selected.length} employees'),const SizedBox(width:12),const Text('Rows per page:'),DropdownButton<int>(value:pageSize,items:[10,25,50,100].map((n)=>DropdownMenuItem(value:n,child:Text('$n'))).toList(),onChanged:(n)=>setState((){pageSize=n??50;pageIndex=0;})),IconButton(tooltip:'Previous page',onPressed:safePage>0?()=>setState(()=>pageIndex=safePage-1):null,icon:const Icon(Icons.chevron_left)),Text('${safePage+1} / $pages'),IconButton(tooltip:'Next page',onPressed:safePage<pages-1?()=>setState(()=>pageIndex=safePage+1):null,icon:const Icon(Icons.chevron_right))])),
           if(selected.isEmpty && !loading)const Padding(padding:EdgeInsets.all(16),child:SmartHrEmptyCard(icon:Icons.groups_outlined,title:'No matching employees',subtitle:'Adjust branch, department, shift or status filters above.')),
           const SizedBox(height:4)

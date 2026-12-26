@@ -5,11 +5,20 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'smarthr_celebration.dart';
 import 'smarthr_dialog_utils.dart';
 import 'smarthr_error_messages.dart';
+import 'smarthr_live_tags.dart';
+import 'smarthr_permissions.dart';
 import 'smarthr_theme.dart';
 
 class AnnouncementsEventsPage extends StatefulWidget {
-  const AnnouncementsEventsPage({super.key, required this.admin});
+  const AnnouncementsEventsPage({
+    super.key,
+    required this.admin,
+    this.canManageTags = false,
+    this.tagModules = const [],
+  });
   final bool admin;
+  final bool canManageTags;
+  final List<String> tagModules;
 
   @override
   State<AnnouncementsEventsPage> createState() =>
@@ -554,11 +563,11 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
                     ),
                     const SizedBox(height: 12),
                   ],
-                  const Text(
+                  Text(
                     'Celebration Theme',
                     style: TextStyle(
                       fontWeight: FontWeight.w700,
-                      color: SmartHrTheme.ink,
+                      color: SmartHrTheme.inkColor(ctx),
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -583,14 +592,14 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
                           style: OutlinedButton.styleFrom(
                             backgroundColor: selectedTheme == spec.key
                                 ? spec.accent
-                                : const Color(0xFFF6F9FF),
+                                : SmartHrTheme.subtleSurface(ctx),
                             foregroundColor: selectedTheme == spec.key
                                 ? Colors.white
-                                : SmartHrTheme.ink,
+                                : SmartHrTheme.inkColor(ctx),
                             side: BorderSide(
                               color: selectedTheme == spec.key
                                   ? spec.accent
-                                  : const Color(0xFFD6E3F5),
+                                  : SmartHrTheme.border(ctx),
                             ),
                             padding: const EdgeInsets.symmetric(
                               horizontal: 10,
@@ -624,11 +633,11 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
                       ),
                     ),
                     const SizedBox(height: 10),
-                    const Text(
+                    Text(
                       'When should it appear?',
                       style: TextStyle(
                         fontWeight: FontWeight.w700,
-                        color: SmartHrTheme.ink,
+                        color: SmartHrTheme.inkColor(ctx),
                       ),
                     ),
                     const SizedBox(height: 8),
@@ -682,11 +691,11 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
                       ),
                     ],
                     const SizedBox(height: 12),
-                    const Text(
+                    Text(
                       'Keep active for (auto-expire)',
                       style: TextStyle(
                         fontWeight: FontWeight.w700,
-                        color: SmartHrTheme.ink,
+                        color: SmartHrTheme.inkColor(ctx),
                       ),
                     ),
                     const SizedBox(height: 8),
@@ -956,6 +965,22 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
       appBar: AppBar(
             title: const Text('Announcements & Events'),
             actions: [
+              if (widget.canManageTags)
+                IconButton(
+                  tooltip: 'Manage Live NEW Badges',
+                  onPressed: loading || saving
+                      ? null
+                      : () => SmartHrLiveFeatureTags.showAdminFeatureTagsDialog(
+                            context,
+                            widget.tagModules.isNotEmpty
+                                ? widget.tagModules
+                                : [
+                                    for (final item in smartHrSelectableModules)
+                                      item.id,
+                                  ],
+                          ),
+                  icon: const Icon(Icons.new_releases_outlined, size: 21),
+                ),
               if (widget.admin)
                 IconButton(
                   tooltip: 'Celebration Decorations',
@@ -1002,7 +1027,7 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
                   : RefreshIndicator(
                       onRefresh: refresh,
                       child: ListView(
-                        padding: const EdgeInsets.all(16),
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 84),
                         children: [
                           const SmartHrSectionHeader(
                             title: 'Company Updates',
@@ -1014,7 +1039,7 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
                             const SizedBox(height: 10),
                             Card(
                               child: InkWell(
-                                borderRadius: BorderRadius.circular(20),
+                                borderRadius: BorderRadius.circular(18),
                                 onTap: openDecorationsDialog,
                                 child: Padding(
                                   padding: const EdgeInsets.symmetric(
@@ -1053,9 +1078,9 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
                                               decoration.isActive
                                                   ? 'App Decoration: ${decoSpec.label}'
                                                   : 'App Celebration Decorations',
-                                              style: const TextStyle(
+                                              style: TextStyle(
                                                 fontWeight: FontWeight.w700,
-                                                color: SmartHrTheme.ink,
+                                                color: SmartHrTheme.inkColor(context),
                                               ),
                                             ),
                                             const SizedBox(height: 2),
@@ -1063,17 +1088,17 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
                                               decoration.isActive
                                                   ? '${decoration.displayMode == 'always' ? 'Continuous' : '${decoration.durationSeconds}s'} • ${decoration.displayMode == 'once' ? 'One-time per user' : decoration.displayMode == 'every_open' ? 'Every open' : 'Always active'}'
                                                   : 'Add New Year, Diwali, Christmas or Onam effects app-wide',
-                                              style: const TextStyle(
+                                              style: TextStyle(
                                                 fontSize: 12,
-                                                color: Color(0xFF64748B),
+                                                color: SmartHrTheme.mutedInk(context),
                                               ),
                                             ),
                                           ],
                                         ),
                                       ),
-                                      const Icon(
+                                      Icon(
                                         Icons.chevron_right_rounded,
-                                        color: Color(0xFF64748B),
+                                        color: SmartHrTheme.mutedInk(context),
                                       ),
                                     ],
                                   ),
@@ -1120,6 +1145,7 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
                               final expDate = dateLabel(a['expires_at']);
 
                               return Card(
+                                margin: const EdgeInsets.only(bottom: 10),
                                 child: Padding(
                                   padding: const EdgeInsets.all(16),
                                   child: Column(
@@ -1176,12 +1202,12 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
                                               icon: Icon(
                                                 Icons.delete_outline_rounded,
                                                 size: 19,
-                                                color: Colors.red.shade600,
+                                                color: Theme.of(context).colorScheme.error,
                                               ),
                                             ),
                                         ],
                                       ),
-                                      const SizedBox(height: 8),
+                                      const SizedBox(height: 10),
                                       Text(
                                         '${a['title']}',
                                         style: Theme.of(context)
@@ -1192,7 +1218,7 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
                                             ),
                                       ),
                                       const SizedBox(height: 6),
-                                      Text('${a['message']}'),
+                                      Text('${a['message']}', style: const TextStyle(height: 1.45)),
                                       if (event && dt != null) ...[
                                         const Divider(height: 20),
                                         Wrap(
@@ -1202,24 +1228,34 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
                                             Row(
                                               mainAxisSize: MainAxisSize.min,
                                               children: [
-                                                const Icon(
+                                                Icon(
                                                   Icons.calendar_today_outlined,
-                                                  size: 17,
+                                                  size: 16,
+                                                  color: SmartHrTheme.mutedInk(context),
                                                 ),
                                                 const SizedBox(width: 6),
-                                                Text(dateLabel(dt)),
+                                                Text(
+                                                  dateLabel(dt),
+                                                  style: TextStyle(color: SmartHrTheme.mutedInk(context), fontSize: 13),
+                                                ),
                                               ],
                                             ),
                                             if (a['event_time'] != null)
                                               Row(
                                                 mainAxisSize: MainAxisSize.min,
                                                 children: [
-                                                  const Icon(
+                                                  Icon(
                                                     Icons.access_time,
-                                                    size: 17,
+                                                    size: 16,
+                                                    color: SmartHrTheme.mutedInk(context),
                                                   ),
                                                   const SizedBox(width: 6),
-                                                  Text('${a['event_time']}'),
+                                                  Text(
+                                                    '${a['event_time']}'.length >= 5
+                                                        ? '${a['event_time']}'.substring(0, 5)
+                                                        : '${a['event_time']}',
+                                                    style: TextStyle(color: SmartHrTheme.mutedInk(context), fontSize: 13),
+                                                  ),
                                                 ],
                                               ),
                                             if (a['venue'] != null &&
@@ -1227,13 +1263,17 @@ class _AnnouncementsEventsPageState extends State<AnnouncementsEventsPage> {
                                               Row(
                                                 mainAxisSize: MainAxisSize.min,
                                                 children: [
-                                                  const Icon(
+                                                  Icon(
                                                     Icons.location_on_outlined,
-                                                    size: 17,
+                                                    size: 16,
+                                                    color: SmartHrTheme.mutedInk(context),
                                                   ),
                                                   const SizedBox(width: 6),
                                                   Flexible(
-                                                    child: Text('${a['venue']}'),
+                                                    child: Text(
+                                                      '${a['venue']}',
+                                                      style: TextStyle(color: SmartHrTheme.mutedInk(context), fontSize: 13),
+                                                    ),
                                                   ),
                                                 ],
                                               ),

@@ -24,6 +24,8 @@ void warmUpNotificationSound() {
       }
     }).toJS;
     web.window.addEventListener('pointerdown', unlock, true.toJS);
+    web.window.addEventListener('touchstart', unlock, true.toJS);
+    web.window.addEventListener('click', unlock, true.toJS);
     web.window.addEventListener('keydown', unlock, true.toJS);
   } catch (_) {}
 }

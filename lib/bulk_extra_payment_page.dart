@@ -375,10 +375,10 @@ class _BulkExtraPaymentPageState extends State<BulkExtraPaymentPage> {
                         children: [
                           Text(
                             'Common ${widget.kind} & Payout Settings',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.w800,
-                              color: Color(0xFF10294B),
+                              color: SmartHrTheme.inkColor(context),
                             ),
                           ),
                           const SizedBox(height: 12),
@@ -603,10 +603,10 @@ class _BulkExtraPaymentPageState extends State<BulkExtraPaymentPage> {
                     padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
                     child: Text(
                       'Employees (${filtered.length})',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w800,
-                        color: Color(0xFF10294B),
+                        color: SmartHrTheme.inkColor(context),
                       ),
                     ),
                   ),
@@ -647,10 +647,10 @@ class _BulkExtraPaymentPageState extends State<BulkExtraPaymentPage> {
                                       Expanded(
                                         child: Text(
                                           '${_employeeName(person)}  •  ${person['employee_code'] ?? 'ID not assigned'}',
-                                          style: const TextStyle(
+                                          style: TextStyle(
                                             fontSize: 15,
                                             fontWeight: FontWeight.w700,
-                                            color: Color(0xFF10294B),
+                                            color: SmartHrTheme.inkColor(context),
                                           ),
                                         ),
                                       ),
@@ -723,10 +723,10 @@ class _BulkExtraPaymentPageState extends State<BulkExtraPaymentPage> {
           ),
           bottomNavigationBar: Container(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              border: Border(top: BorderSide(color: Color(0xFFDCE7F5))),
-              boxShadow: [
+            decoration: BoxDecoration(
+              color: SmartHrTheme.surface(context),
+              border: Border(top: BorderSide(color: SmartHrTheme.border(context))),
+              boxShadow: const [
                 BoxShadow(
                   color: Color(0x120E2954),
                   blurRadius: 12,
@@ -748,9 +748,9 @@ class _BulkExtraPaymentPageState extends State<BulkExtraPaymentPage> {
                     children: [
                       Text(
                         'Selected: ${_chosenIds.length} employee(s)',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontWeight: FontWeight.w700,
-                          color: Color(0xFF10294B),
+                          color: SmartHrTheme.inkColor(context),
                         ),
                       ),
                       FilledButton.icon(

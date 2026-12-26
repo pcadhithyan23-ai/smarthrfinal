@@ -69,7 +69,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
           ),
           if (editingTable == 'branches') ...[
             const Divider(height: 24),
-            const Text('GPS Geofence Settings', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: Color(0xFF10294B))),
+            Text('GPS Geofence Settings', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: SmartHrTheme.inkColor(context))),
             const SizedBox(height: 10),
             Row(children: [
               Expanded(child: SmartHrKeyboardField(controller: latitudeController, onChanged: (_) { if (dialogError != null) update(() => dialogError = null); }, decoration: const InputDecoration(labelText: 'Latitude', hintText: 'e.g. 9.9312', border: OutlineInputBorder()), keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true))),
@@ -82,7 +82,7 @@ class _OrganizationPageState extends State<OrganizationPage> {
             const SmartHrDialogNotice(text: 'Leave both coordinates empty to allow employee punches from anywhere. Otherwise set both coordinates and a positive radius.'),
           ],
           const SizedBox(height: 6),
-          SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Active'), value: active,
+          SmartHrSwitchTile(title: const Text('Active'), value: active,
             onChanged: saving ? null : (v) => update(() => active = v)),
           if (dialogError != null) ...[
             const SizedBox(height: 10),
@@ -255,36 +255,47 @@ class _OrganizationPageState extends State<OrganizationPage> {
                     ],
                   ),
                   const SizedBox(height: 12),
-                  SmartHrKeyboardField(
-                    decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.search),
-                      labelText: 'Search organization units',
-                      border: OutlineInputBorder(),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SmartHrKeyboardField(
+                            decoration: const InputDecoration(
+                              prefixIcon: Icon(Icons.search),
+                              labelText: 'Search organization units',
+                            ),
+                            onChanged: (value) => setState(() => search = value.trim().toLowerCase()),
+                          ),
+                          const SizedBox(height: 10),
+                          SmartHrSingleRowSegmentBar<String>(
+                            selected: statusFilter,
+                            onSelected: (status) => setState(() => statusFilter = status),
+                            options: const [
+                              SmartHrSegmentOption(value: 'All', label: 'All'),
+                              SmartHrSegmentOption(value: 'Active', label: 'Active'),
+                              SmartHrSegmentOption(value: 'Inactive', label: 'Inactive'),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          DropdownButtonFormField<String>(
+                            isExpanded: true,
+                            initialValue: sortOrder,
+                            decoration: const InputDecoration(
+                              labelText: 'Sort order',
+                              prefixIcon: Icon(Icons.sort_rounded),
+                            ),
+                            items: ['Name A–Z', 'Name Z–A', 'Active first', 'Inactive first']
+                                .map((value) => DropdownMenuItem(value: value, child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis)))
+                                .toList(),
+                            onChanged: (value) { if (value != null) setState(() => sortOrder = value); },
+                          ),
+                        ],
+                      ),
                     ),
-                    onChanged: (value) => setState(() => search = value.trim().toLowerCase()),
                   ),
                   const SizedBox(height: 10),
-                  SmartHrSingleRowSegmentBar<String>(
-                    selected: statusFilter,
-                    onSelected: (status) => setState(() => statusFilter = status),
-                    options: const [
-                      SmartHrSegmentOption(value: 'All', label: 'All'),
-                      SmartHrSegmentOption(value: 'Active', label: 'Active'),
-                      SmartHrSegmentOption(value: 'Inactive', label: 'Inactive'),
-                    ],
-                  ),
-                  Row(children: [
-                    const Icon(Icons.sort, size: 20),
-                    const SizedBox(width: 8),
-                    Expanded(child: DropdownButton<String>(
-                      isExpanded: true,
-                      value: sortOrder,
-                      items: ['Name A–Z', 'Name Z–A', 'Active first', 'Inactive first']
-                          .map((value) => DropdownMenuItem(value: value, child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis)))
-                          .toList(),
-                      onChanged: (value) { if (value != null) setState(() => sortOrder = value); },
-                    )),
-                  ]),
                   Row(children: [
                     Expanded(child: Text(
                       '$section (${rows.where((unit) => unit['active'] != false).length} active / ${rows.length} total)',
@@ -307,13 +318,13 @@ class _OrganizationPageState extends State<OrganizationPage> {
             )
           else if (visible.isEmpty)
             const SliverPadding(
-              padding: EdgeInsets.symmetric(horizontal: 16, vertical: 32),
+              padding: EdgeInsets.symmetric(horizontal: 16, vertical: 16),
               sliver: SliverToBoxAdapter(
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(Icons.search_off, size: 36),
-                  SizedBox(height: 8),
-                  Text('No matching organization units'),
-                ]),
+                child: SmartHrEmptyCard(
+                  icon: Icons.account_tree_outlined,
+                  title: 'No matching organization units',
+                  subtitle: 'Adjust your search, status filter, or add a new unit.',
+                ),
               ),
             )
           else
@@ -323,25 +334,45 @@ class _OrganizationPageState extends State<OrganizationPage> {
                 itemCount: visible.length,
                 itemBuilder: (context, i) {
                   final row = visible[i];
-                  return Card(child: ListTile(
-                    dense: true, leading: CircleAvatar(radius: 18, backgroundColor: const Color(0xFFE3EDFF), child: Icon(section == 'Branches' ? Icons.business_outlined : Icons.account_tree_outlined, size: 19, color: const Color(0xFF0756B8))),
-                    title: Text('${row['name']}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                    subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                      Row(mainAxisSize: MainAxisSize.min, children: [
-                        Icon(row['active'] == false ? Icons.pause_circle_outline : Icons.check_circle_outline,
-                          size: 16, color: row['active'] == false ? Colors.orange : Colors.green),
-                        const SizedBox(width: 6),
-                        Text(row['active'] == false ? 'Inactive' : 'Active'),
-                      ]),
-                      if (section == 'Branches') Text(
-                        row['latitude'] != null && row['longitude'] != null
-                            ? 'GPS geofence: ${row['geofence_radius_m'] ?? 'Radius not set'} m'
-                            : 'GPS geofence not configured',
-                        style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
-                    ]),
-                    trailing: const Tooltip(message: 'Open and edit organization unit', child: Icon(Icons.edit_outlined)),
-                    onTap: () => edit(row),
-                  ));
+                  final dark = SmartHrTheme.isDark(context);
+                  final isActive = row['active'] != false;
+                  final statusColor = isActive ? const Color(0xFF059669) : const Color(0xFFD97706);
+                  return Card(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    child: ListTile(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                      leading: CircleAvatar(
+                        radius: 20,
+                        backgroundColor: SmartHrTheme.primary.withValues(alpha: dark ? .20 : .12),
+                        child: Icon(
+                          section == 'Branches' ? Icons.business_outlined : Icons.account_tree_outlined,
+                          size: 20,
+                          color: dark ? const Color(0xFF60A5FA) : SmartHrTheme.primary,
+                        ),
+                      ),
+                      title: Text('${row['name']}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                      subtitle: Padding(
+                        padding: const EdgeInsets.only(top: 5),
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            SmartHrStatusPill(isActive ? 'Active' : 'Inactive', color: statusColor),
+                            if (section == 'Branches')
+                              Text(
+                                row['latitude'] != null && row['longitude'] != null
+                                    ? 'GPS geofence: ${row['geofence_radius_m'] ?? 'Radius not set'} m'
+                                    : 'GPS geofence not configured',
+                                style: TextStyle(fontSize: 12, color: SmartHrTheme.mutedInk(context)),
+                              ),
+                          ],
+                        ),
+                      ),
+                      trailing: Icon(Icons.edit_outlined, color: SmartHrTheme.mutedInk(context)),
+                      onTap: () => edit(row),
+                    ),
+                  );
                 },
               ),
             ),

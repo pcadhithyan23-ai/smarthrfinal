@@ -30,11 +30,11 @@ class AttendanceManagementPage extends StatelessWidget {
       body: ListView(padding: const EdgeInsets.all(16), children: [
       SmartHrReveal(delayMs: 70, child: const SmartHrSectionHeader(title: 'Attendance Management', subtitle: 'SmartHr • Workforce management', icon: Icons.fact_check_outlined)),
         const SizedBox(height: 18),
-        const Text('Attendance workspace', style: TextStyle(
-          fontSize: 20, fontWeight: FontWeight.w800, color: Color(0xFF10294B))),
+        Text('Attendance workspace', style: TextStyle(
+          fontSize: 20, fontWeight: FontWeight.w800, color: SmartHrTheme.inkColor(context))),
         const SizedBox(height: 6),
-        const Text('Manage your punches, requests and attendance records.',
-          style: TextStyle(color: Color(0xFF60758F))),
+        Text('Manage your punches, requests and attendance records.',
+          style: TextStyle(color: SmartHrTheme.mutedInk(context))),
         const SizedBox(height: 16),
         CorporateModuleGrid(children: [
           item(Icons.location_on_rounded, 'My Attendance',
@@ -57,14 +57,28 @@ class AttendanceManagementPage extends StatelessWidget {
           Container(
             padding: const EdgeInsets.all(15),
             decoration: BoxDecoration(
-              color: const Color(0xFFFFF6E7),
-              borderRadius: BorderRadius.circular(14)),
-            child: const Row(children: [
-              Icon(Icons.info_outline_rounded, color: Color(0xFFA76608)),
-              SizedBox(width: 10),
+              color: SmartHrTheme.isDark(context)
+                  ? const Color(0xFF2D2312)
+                  : const Color(0xFFFFF6E7),
+              border: Border.all(
+                color: SmartHrTheme.isDark(context)
+                    ? const Color(0xFF785118)
+                    : const Color(0xFFFDE68A),
+              ),
+              borderRadius: BorderRadius.circular(16)),
+            child: Row(children: [
+              Icon(Icons.info_outline_rounded,
+                color: SmartHrTheme.isDark(context)
+                    ? const Color(0xFFFBBF24)
+                    : const Color(0xFFA76608)),
+              const SizedBox(width: 10),
               Expanded(child: Text(
                 'Manual corrections are recorded separately from GPS punches and may require a reason according to server policy.',
-                style: TextStyle(color: Color(0xFF795018), fontSize: 12))),
+                style: TextStyle(
+                  color: SmartHrTheme.isDark(context)
+                      ? const Color(0xFFFDE68A)
+                      : const Color(0xFF795018),
+                  fontSize: 12))),
             ]),
           ),
         ],

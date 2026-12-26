@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 
 ThemeData phase19Theme(BuildContext context) {
   final base = Theme.of(context);
+  if (base.brightness == Brightness.dark) {
+    return base;
+  }
   const blue = Color(0xFF0756B8);
   const ink = Color(0xFF10294B);
   final border = OutlineInputBorder(

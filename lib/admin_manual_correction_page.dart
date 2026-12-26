@@ -550,9 +550,28 @@ class _AdminManualCorrectionPageState
               .select('id,actor_id,target_user_id,action,details,created_at')
               .order('created_at', ascending: false).limit(500);
           if (mounted) {
+            final nameMap = <String, String>{
+              for (final emp in employees)
+                if ((emp['id']?.toString() ?? '').isNotEmpty)
+                  emp['id'].toString(): (emp['full_name'] ?? 'Employee').toString(),
+            };
             setState(() => correctionAudit = List<Map<String, dynamic>>.from(result).where((e) {
               final action = '${e['action'] ?? ''}'.toLowerCase();
-              return action.contains('attendance') || action.contains('correction') || action.contains('adjust');
+              final matchesType = action.contains('attendance') || action.contains('correction') || action.contains('adjust');
+              final matchesEmp = employeeId == null || e['target_user_id']?.toString() == employeeId;
+              return matchesType && matchesEmp;
+            }).map((e) {
+              final details = e['details'] is Map ? Map<String, dynamic>.from(e['details'] as Map) : const <String, dynamic>{};
+              return <String, dynamic>{
+                ...e,
+                'employee_name': nameMap[e['target_user_id']?.toString()] ?? 'Employee',
+                'actor_name': nameMap[e['actor_id']?.toString()] ?? 'Admin',
+                if (details['reason'] != null) 'reason': details['reason'],
+                if (details['old_clock_in'] != null) 'old_clock_in': details['old_clock_in'],
+                if (details['old_clock_out'] != null) 'old_clock_out': details['old_clock_out'],
+                if (details['new_clock_in'] != null) 'new_clock_in': details['new_clock_in'],
+                if (details['new_clock_out'] != null) 'new_clock_out': details['new_clock_out'],
+              };
             }).toList());
           }
         }
@@ -641,6 +660,37 @@ class _AdminManualCorrectionPageState
     }).toList();
     return panel('Correction History (${rows.length})', Icons.history_outlined,
       Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          SmartHrStatusPill(
+            employeeId == null
+                ? 'All active & historical employees'
+                : 'Filtered: ${selectedEmployeeName ?? 'Selected employee'}',
+            color: employeeId == null ? const Color(0xFF475569) : const Color(0xFF0756B8),
+          ),
+          if (employeeId != null)
+            TextButton.icon(
+              onPressed: loadingActivity
+                  ? null
+                  : () {
+                      setState(() {
+                        employeeSearch.clear();
+                        showEmployeeMatches = false;
+                        employeeId = null;
+                        selectedEmployeeName = null;
+                        selectedEmployeeCode = null;
+                        sessionId = null;
+                        bulkSelectedIds.clear();
+                        sessions = [];
+                        monthSessions = [];
+                        dayChosen = false;
+                      });
+                      loadActivity();
+                    },
+              icon: const Icon(Icons.clear, size: 16),
+              label: const Text('Show all employees'),
+            ),
+        ]),
+        const SizedBox(height: 10),
         SmartHrKeyboardField(decoration: const InputDecoration(labelText: 'Search employee, reason, or action', prefixIcon: Icon(Icons.search), border: OutlineInputBorder()),
           onChanged: (v) => setState(() => historySearch = v)),
         const SizedBox(height: 10),

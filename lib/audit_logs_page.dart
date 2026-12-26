@@ -82,8 +82,10 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
       final date = _date(e);
       if (category != 'All' && _category(action) != category) return false;
       if (status != 'All' && _status(e) != status) return false;
-      final endExclusive = DateTime(range!.end.year, range!.end.month, range!.end.day + 1);
-      if (range != null && (date == null || date.isBefore(range!.start) || !date.isBefore(endExclusive))) return false;
+      if (range != null) {
+        final endExclusive = DateTime(range!.end.year, range!.end.month, range!.end.day + 1);
+        if (date == null || date.isBefore(range!.start) || !date.isBefore(endExclusive)) return false;
+      }
       if (q.isNotEmpty && !'${person(e['actor_id'])} ${person(e['target_user_id'])} ${e['actor_id']} ${e['target_user_id']} $action ${e['details']}'.toLowerCase().contains(q)) return false;
       return true;
     }).toList();
@@ -164,7 +166,8 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
       );
       String assignedId(Object? userId) {
         if (userId == null) return '';
-        return requiredAssignedEmployeeCode(assigned, userId);
+        final code = assigned[userId.toString()]?.trim() ?? '';
+        return code.isEmpty ? 'Not assigned' : code;
       }
       String displayName(Object? userId) {
         if (userId == null) return 'System';
@@ -195,6 +198,7 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
 
   Widget _filter(String label, String value, List<String> options, ValueChanged<String?> changed) {
     return DropdownButtonFormField<String>(
+      key: ValueKey('$label-$value'),
       initialValue: value,
       isExpanded: true,
       decoration: InputDecoration(labelText: label, border: const OutlineInputBorder(), isDense: true),
@@ -307,7 +311,11 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
                 OutlinedButton.icon(onPressed: () async {
                   final selected = await showDateRangePicker(context: context, firstDate: DateTime(2020), lastDate: DateTime.now(), initialDateRange: range);
                   if (selected != null && mounted) setState(() { range = selected; page = 0; });
-                }, icon: const Icon(Icons.date_range, size: 18), label: Text(range == null ? 'Date range' : '${range!.start.toString().substring(0,10)} – ${range!.end.toString().substring(0,10)}')),
+                }, icon: const Icon(Icons.date_range, size: 18), label: Text(
+                  range == null ? 'Date range' : '${range!.start.toString().substring(0, 10)} – ${range!.end.toString().substring(0, 10)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                )),
                 OutlinedButton(
                   onPressed: () {
                     searchController.clear();
@@ -322,21 +330,21 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
           Text('${items.length} matching · Last 30 days · Unknown is not failure', style: Theme.of(context).textTheme.bodySmall),
           const SizedBox(height: 8),
           if (loading) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
-          else if (error != null) Card(child: Padding(padding: const EdgeInsets.all(14), child: SelectableText(error!, style: const TextStyle(color: Colors.red))))
+          else if (error != null) Card(child: Padding(padding: const EdgeInsets.all(14), child: SelectableText(error!, style: TextStyle(color: Theme.of(context).colorScheme.error))))
           else if (shown.isEmpty) const SmartHrEmptyCard(icon: Icons.history_toggle_off, title: 'No matching audit events', subtitle: 'Adjust your search or filters to view other events.')
           else if (wide) Card(child: Column(children: [
             Container(
-              decoration: const BoxDecoration(
-                color: Color(0xFFDCEAFF),
-                borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+              decoration: BoxDecoration(
+                color: SmartHrTheme.subtleSurface(context),
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
               ),
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              child: const Row(children: [
-                Expanded(flex: 3, child: Text('Activity', style: TextStyle(fontWeight: FontWeight.w700, color: SmartHrTheme.ink))),
-                Expanded(flex: 2, child: Text('Performed by', style: TextStyle(fontWeight: FontWeight.w700, color: SmartHrTheme.ink))),
-                Expanded(flex: 2, child: Text('Date & time', style: TextStyle(fontWeight: FontWeight.w700, color: SmartHrTheme.ink))),
-                Expanded(child: Text('Status', style: TextStyle(fontWeight: FontWeight.w700, color: SmartHrTheme.ink))),
-                SizedBox(width: 24),
+              child: Row(children: [
+                Expanded(flex: 3, child: Text('Activity', style: TextStyle(fontWeight: FontWeight.w700, color: SmartHrTheme.inkColor(context)))),
+                Expanded(flex: 2, child: Text('Performed by', style: TextStyle(fontWeight: FontWeight.w700, color: SmartHrTheme.inkColor(context)))),
+                Expanded(flex: 2, child: Text('Date & time', style: TextStyle(fontWeight: FontWeight.w700, color: SmartHrTheme.inkColor(context)))),
+                Expanded(child: Text('Status', style: TextStyle(fontWeight: FontWeight.w700, color: SmartHrTheme.inkColor(context)))),
+                const SizedBox(width: 24),
               ]),
             ),
             const Divider(height: 1),
@@ -345,7 +353,7 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
               Expanded(flex: 2, child: Text(person(e['actor_id']), maxLines: 2, overflow: TextOverflow.ellipsis)),
               Expanded(flex: 2, child: Text(_displayTime(e))),
               Expanded(child: Align(alignment: Alignment.centerLeft, child: SmartHrStatusPill(_status(e)))),
-              const Icon(Icons.chevron_right, color: Color(0xFF94A3B8)),
+              Icon(Icons.chevron_right, color: SmartHrTheme.mutedInk(context)),
             ])), const Divider(height: 1)])),
           ]))
           else for (final e in shown) Card(child: ListTile(

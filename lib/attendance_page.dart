@@ -570,30 +570,30 @@ class _AttendancePageState extends State<AttendancePage> {
                 SmartHrCompactMetricChip(
                   label: 'Late',
                   value: '${shiftMetrics['lateDays']}d',
-                  accent: const Color(0xFFB45309),
+                  accent: const Color(0xFFD97706),
                 ),
                 SmartHrCompactMetricChip(
                   label: 'Early Exit',
                   value: '${shiftMetrics['earlyDays']}d',
-                  accent: const Color(0xFFB45309),
+                  accent: const Color(0xFFD97706),
                 ),
                 SmartHrCompactMetricChip(
                   label: 'OT',
                   value: '${shiftMetrics['overtimeMinutes']! ~/ 60}h '
                       '${shiftMetrics['overtimeMinutes']! % 60}m',
-                  accent: const Color(0xFF047857),
+                  accent: const Color(0xFF059669),
                 ),
               ],
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Text('Calculated from ${shiftMetrics['evaluatedShifts']} completed assigned shifts. '
                 'Preliminary only; not approved for payroll.',
-                style: const TextStyle(fontSize: 11)),
+                style: TextStyle(fontSize: 11.5, color: SmartHrTheme.mutedInk(context), height: 1.35)),
           ],
           const SizedBox(height: 6),
-          const Text('Counts are calendar-day indicators, not approved payroll or absence totals. '
+          Text('Counts are calendar-day indicators, not approved payroll or absence totals. '
               'Absence indicators require HR review before payroll.',
-              style: TextStyle(fontSize: 11)),
+              style: TextStyle(fontSize: 11.5, color: SmartHrTheme.mutedInk(context), height: 1.35)),
         ]),
       ),
     );
@@ -722,49 +722,64 @@ class _AttendancePageState extends State<AttendancePage> {
           : scheduled && !isToday ? 'Absent' : 'No record';
       final displayLabel = !holiday && !weeklyOff && label == 'Present' && (metrics?['late'] ?? 0) > 0
           ? 'Late' : label;
+      final dark = SmartHrTheme.isDark(context);
       final statusColor = switch (displayLabel) {
-        'Present' => Colors.green,
-        'Late' => Colors.orange,
-        'Open' => Colors.blue,
-        'Casual Leave' || 'Sick Leave' || 'Earned Leave' || 'Unpaid Leave' || 'Comp Off' => Colors.purple,
-        'Holiday' || 'Weekly off' => Colors.teal,
-        'Absent' => Colors.red,
-        'Leave' => Colors.purple,
-        _ => Theme.of(context).colorScheme.onSurfaceVariant,
+        'Present' => dark ? const Color(0xFF4ADE80) : const Color(0xFF15803D),
+        'Late' => dark ? const Color(0xFFFBBF24) : const Color(0xFFD97706),
+        'Open' => dark ? const Color(0xFF60A5FA) : const Color(0xFF1D4ED8),
+        'Casual Leave' || 'Sick Leave' || 'Earned Leave' || 'Unpaid Leave' || 'Comp Off' || 'Leave' =>
+          dark ? const Color(0xFFC084FC) : const Color(0xFF7C3AED),
+        'Holiday' || 'Weekly off' => dark ? const Color(0xFF2DD4BF) : const Color(0xFF0D9488),
+        'Absent' => dark ? const Color(0xFFF87171) : const Color(0xFFDC2626),
+        _ => SmartHrTheme.mutedInk(context),
       };
+      final cellLabel = switch (displayLabel) {
+        'Casual Leave' => 'Casual',
+        'Sick Leave' => 'Sick',
+        'Earned Leave' => 'Earned',
+        'Unpaid Leave' => 'Unpaid',
+        'Weekly off' => 'Off',
+        'No record' => '—',
+        _ => displayLabel,
+      };
+      final isWideViewport = MediaQuery.sizeOf(context).width >= 750;
       cells.add(InkWell(
         onTap: monthBusy || monthError != null ? null : () =>
             _showDayDetails(date, sessions, displayLabel, assignment, metrics),
         borderRadius: BorderRadius.circular(12),
         child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
+        padding: EdgeInsets.symmetric(vertical: isWideViewport ? 6 : 4, horizontal: 4),
         decoration: BoxDecoration(
-          color: statusColor.withValues(alpha: 0.075),
-          border: Border.all(color: isToday ? Theme.of(context).colorScheme.primary : statusColor.withValues(alpha: 0.24), width: isToday ? 2 : 1),
+          color: statusColor.withValues(alpha: dark ? 0.14 : 0.08),
+          border: Border.all(
+            color: isToday
+                ? Theme.of(context).colorScheme.primary
+                : statusColor.withValues(alpha: dark ? 0.34 : 0.24),
+            width: isToday ? 1.8 : 1,
+          ),
           borderRadius: BorderRadius.circular(12),
         ),
         child: Center(
           child: FittedBox(
             fit: BoxFit.scaleDown,
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Text('$day', style: TextStyle(fontWeight: FontWeight.w700, color: isToday ? Theme.of(context).colorScheme.primary : null)),
+              Text('$day', style: TextStyle(fontSize: isWideViewport ? 15.5 : 13.5, height: 1.15, fontWeight: FontWeight.w700, color: isToday ? Theme.of(context).colorScheme.primary : SmartHrTheme.inkColor(context))),
               if (isToday) Container(
-                width: 4, height: 4,
+                width: 5, height: 5,
                 margin: const EdgeInsets.only(top: 2),
                 decoration: BoxDecoration(
                   color: Theme.of(context).colorScheme.primary,
                   shape: BoxShape.circle),
               ),
-              const SizedBox(height: 2),
-              Text(displayLabel, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600,
+              SizedBox(height: isWideViewport ? 3 : 2),
+              Text(cellLabel, textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: isWideViewport ? 11.5 : 10, height: 1.15, fontWeight: FontWeight.w700,
                 color: statusColor)),
             ]),
           ),
         ),
       )));
     }
-    final presentDays = sessionsByDay.keys.length;
-    return Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(
+    return Card(child: Padding(padding: const EdgeInsets.all(14), child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(children: [
@@ -791,52 +806,55 @@ class _AttendancePageState extends State<AttendancePage> {
           ),
         ),
         if (monthBusy) const LinearProgressIndicator(),
-        if (monthError != null) Text(monthError!, style: const TextStyle(color: Colors.red)),
-        Text('Days with sessions: $presentDays • Sessions: ${monthRecords.length}'),
+        if (monthError != null) Text(monthError!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
         const SizedBox(height: 8),
-        const SmartHrResponsiveGrid(
-          mobileColumns: 2,
-          tabletColumns: 3,
-          desktopColumns: 6,
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            SmartHrLegendChip(label: 'Present', color: Colors.green),
-            SmartHrLegendChip(label: 'Late', color: Colors.orange),
-            SmartHrLegendChip(label: 'Approved leave', color: Colors.purple),
-            SmartHrLegendChip(label: 'Absent', color: Colors.red),
-            SmartHrLegendChip(label: 'Holiday / Off', color: Colors.teal),
-            SmartHrLegendChip(label: 'Open punch', color: Colors.blue),
-          ],
-        ),
-        const SizedBox(height: 8),
-        const Row(children: [
-          Expanded(child: Center(child: Text('Mon'))), Expanded(child: Center(child: Text('Tue'))),
-          Expanded(child: Center(child: Text('Wed'))), Expanded(child: Center(child: Text('Thu'))),
-          Expanded(child: Center(child: Text('Fri'))), Expanded(child: Center(child: Text('Sat'))),
-          Expanded(child: Center(child: Text('Sun'))),
+        Row(children: [
+          for (final wd in const ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'])
+            Expanded(
+              child: Center(
+                child: Text(
+                  wd,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: SmartHrTheme.mutedInk(context),
+                  ),
+                ),
+              ),
+            ),
         ]),
-        const SizedBox(height: 6),
+        const SizedBox(height: 8),
         LayoutBuilder(builder: (context, constraints) {
-          // Wider cells on small screens avoid cramped calendar labels.
-          final ratio = constraints.maxWidth < 450 ? 0.56 :
-              constraints.maxWidth < 750 ? 0.85 : 1.15;
-          return GridView.count(
-            crossAxisCount: 7,
+          final spacing = constraints.maxWidth >= 800
+              ? 8.0
+              : constraints.maxWidth >= 480
+                  ? 6.0
+                  : 5.0;
+          final cellWidth = ((constraints.maxWidth - spacing * 6) / 7).clamp(36.0, 220.0);
+          final cellHeight = constraints.maxWidth < 480
+              ? cellWidth.clamp(56.0, 68.0)
+              : constraints.maxWidth < 820
+                  ? (cellWidth * 0.85).clamp(66.0, 88.0)
+                  : (cellWidth * 0.62).clamp(84.0, 108.0);
+          return GridView.builder(
+            itemCount: cells.length,
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 4,
-            crossAxisSpacing: 4,
-            childAspectRatio: ratio,
-            children: cells,
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 7,
+              mainAxisSpacing: spacing,
+              crossAxisSpacing: spacing,
+              mainAxisExtent: cellHeight,
+            ),
+            itemBuilder: (_, index) => cells[index],
           );
         }),
-        const SizedBox(height: 6),
-        const Text('Tap any date to view punches, assigned shift and indicative time calculations.',
-          style: TextStyle(fontSize: 12)),
-        const SizedBox(height: 6),
-        const Text('Weekly off follows the HR-configured employee weekdays (Monday=1 to Sunday=7). Past scheduled days without punches are marked Absent; HR must review before payroll.',
-          style: TextStyle(fontSize: 11)),
+        const SizedBox(height: 8),
+        Text('Tap any date to view punches, assigned shift and indicative time calculations.',
+          style: TextStyle(fontSize: 12, color: SmartHrTheme.mutedInk(context))),
+        const SizedBox(height: 4),
+        Text('Weekly off follows the HR-configured employee weekdays (Monday=1 to Sunday=7). Past scheduled days without punches are marked Absent; HR must review before payroll.',
+          style: TextStyle(fontSize: 11, color: SmartHrTheme.mutedInk(context), height: 1.35)),
       ],
     )));
   }
@@ -908,6 +926,7 @@ class _AttendancePageState extends State<AttendancePage> {
           onRefresh: () async { await refresh(); await loadMonth(); },
           child: ListView(padding: const EdgeInsets.all(16), children: [
             SmartHrReveal(delayMs: 70, child: const SmartHrSectionHeader(title: 'My Attendance', subtitle: 'GPS verified check-in and shift history', icon: Icons.location_on_outlined)),
+            const SizedBox(height: 12),
             Container(
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
@@ -938,7 +957,7 @@ class _AttendancePageState extends State<AttendancePage> {
               Padding(
                   padding: const EdgeInsets.symmetric(vertical: 12),
                   child:
-                      Text(error!, style: const TextStyle(color: Colors.red))),
+                      Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
             const SizedBox(height: 18),
             attendanceCalendar(),
             const SizedBox(height: 12),
@@ -978,14 +997,16 @@ class _AttendancePageState extends State<AttendancePage> {
             const SizedBox(height: 8),
             if (recentSelectedDay != null)
               Text('Sessions for ${dayLabel(recentSelectedDay!)} • ${records.length} session(s)',
-                  style: Theme.of(context).textTheme.bodyMedium),
+                  style: TextStyle(fontSize: 13, color: SmartHrTheme.mutedInk(context))),
             if (busy) const LinearProgressIndicator(),
             if (records.isEmpty && !busy && error == null)
-              Card(child: ListTile(
-                leading: const Icon(Icons.event_busy_outlined),
-                title: Text(recentSelectedDay == null
+              SmartHrEmptyCard(
+                icon: Icons.event_busy_outlined,
+                title: recentSelectedDay == null
                     ? 'No attendance records yet'
-                    : 'No attendance recorded on ${dayLabel(recentSelectedDay!)}'))),
+                    : 'No attendance recorded on ${dayLabel(recentSelectedDay!)}',
+                subtitle: 'Verified GPS punch sessions appear here.',
+              ),
             ...records.map((r) {
               final clockIn = DateTime.tryParse('${r['clock_in']}')?.toLocal();
               final clockOut = r['clock_out'] == null
@@ -995,20 +1016,45 @@ class _AttendancePageState extends State<AttendancePage> {
               final hours = duration == null || duration.isNegative
                   ? 'In progress'
                   : '${duration.inHours}h ${duration.inMinutes.remainder(60)}m';
-              return Card(child: ListTile(
-                leading: Icon(clockOut == null
-                    ? Icons.timelapse : Icons.check_circle_outline,
-                    color: const Color(0xFF0758B8)),
-                title: Text(clockIn == null ? 'Attendance session'
-                    : dayLabel(clockIn),
-                    style: const TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: Padding(
-                  padding: const EdgeInsets.only(top: 5),
-                  child: Text('Punch In: ${format(r['clock_in'])}\n'
-                      'Punch Out: ${format(r['clock_out'])}\n'
-                      'Worked: $hours')),
-                isThreeLine: true,
-              ));
+              final dark = SmartHrTheme.isDark(context);
+              final sessionColor = clockOut == null ? const Color(0xFF0284C7) : const Color(0xFF059669);
+              return Card(
+                margin: const EdgeInsets.only(bottom: 10),
+                child: ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  leading: Container(
+                    padding: const EdgeInsets.all(9),
+                    decoration: BoxDecoration(
+                      color: sessionColor.withValues(alpha: dark ? .20 : .12),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      clockOut == null ? Icons.timelapse : Icons.check_circle_outline,
+                      color: sessionColor,
+                      size: 20,
+                    ),
+                  ),
+                  title: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          clockIn == null ? 'Attendance session' : dayLabel(clockIn),
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      SmartHrStatusPill(clockOut == null ? 'OPEN' : hours, color: sessionColor),
+                    ],
+                  ),
+                  subtitle: Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      'Punch In: ${format(r['clock_in'])}\n'
+                      'Punch Out: ${format(r['clock_out'])}',
+                      style: TextStyle(color: SmartHrTheme.mutedInk(context), height: 1.4),
+                    ),
+                  ),
+                ),
+              );
             }),
           ])),
     );

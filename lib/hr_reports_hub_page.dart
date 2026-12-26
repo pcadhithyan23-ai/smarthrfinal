@@ -1,5 +1,4 @@
 import 'smarthr_error_messages.dart';
-import 'smarthr_help_note.dart';
 import 'smarthr_permissions.dart';
 import 'smarthr_theme.dart';
 import 'corporate_module_ui.dart';
@@ -45,8 +44,8 @@ class HrReportsHubPage extends StatelessWidget {
     body: ListView(padding: const EdgeInsets.all(16), children: [
       SmartHrReveal(delayMs: 70, child: const SmartHrSectionHeader(title: 'Insights & Reports', subtitle: 'Attendance and payroll reports', icon: Icons.analytics_rounded)),
       const SizedBox(height: 18),
-      const Text('Reports & analytics', style: TextStyle(
-        fontSize: 21, fontWeight: FontWeight.w800, color: Color(0xFF10294B))),
+      Text('Reports & analytics', style: TextStyle(
+        fontSize: 20, fontWeight: FontWeight.w800, color: SmartHrTheme.inkColor(context))),
       const SizedBox(height: 6),
       const SizedBox(height: 18),
       CorporateModuleGrid(children: [
@@ -151,10 +150,11 @@ class _HrNotificationsPageState extends State<HrNotificationsPage> {
         onPressed: loading ? null : refresh),
     ]),
     body: ListView(padding: const EdgeInsets.all(16), children: [
-      const Text('Action Center',
-        style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
-      const SizedBox(height: 8),
-      const SmartHrHelpNote('Only requests you have permission to view are shown.'),
+      const SmartHrSectionHeader(
+        title: 'Action Center',
+        subtitle: 'Only requests you have permission to view are shown.',
+        icon: Icons.notifications_active_outlined,
+      ),
       if (loading) const LinearProgressIndicator(),
       if (loadError != null) Padding(padding: const EdgeInsets.all(8),
         child: Text(loadError!, style: TextStyle(color: Theme.of(context).colorScheme.error))),

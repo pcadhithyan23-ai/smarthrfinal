@@ -488,7 +488,17 @@ class _AttendanceCorrectionsPageState extends State<AttendanceCorrectionsPage> {
         SmartHrReveal(delayMs: 65, child: const SmartHrSectionHeader(title: 'Attendance Corrections', subtitle: 'Submit, track and review attendance adjustments', icon: Icons.edit_calendar_outlined)),
         const SizedBox(height: 14),
         if (busy) const LinearProgressIndicator(),
-        if (message != null) Padding(padding: const EdgeInsets.all(8), child: Text(message!)),
+        if (message != null)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Row(children: [
+                Icon(Icons.info_outline_rounded, size: 18, color: SmartHrTheme.isDark(context) ? SmartHrTheme.darkPrimary : SmartHrTheme.primary),
+                const SizedBox(width: 10),
+                Expanded(child: Text(message!)),
+              ]),
+            ),
+          ),
         if (!widget.canReview)
           Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             const SmartHrSectionTitle(title: 'Request a correction', icon: Icons.edit_calendar_rounded),

@@ -23,7 +23,9 @@
   <link rel="dns-prefetch" href="https://www.gstatic.com">
 
   <!-- Favicon -->
-  <link rel="icon" type="image/png" href="favicon.png"/>
+  <link rel="icon" type="image/png" sizes="64x64" href="favicon.png"/>
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/Icon-192.png"/>
+  <link rel="shortcut icon" type="image/png" href="favicon.png"/>
 
   <title>SmartHr — Attendance &amp; Payroll</title>
   <link rel="manifest" href="manifest.json">
@@ -160,6 +162,77 @@
         }, 260);
       }
       window.addEventListener('flutter-first-frame', hideLoader, { once: true });
+
+      window.__smartHrWebLock = {
+        isSupported: async function () {
+          try {
+            if (!window.isSecureContext ||
+                !window.PublicKeyCredential ||
+                !PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable) {
+              return false;
+            }
+            return await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+          } catch (e) {
+            return false;
+          }
+        },
+        enroll: async function (userId, email) {
+          try {
+            if (!(await this.isSupported())) return '';
+            var challenge = new Uint8Array(32);
+            crypto.getRandomValues(challenge);
+            var uidBytes = new TextEncoder().encode((userId || 'smarthr-user').slice(0, 64));
+            var cred = await navigator.credentials.create({
+              publicKey: {
+                challenge: challenge,
+                rp: { name: 'SmartHr' },
+                user: {
+                  id: uidBytes,
+                  name: email || 'user@smarthr.app',
+                  displayName: email || 'SmartHr User'
+                },
+                pubKeyCredParams: [
+                  { type: 'public-key', alg: -7 },
+                  { type: 'public-key', alg: -257 }
+                ],
+                authenticatorSelection: {
+                  authenticatorAttachment: 'platform',
+                  userVerification: 'required'
+                },
+                timeout: 60000
+              }
+            });
+            if (!cred || !cred.rawId) return '';
+            var bytes = new Uint8Array(cred.rawId);
+            var bin = '';
+            for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+            return btoa(bin);
+          } catch (e) {
+            return '';
+          }
+        },
+        verify: async function (credBase64) {
+          try {
+            if (!credBase64 || !(await this.isSupported())) return false;
+            var bin = atob(credBase64);
+            var rawId = new Uint8Array(bin.length);
+            for (var i = 0; i < bin.length; i++) rawId[i] = bin.charCodeAt(i);
+            var challenge = new Uint8Array(32);
+            crypto.getRandomValues(challenge);
+            var assertion = await navigator.credentials.get({
+              publicKey: {
+                challenge: challenge,
+                allowCredentials: [{ type: 'public-key', id: rawId }],
+                userVerification: 'required',
+                timeout: 60000
+              }
+            });
+            return !!assertion;
+          } catch (e) {
+            return false;
+          }
+        }
+      };
 
       // Block context menu outside form inputs, View Source (Ctrl/Cmd+U), Save (Ctrl/Cmd+S),
       // and common DevTools shortcuts (F12, Ctrl/Cmd+Shift+I/J/C/K/E/M).

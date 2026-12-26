@@ -81,8 +81,33 @@ Deno.serve(async (req) => {
             token,
             notification: { title: String(n.title ?? 'SmartHr'), body: String(n.body ?? '') },
             data: { event_type: String(n.event_type ?? ''), id: String(n.id ?? '') },
-            android: { priority: 'HIGH', notification: { sound: 'default' } },
-            webpush: { fcm_options: { link: '/' } },
+            android: {
+              priority: 'HIGH',
+              notification: {
+                channel_id: 'smarthr_alerts_v2',
+                icon: 'ic_notification',
+                color: '#0756B8',
+                sound: 'default',
+                default_sound: true,
+                notification_priority: 'PRIORITY_HIGH',
+              },
+            },
+            apns: {
+              payload: {
+                aps: { sound: 'default' },
+              },
+            },
+            webpush: {
+              headers: { Urgency: 'high' },
+              notification: {
+                icon: '/icons/Icon-192.png',
+                badge: '/favicon.png',
+                silent: false,
+                renotify: true,
+                tag: String(n.id ?? n.event_type ?? 'smarthr'),
+              },
+              fcm_options: { link: '/' },
+            },
           },
         }),
       });

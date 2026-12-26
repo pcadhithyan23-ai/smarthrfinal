@@ -152,6 +152,10 @@ class _HrCompOffAdjustmentPageState extends State<HrCompOffAdjustmentPage> {
         if (_history.isEmpty) const SmartHrEmptyCard(icon: Icons.history_toggle_off, title: 'No manual adjustments yet', subtitle: 'Balance updates for this employee will appear here.'),
         ..._history.map((r) {
           final days = (num.tryParse('${r['adjustment_days'] ?? 0}') ?? 0).toDouble();
+          final dt = DateTime.tryParse('${r['created_at'] ?? ''}')?.toLocal();
+          final stamp = dt == null
+              ? '${r['created_at'] ?? ''}'
+              : '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}/${dt.year} ${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
           return Card(child: ListTile(
             leading: CircleAvatar(
               backgroundColor: (days >= 0 ? const Color(0xFF16A34A) : const Color(0xFFDC2626)).withValues(alpha: 0.12),
@@ -163,7 +167,7 @@ class _HrCompOffAdjustmentPageState extends State<HrCompOffAdjustmentPage> {
             ),
             subtitle: Padding(
               padding: const EdgeInsets.only(top: 6),
-              child: Text('${r['reason']}\nBy ${r['adjusted_by_name']} • ${r['created_at']}'),
+              child: Text('${r['reason']}\nBy ${r['adjusted_by_name']} • $stamp'),
             ),
             isThreeLine: true,
           ));

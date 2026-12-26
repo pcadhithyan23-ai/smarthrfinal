@@ -15,11 +15,18 @@ import 'attendance_management_page.dart' deferred as attendance_mgmt_page;
 import 'admin_manual_correction_page.dart' deferred as manual_corr_page;
 import 'employee_profile_page.dart' deferred as profile_page;
 import 'audit_logs_page.dart' deferred as audit_logs_page;
+import 'smarthr_dialog_utils.dart';
 import 'smarthr_theme.dart';
+import 'smarthr_app_lock.dart';
+import 'smarthr_live_tags.dart';
+import 'smarthr_charts.dart';
+import 'custom_email_page.dart';
+import 'scheduled_reports_page.dart';
 import 'smarthr_new_tag.dart';
 import 'smarthr_celebration.dart';
 import 'smarthr_announcement_popup.dart';
 import 'hr_daily_attendance_details_page.dart' deferred as daily_att_details_page;
+import 'hr_daily_attendance_report_page.dart' deferred as daily_att_report_page;
 import 'hr_reports_hub_page.dart' deferred as hr_reports_hub_page;
 import 'hr_approval_inbox_page.dart' deferred as hr_approval_inbox_page;
 import 'organization_page.dart' deferred as organization_page;
@@ -286,14 +293,53 @@ class _SmartHrAppState extends State<SmartHrApp> {
       valueListenable: _passwordRecoveryMode,
       builder: (context, recovering, _) => ValueListenableBuilder<bool>(
           valueListenable: _employeeTheme,
-          builder: (context, employee, _) => MaterialApp(
-            title: 'SmartHr',
-            navigatorKey: _smarthrNavigatorKey,
-            scaffoldMessengerKey: _smarthrMessengerKey,
-            debugShowCheckedModeBanner: false,
-            theme: employee ? SmartHrTheme.employee : SmartHrTheme.light,
-            themeMode: ThemeMode.light,
-            builder: (context, child) => SmartHrWorkspaceBackground(employee: employee, child: child ?? const SizedBox.shrink()),
+          builder: (context, employee, _) => ValueListenableBuilder<ThemeMode>(
+            valueListenable: SmartHrThemeController.mode,
+            builder: (context, themeMode, _) => MaterialApp(
+              title: 'SmartHr',
+              navigatorKey: _smarthrNavigatorKey,
+              scaffoldMessengerKey: _smarthrMessengerKey,
+              debugShowCheckedModeBanner: false,
+              theme: employee ? SmartHrTheme.employee : SmartHrTheme.light,
+              darkTheme: employee ? SmartHrTheme.employeeDark : SmartHrTheme.dark,
+              themeMode: themeMode,
+              builder: (context, child) {
+                final isDark = Theme.of(context).brightness == Brightness.dark;
+                final content = child ?? const SizedBox.shrink();
+                final backed = isDark
+                    ? DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: employee
+                                ? const [
+                                    Color(0xFF07131E),
+                                    Color(0xFF0A1B2B),
+                                    Color(0xFF0D2338),
+                                  ]
+                                : const [
+                                    Color(0xFF070D19),
+                                    Color(0xFF0B1426),
+                                    Color(0xFF101D36),
+                                  ],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          ),
+                        ),
+                        child: content,
+                      )
+                    : SmartHrWorkspaceBackground(
+                        employee: employee,
+                        child: content,
+                      );
+                return SmartHrAppLockGate(
+                  requireLock: !recovering &&
+                      Supabase.instance.client.auth.currentUser != null,
+                  onSignOutReset: () async {
+                    await Supabase.instance.client.auth.signOut();
+                  },
+                  child: backed,
+                );
+              },
             home: recovering
                 ? const ResetPasswordPage()
                 : StreamBuilder<AuthState>(
@@ -307,6 +353,7 @@ class _SmartHrAppState extends State<SmartHrApp> {
                           : const DashboardPage();
                     },
                   ),
+            ),
           )));
 }
 
@@ -366,29 +413,45 @@ class SmartHrAuthShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = SmartHrTheme.isDark(context);
     final formCard = SmartHrReveal(
       travel: 16,
       child: Container(
         padding: const EdgeInsets.fromLTRB(28, 30, 28, 22),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: SmartHrTheme.surface(context),
           borderRadius: BorderRadius.circular(26),
-          border: Border.all(color: const Color(0xFFD6E3F5)),
-          boxShadow: const [
-            BoxShadow(color: Color(0x45031838), blurRadius: 44, offset: Offset(0, 18)),
+          border: Border.all(color: SmartHrTheme.border(context)),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.27),
+              blurRadius: 44,
+              offset: const Offset(0, 18),
+            ),
           ],
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Center(
-              child: Image.asset(
-                'assets/images/smarthr_logo.png',
-                width: 210,
-                height: 74,
-                cacheWidth: 480,
-                fit: BoxFit.contain,
-                semanticLabel: 'SmartHr Attendance & Payroll logo',
+              child: Container(
+                padding: isDark
+                    ? const EdgeInsets.symmetric(horizontal: 14, vertical: 8)
+                    : EdgeInsets.zero,
+                decoration: isDark
+                    ? BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(14),
+                      )
+                    : null,
+                child: Image.asset(
+                  'assets/images/smarthr_logo.png',
+                  width: 210,
+                  height: 74,
+                  cacheWidth: 480,
+                  fit: BoxFit.contain,
+                  semanticLabel: 'SmartHr Attendance & Payroll logo',
+                ),
               ),
             ),
             const SizedBox(height: 18),
@@ -408,18 +471,18 @@ class SmartHrAuthShell extends StatelessWidget {
             Text(
               title,
               textAlign: TextAlign.center,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 27,
                 fontWeight: FontWeight.w800,
                 letterSpacing: -0.5,
-                color: Color(0xFF0A2754),
+                color: isDark ? SmartHrTheme.darkInk : const Color(0xFF0A2754),
               ),
             ),
             const SizedBox(height: 7),
             Text(
               subtitle,
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+              style: TextStyle(fontSize: 13, color: SmartHrTheme.mutedInk(context)),
             ),
             const SizedBox(height: 24),
             ...children,
@@ -494,11 +557,12 @@ class SmartHrAuthShell extends StatelessWidget {
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      const SmartHrBlendedHeroArt(
-                                        size: 290,
-                                        floatAmplitude: 6,
+                                      const SmartHrCompanyHeroArt(
+                                        width: 310,
+                                        height: 235,
+                                        floatAmplitude: 5,
                                       ),
-                                      const SizedBox(height: 18),
+                                      const SizedBox(height: 16),
                                       const Text(
                                         'Attendance,\nShifts & Payroll',
                                         style: TextStyle(
@@ -1262,6 +1326,8 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
   SmartHrCelebrationConfig? _activeDecoration;
   String _lastCelebrationActivation = '';
   bool _popupShowing = false;
+  List<({String name, String code, bool isBirthday, String dateLabel, int daysAway, int years})> _milestones = const [];
+  bool _milestonesLoaded = false;
   String selected = 'Dashboard';
   int photoRefresh = 0;
   int punchRefresh = 0;
@@ -1307,6 +1373,421 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     });
   }
 
+  Future<void> _loadMilestones() async {
+    try {
+      final client = Supabase.instance.client;
+      final res = await Future.wait<dynamic>([
+        client.from('profiles').select('id,full_name,status').eq('status', 'active').limit(2000),
+        client.from('employee_records').select('user_id,employee_code,date_of_birth,joining_date').limit(2000),
+      ]);
+      final names = <String, String>{};
+      for (final p in List<Map<String, dynamic>>.from(res[0])) {
+        names[p['id'].toString()] = (p['full_name'] ?? 'Employee').toString();
+      }
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      DateTime safeDate(int y, int m, int d) {
+        final maxDay = DateTime(y, m + 1, 0).day;
+        return DateTime(y, m, d > maxDay ? maxDay : d);
+      }
+      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      final upcoming = <({String name, String code, bool isBirthday, String dateLabel, int daysAway, int years})>[];
+      for (final rec in List<Map<String, dynamic>>.from(res[1])) {
+        final uid = rec['user_id']?.toString() ?? '';
+        final name = names[uid];
+        if (name == null) continue;
+        final code = (rec['employee_code'] ?? '').toString();
+        void check(dynamic raw, bool isBday) {
+          final parsed = DateTime.tryParse('${raw ?? ''}');
+          if (parsed == null) return;
+          var next = safeDate(today.year, parsed.month, parsed.day);
+          if (next.isBefore(today)) {
+            next = safeDate(today.year + 1, parsed.month, parsed.day);
+          }
+          final diff = next.difference(today).inDays;
+          if (diff < 0 || diff > 30) return;
+          final years = next.year - parsed.year;
+          if (!isBday && years <= 0) return;
+          upcoming.add((
+            name: name,
+            code: code,
+            isBirthday: isBday,
+            dateLabel: diff == 0
+                ? 'Today!'
+                : diff == 1
+                    ? 'Tomorrow'
+                    : '${next.day} ${months[next.month - 1]}',
+            daysAway: diff,
+            years: years,
+          ));
+        }
+        check(rec['date_of_birth'], true);
+        check(rec['joining_date'], false);
+      }
+      upcoming.sort((a, b) => a.daysAway.compareTo(b.daysAway));
+      if (mounted) {
+        setState(() {
+          _milestones = upcoming;
+          _milestonesLoaded = true;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _milestonesLoaded = true);
+    }
+  }
+
+  Widget _buildMilestonesCard() {
+    if (!_milestonesLoaded) return const SizedBox.shrink();
+    final isDark = SmartHrTheme.isDark(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(9),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEC4899).withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(
+                    Icons.cake_outlined,
+                    color: Color(0xFFEC4899),
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Birthdays & Work Anniversaries',
+                        style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                      ),
+                      Text(
+                        'Next 30 days across active team members',
+                        style: TextStyle(fontSize: 12, color: SmartHrTheme.mutedInk(context)),
+                      ),
+                    ],
+                  ),
+                ),
+                if (_milestones.isNotEmpty)
+                  SmartHrStatusPill(
+                    '${_milestones.length} upcoming',
+                    color: const Color(0xFFDB2777),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (_milestones.isEmpty)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: SmartHrTheme.subtleSurface(context),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: SmartHrTheme.border(context)),
+                ),
+                child: Text(
+                  'No upcoming birthdays or work anniversaries in the next 30 days.',
+                  style: TextStyle(fontSize: 12.5, color: SmartHrTheme.mutedInk(context)),
+                ),
+              )
+            else
+              SmartHrResponsiveGrid(
+                mobileColumns: 1,
+                tabletColumns: 2,
+                desktopColumns: 3,
+                spacing: 10,
+                runSpacing: 10,
+                stretchLastRow: false,
+                children: [
+                  for (final m in _milestones.take(9))
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: m.daysAway == 0
+                            ? (m.isBirthday
+                                ? const Color(0xFFEC4899).withValues(alpha: isDark ? 0.22 : 0.10)
+                                : const Color(0xFF0EA5E9).withValues(alpha: isDark ? 0.22 : 0.10))
+                            : SmartHrTheme.subtleSurface(context),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: m.daysAway == 0
+                              ? (m.isBirthday ? const Color(0xFFEC4899) : const Color(0xFF0EA5E9))
+                              : SmartHrTheme.border(context),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: (m.isBirthday
+                                      ? const Color(0xFFEC4899)
+                                      : const Color(0xFF0284C7))
+                                  .withValues(alpha: isDark ? 0.22 : 0.12),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Icon(
+                              m.isBirthday ? Icons.cake_rounded : Icons.workspace_premium_rounded,
+                              size: 19,
+                              color: m.isBirthday ? const Color(0xFFEC4899) : const Color(0xFF0284C7),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  m.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                                ),
+                                Text(
+                                  '${m.isBirthday ? 'Birthday' : '${m.years} yr anniversary'} • ${m.dateLabel}${m.code.isNotEmpty ? ' · ${m.code}' : ''}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: m.daysAway == 0 ? FontWeight.w800 : FontWeight.w500,
+                                    color: m.daysAway == 0
+                                        ? (m.isBirthday ? const Color(0xFFDB2777) : const Color(0xFF0284C7))
+                                        : SmartHrTheme.mutedInk(context),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openQuickSearch(String role, List<String> modules) async {
+    final searchCtrl = TextEditingController();
+    List<Map<String, String>> directory = const [];
+    bool dirLoaded = false;
+    final canSearchPeople = role == 'super_admin' ||
+        canManageModule(role, customModules, 'Employees') ||
+        canManageModule(role, customModules, 'Payroll') ||
+        canManageModule(role, customModules, 'Reports');
+
+    Future<List<Map<String, String>>> loadDirectory() async {
+      if (!canSearchPeople) return const [];
+      try {
+        final client = Supabase.instance.client;
+        final res = await Future.wait<dynamic>([
+          client.from('profiles').select('id,full_name,role,status').eq('status', 'active').limit(1500),
+          client.from('employee_records').select('user_id,employee_code').limit(1500),
+        ]);
+        final codeById = <String, String>{};
+        for (final r in List<Map<String, dynamic>>.from(res[1])) {
+          codeById[r['user_id'].toString()] = (r['employee_code'] ?? '').toString();
+        }
+        return List<Map<String, dynamic>>.from(res[0]).map((p) => {
+          'name': (p['full_name'] ?? 'Employee').toString(),
+          'code': codeById[p['id'].toString()] ?? '',
+          'role': (p['role'] ?? 'employee').toString(),
+        }).toList();
+      } catch (_) {
+        return const [];
+      }
+    }
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setD) {
+          if (canSearchPeople && !dirLoaded) {
+            dirLoaded = true;
+            loadDirectory().then((rows) {
+              if (ctx.mounted) setD(() => directory = rows);
+            });
+          }
+          final q = searchCtrl.text.trim().toLowerCase();
+          final matchedModules = modules
+              .where((m) =>
+                  q.isEmpty ||
+                  m.toLowerCase().contains(q) ||
+                  moduleSubtitle(m).toLowerCase().contains(q))
+              .toList();
+          final matchedPeople = q.isEmpty
+              ? const <Map<String, String>>[]
+              : directory
+                  .where((p) =>
+                      p['name']!.toLowerCase().contains(q) ||
+                      p['code']!.toLowerCase().contains(q))
+                  .take(8)
+                  .toList();
+
+          return AlertDialog(
+            title: const SmartHrDialogHeader(
+              icon: Icons.search_rounded,
+              title: 'Quick Search',
+              subtitle: 'Jump to workspace modules, actions, or employees',
+            ),
+            content: SmartHrDialogWidth(
+              maxWidth: 520,
+              child: SizedBox(
+                height: 420,
+                child: Column(
+                  children: [
+                    TextField(
+                      controller: searchCtrl,
+                      autofocus: true,
+                      decoration: InputDecoration(
+                        hintText: canSearchPeople
+                            ? 'Type module, action, employee name, or ID...'
+                            : 'Type module or action name...',
+                        prefixIcon: const Icon(Icons.search),
+                        suffixIcon: q.isEmpty
+                            ? null
+                            : IconButton(
+                                onPressed: () => setD(() => searchCtrl.clear()),
+                                icon: const Icon(Icons.close),
+                              ),
+                      ),
+                      onChanged: (_) => setD(() {}),
+                    ),
+                    const SizedBox(height: 10),
+                    Expanded(
+                      child: ListView(
+                        children: [
+                          if (q.isEmpty) ...[
+                            ListTile(
+                              dense: true,
+                              leading: Icon(
+                                SmartHrTheme.isDark(context)
+                                    ? Icons.light_mode_outlined
+                                    : Icons.dark_mode_outlined,
+                              ),
+                              title: Text(
+                                SmartHrTheme.isDark(context)
+                                    ? 'Switch to Light Mode'
+                                    : 'Switch to Dark Mode',
+                              ),
+                              onTap: () {
+                                final isDark = SmartHrTheme.isDark(context);
+                                Navigator.pop(ctx);
+                                SmartHrThemeController.setMode(
+                                  isDark ? ThemeMode.light : ThemeMode.dark,
+                                );
+                              },
+                            ),
+                            ListTile(
+                              dense: true,
+                              leading: const Icon(Icons.fingerprint_rounded),
+                              title: const Text('Appearance & Biometric App Lock'),
+                              onTap: () {
+                                Navigator.pop(ctx);
+                                openModule('Profile', role);
+                              },
+                            ),
+                            if (role == 'super_admin')
+                              ListTile(
+                                dense: true,
+                                leading: const Icon(Icons.new_releases_outlined),
+                                title: const Text('Manage Live NEW Badges'),
+                                onTap: () {
+                                  Navigator.pop(ctx);
+                                  SmartHrLiveFeatureTags.showAdminFeatureTagsDialog(
+                                    this.context,
+                                    modules,
+                                  );
+                                },
+                              ),
+                            const Divider(),
+                          ],
+                          if (matchedPeople.isNotEmpty) ...[
+                            const Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              child: Text(
+                                'EMPLOYEES',
+                                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+                              ),
+                            ),
+                            for (final p in matchedPeople)
+                              ListTile(
+                                dense: true,
+                                leading: const CircleAvatar(
+                                  radius: 16,
+                                  child: Icon(Icons.person_outline, size: 17),
+                                ),
+                                title: Text(p['name']!),
+                                subtitle: Text(
+                                  '${p['code']!.isEmpty ? 'No ID' : p['code']!} • ${p['role']!.replaceAll('_', ' ')}',
+                                ),
+                                trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14),
+                                onTap: () {
+                                  Navigator.pop(ctx);
+                                  if (canManageModule(role, customModules, 'Employees')) {
+                                    openModule('Employees', role);
+                                  }
+                                },
+                              ),
+                            const Divider(),
+                          ],
+                          const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            child: Text(
+                              'MODULES',
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                          if (matchedModules.isEmpty)
+                            const Padding(
+                              padding: EdgeInsets.all(14),
+                              child: Text('No matching modules found.'),
+                            )
+                          else
+                            for (final m in matchedModules)
+                              ListTile(
+                                dense: true,
+                                leading: Icon(moduleIcon(m)),
+                                title: Text(m),
+                                subtitle: Text(
+                                  moduleSubtitle(m),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                onTap: () {
+                                  Navigator.pop(ctx);
+                                  openModule(m, role);
+                                },
+                              ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Close'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    searchCtrl.dispose();
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed || !mounted) return;
@@ -1346,6 +1827,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
             .timeout(const Duration(seconds: 15)),
         fetchMyCustomModules(client),
         SmartHrUpdateTagTracker.ensureLoaded(user.id),
+        SmartHrLiveFeatureTags.syncFromServer(client),
       ]);
       if (!mounted) return;
       final row = boot[0] as Map<String, dynamic>?;
@@ -1361,7 +1843,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
         photoRefresh++;
       });
       if (row?['status'] == 'active') {
-        await Future.wait([loadStats(), _loadTickerNews()]);
+        await Future.wait([loadStats(), _loadTickerNews(), _loadMilestones()]);
       }
     } catch (e) {
       if (mounted) {
@@ -1868,6 +2350,8 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     'Team': Icons.group_work_outlined,
     'Profile': Icons.person_outline,
     'Audit Logs': Icons.history_outlined,
+    'Email': Icons.mail_outline_rounded,
+    'Auto Reports': Icons.schedule_send_outlined,
   }[m] ?? Icons.dashboard_outlined;
 
   String moduleSubtitle(String m) => {
@@ -1888,6 +2372,8 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     'Shifts': 'Shift templates and assignments',
     'Audit Logs': 'Review administrator activity history',
     'Announcements & Events': 'Company announcements and upcoming events',
+    'Email': 'Send official emails & documents',
+    'Auto Reports': 'Daily HR digest & absentee alerts',
   }[m] ?? 'Available from your workspace';
 
   Future<void> _pushAndRefresh(
@@ -1946,9 +2432,39 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
 
   void openModule(String m, String role) {
     bool canManage(String mod) => canManageModule(role, customModules, mod);
+    if (m == 'Email' &&
+        (role == 'super_admin' ||
+            canManage('Employees') ||
+            canManage('HR Letters') ||
+            canManage('Announcements & Events') ||
+            canManage('Reports'))) {
+      _pushAndRefresh(const CustomEmailPage(), reloadStats: false);
+      return;
+    }
+    if (m == 'Auto Reports' &&
+        (role == 'super_admin' ||
+            canManage('Reports') ||
+            canManage('Attendance Management') ||
+            canManage('Payroll'))) {
+      _pushAndRefresh(const ScheduledReportsPage(), reloadStats: false);
+      return;
+    }
     if (m == 'Announcements & Events') {
       _openDeferred(announcements_page.loadLibrary,
-          () => announcements_page.AnnouncementsEventsPage(admin: canManage('Announcements & Events')),
+          () => announcements_page.AnnouncementsEventsPage(
+            admin: canManage('Announcements & Events'),
+            canManageTags: role == 'super_admin',
+            tagModules: <String>{
+              ...resolveDashboardModules(role, customModules),
+              for (final item in smartHrSelectableModules) item.id,
+              'Email',
+              'Auto Reports',
+              'Attendance',
+              'Payslips',
+              'Corrections',
+              'Profile',
+            }.toList(),
+          ),
           reloadStats: false,
           reloadNews: true);
       return;
@@ -2009,7 +2525,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                 : m == 'Attendance'
                     ? () => _openDeferred(attendance_page.loadLibrary, () => attendance_page.AttendancePage(), reloadPunch: true)
                     : m == 'Leave'
-                        ? () => _openDeferred(leave_page.loadLibrary, () => leave_page.LeavePage(canReview: canManage('Leave'), canManageCompOff: canManage('Comp Off')))
+                        ? () => _openDeferred(leave_page.loadLibrary, () => leave_page.LeavePage(canReview: canManage('Leave'), canManageCompOff: canManage('Comp Off'), canReviewShifts: canManage('Shifts')))
                         : m == 'OT'
                             ? () => _openDeferred(overtime_page.loadLibrary, () => overtime_page.OvertimePage(canReview: canManage('OT')), reloadStats: false)
                             : m == 'Timesheets'
@@ -2058,8 +2574,8 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                       child: Text(
                         value,
                         maxLines: 1,
-                        style: const TextStyle(
-                          color: SmartHrTheme.ink,
+                        style: TextStyle(
+                          color: SmartHrTheme.inkColor(context),
                           fontSize: 23,
                           fontWeight: FontWeight.w800,
                           letterSpacing: -0.4,
@@ -2072,8 +2588,8 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                       label,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Color(0xFF60758F),
+                      style: TextStyle(
+                        color: SmartHrTheme.mutedInk(context),
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
                       ),
@@ -2113,7 +2629,23 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     final admin = role == 'super_admin';
     final showOrgOverview = _canViewOrgStats(role);
     final showApprovals = _canOpenApprovalCenter(role);
-    final modules = resolveDashboardModules(role, customModules);
+    final baseModules = resolveDashboardModules(role, customModules);
+    final modules = orderDashboardModules(<String>{
+      ...baseModules,
+      if (active &&
+          (admin ||
+              canManageModule(role, customModules, 'Employees') ||
+              canManageModule(role, customModules, 'HR Letters') ||
+              canManageModule(role, customModules, 'Announcements & Events') ||
+              canManageModule(role, customModules, 'Reports')))
+        'Email',
+      if (active &&
+          (admin ||
+              canManageModule(role, customModules, 'Reports') ||
+              canManageModule(role, customModules, 'Attendance Management') ||
+              canManageModule(role, customModules, 'Payroll')))
+        'Auto Reports',
+    });
 
     Widget moduleTile(String m) {
       final palette = <Color>[
@@ -2163,22 +2695,30 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontWeight: FontWeight.w700,
                           fontSize: 12.5,
-                          color: SmartHrTheme.ink,
+                          color: SmartHrTheme.inkColor(context),
                         ),
                       ),
                     ],
                   ),
                 ),
               ),
-              if (hasNew)
-                const Positioned(
-                  top: 7,
-                  right: 7,
-                  child: IgnorePointer(child: SmartHrNewTag(compact: true)),
+              Positioned(
+                top: 7,
+                right: 7,
+                child: IgnorePointer(
+                  child: SmartHrLiveNewBadge(
+                    optionKey: m,
+                    inline: true,
+                    fallbackBuilder: hasNew
+                        ? () => const SmartHrNewTag(compact: true)
+                        : null,
+                    child: const SizedBox.shrink(),
+                  ),
                 ),
+              ),
             ],
           ),
         ),
@@ -2191,6 +2731,25 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
       appBar: AppBar(
         title: Image.asset('assets/images/smarthr_logo_light.png', width: 168, height: 44, cacheWidth: 360, fit: BoxFit.contain),
         actions: [
+          if (active)
+            IconButton(
+              tooltip: 'Quick Search',
+              icon: const Icon(Icons.search_rounded),
+              onPressed: () => _openQuickSearch(role, modules),
+            ),
+          ValueListenableBuilder<ThemeMode>(
+            valueListenable: SmartHrThemeController.mode,
+            builder: (context, _, __) {
+              final dark = SmartHrTheme.isDark(context);
+              return IconButton(
+                tooltip: dark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+                icon: Icon(dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
+                onPressed: () => SmartHrThemeController.setMode(
+                  dark ? ThemeMode.light : ThemeMode.dark,
+                ),
+              );
+            },
+          ),
           if (active)
             SmartHrNotificationBell(
               admin: showApprovals,
@@ -2258,15 +2817,22 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                 selected: true,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 onTap: () => Navigator.pop(context)),
-              const Padding(padding: EdgeInsets.fromLTRB(18, 16, 12, 6),
+              Padding(padding: const EdgeInsets.fromLTRB(18, 16, 12, 6),
                 child: Text('WORKSPACE', style: TextStyle(fontSize: 11,
                   letterSpacing: 1.2, fontWeight: FontWeight.w800,
-                  color: Color(0xFF64748B)))),
+                  color: SmartHrTheme.mutedInk(context)))),
               ...modules.map((m) => ListTile(leading: Icon(moduleIcon(m), size: 21),
                 dense: true,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 title: Text(m, maxLines: 1, overflow: TextOverflow.ellipsis),
-                trailing: smartHrHasNewUpdate(m) ? const SmartHrNewTag(compact: true) : null,
+                trailing: SmartHrLiveNewBadge(
+                  optionKey: m,
+                  inline: true,
+                  fallbackBuilder: smartHrHasNewUpdate(m)
+                      ? () => const SmartHrNewTag(compact: true)
+                      : null,
+                  child: const SizedBox.shrink(),
+                ),
                 onTap: () {
                   Navigator.pop(context);
                   openModule(m, role);
@@ -2299,7 +2865,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
             ? const Center(child: Text('Account pending administrator approval'))
             : LayoutBuilder(builder: (context, outer) {
                 final wide = outer.maxWidth >= 850;
-                final sidebarWidth = wide ? 230.0 : 0.0;
+                final sidebarWidth = wide ? 248.0 : 0.0;
                 final available = outer.maxWidth - sidebarWidth;
                 final columns = available >= 960 ? 4 : available >= 580 ? 3 : 2;
                 return Row(children: [
@@ -2333,7 +2899,14 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                       ...modules.map((m) => ListTile(
                         dense: true, leading: Icon(moduleIcon(m), size: 20),
                         title: Text(m, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        trailing: smartHrHasNewUpdate(m) ? const SmartHrNewTag(compact: true) : null,
+                        trailing: SmartHrLiveNewBadge(
+                          optionKey: m,
+                          inline: true,
+                          fallbackBuilder: smartHrHasNewUpdate(m)
+                              ? () => const SmartHrNewTag(compact: true)
+                              : null,
+                          child: const SizedBox.shrink(),
+                        ),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                         hoverColor: const Color(0x1E60A5FA),
                         iconColor: const Color(0xFF8CCBFF), textColor: Colors.white, onTap: () => openModule(m, role))),
@@ -2379,7 +2952,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                           child: Stack(
                             alignment: Alignment.center,
                             children: [
-                              if (available >= 620)
+                              if (available >= 720)
                                 const Positioned(
                                   right: 76,
                                   top: -16,
@@ -2432,13 +3005,13 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                                       const SizedBox(height: 12),
                                       Text('${profile?['full_name'] ?? 'Team'}',
                                         maxLines: 2, overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -0.5)),
+                                        style: TextStyle(color: Colors.white, fontSize: available < 420 ? 22 : 27, fontWeight: FontWeight.w800, letterSpacing: -0.5)),
                                       const SizedBox(height: 6),
                                       const Text('Your people, attendance and payroll command center',
                                         style: TextStyle(color: Color(0xFFDCEAFF), fontSize: 12.5)),
                                     ],
                                   )),
-                                  if (available >= 620) const SizedBox(width: 148),
+                                  if (available >= 720) const SizedBox(width: 148),
                                   const SizedBox(width: 12),
                                   GestureDetector(
                                     onTap: () => openModule('Profile', role),
@@ -2466,23 +3039,37 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                     ),
                     const SizedBox(height: 20),
                     if (showOrgOverview) Row(children: [
-                      const Icon(Icons.dashboard_customize_rounded, color: Color(0xFF0756B8), size: 23),
+                      Icon(Icons.dashboard_customize_rounded,
+                        color: SmartHrTheme.isDark(context) ? SmartHrTheme.darkPrimary : const Color(0xFF0756B8),
+                        size: 23),
                       const SizedBox(width: 10),
                       Expanded(child: Text('Organization overview',
                         style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800))),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFDCFCE7),
+                          color: SmartHrTheme.isDark(context)
+                              ? const Color(0xFF10B981).withValues(alpha: 0.18)
+                              : const Color(0xFFDCFCE7),
                           borderRadius: BorderRadius.circular(999),
-                          border: Border.all(color: const Color(0xFFBBF7D0)),
+                          border: Border.all(
+                            color: SmartHrTheme.isDark(context)
+                                ? const Color(0xFF34D399).withValues(alpha: 0.4)
+                                : const Color(0xFFBBF7D0),
+                          ),
                         ),
-                        child: const Row(
+                        child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            SmartHrLivePulse(color: Color(0xFF16A34A), size: 6.5),
-                            SizedBox(width: 5),
-                            Text('LIVE', style: TextStyle(color: Color(0xFF15803D), fontSize: 11, fontWeight: FontWeight.w800)),
+                            const SmartHrLivePulse(color: Color(0xFF16A34A), size: 6.5),
+                            const SizedBox(width: 5),
+                            Text('LIVE', style: TextStyle(
+                              color: SmartHrTheme.isDark(context)
+                                  ? const Color(0xFF4ADE80)
+                                  : const Color(0xFF15803D),
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                            )),
                           ],
                         ),
                       ),
@@ -2496,7 +3083,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                         Text(attendanceSummaryError!,
                           style: TextStyle(color: Theme.of(context).colorScheme.error)),
                       LayoutBuilder(builder: (context, size) {
-                        final cols = size.maxWidth >= 1050 ? 4 : (size.maxWidth >= 650 ? 3 : (size.maxWidth >= 360 ? 2 : 1));
+                        final cols = size.maxWidth >= 860 ? 3 : (size.maxWidth >= 340 ? 2 : 1);
                         final statCards = <Widget>[
                           statCard('Active employees', activeEmployees?.toString() ?? '—',
                             Icons.groups_rounded, const Color(0xFF1265C8)),
@@ -2520,7 +3107,13 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                           runSpacing: 12,
                           stretchLastRow: false,
                           crossAxisAlignment: WrapCrossAlignment.start,
-                          children: statCards,
+                          children: [
+                            for (final c in statCards)
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(minHeight: 84),
+                                child: c,
+                              ),
+                          ],
                         );
                       }),
                       const SizedBox(height: 8),
@@ -2532,25 +3125,42 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                           onPressed: () => _openDeferred(daily_att_details_page.loadLibrary, () => daily_att_details_page.HrDailyAttendanceDetailsPage(), reloadPunch: true),
                         ),
                       ),
-                      const Padding(
-                        padding: EdgeInsets.only(top: 4),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
                         child: Text(
                           'Counts are live. Punched in today is not verified Present status. '
                           'Absent counts employees whose shift has started (after grace time) without a punch, excluding '
                           'approved leave, weekly offs and mandatory holidays.',
-                          style: TextStyle(fontSize: 12),
+                          style: TextStyle(fontSize: 12, color: SmartHrTheme.mutedInk(context), height: 1.4),
                         ),
                       ),
                       const SizedBox(height: 20),
                       LayoutBuilder(builder: (context, panel) {
                         final narrow = panel.maxWidth < 660;
-                        final chart = _CorporateOverviewPanel(
+                        final chart = SmartHrAnalyticsCard(
                           title: 'Attendance snapshot',
-                          subtitle: 'Live operational counts • today',
-                          items: [
-                            _CorporateMetric('Punched in', punchedInToday, const Color(0xFF0BA85D)),
-                            _CorporateMetric('On leave', approvedLeaveToday, const Color(0xFF8242D7)),
-                            _CorporateMetric('Absent', absentToday, const Color(0xFFE54758)),
+                          subtitle: 'Live operational counts • today • Donut & Bar view',
+                          icon: Icons.donut_large_rounded,
+                          centerTitle: (punchedInToday == null || approvedLeaveToday == null || absentToday == null)
+                              ? '—'
+                              : '${(punchedInToday ?? 0) + (approvedLeaveToday ?? 0) + (absentToday ?? 0)}',
+                          centerSubtitle: 'Recorded',
+                          slices: [
+                            SmartHrChartSlice(
+                              label: 'Punched in',
+                              value: (punchedInToday ?? 0).toDouble(),
+                              color: const Color(0xFF0BA85D),
+                            ),
+                            SmartHrChartSlice(
+                              label: 'On leave',
+                              value: (approvedLeaveToday ?? 0).toDouble(),
+                              color: const Color(0xFF8242D7),
+                            ),
+                            SmartHrChartSlice(
+                              label: 'Absent',
+                              value: (absentToday ?? 0).toDouble(),
+                              color: const Color(0xFFE54758),
+                            ),
                           ],
                         );
                         final actions = _CorporateQuickActions(onOpen: (module) => openModule(module, role),
@@ -2565,7 +3175,11 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                       const SizedBox(height: 18),
                       _CorporateShiftPanel(
                         openShifts: () => openModule('Shifts', role),
-                        openAttendance: () => openModule('Attendance Management', role),
+                        openAttendance: () => _openDeferred(
+                          daily_att_report_page.loadLibrary,
+                          () => daily_att_report_page.HrDailyAttendanceReportPage(),
+                          reloadPunch: true,
+                        ),
                         punchedIn: punchedInToday,
                         openSessions: clockedInNow,
                         absentAfterShift: absentToday,
@@ -2638,17 +3252,24 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                       }),
                       const SizedBox(height: 20),
                     ],
+                    if (_milestonesLoaded && (_milestones.isNotEmpty || showOrgOverview)) ...[
+                      _buildMilestonesCard(),
+                      const SizedBox(height: 18),
+                    ],
                     Text('Quick Access', style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 5),
-                    const Text('Choose a workspace module to continue.'),
+                      fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Choose a workspace module to continue.',
+                      style: TextStyle(fontSize: 13, color: SmartHrTheme.mutedInk(context)),
+                    ),
                     const SizedBox(height: 12),
                     GridView.builder(
                       shrinkWrap: true, physics: const NeverScrollableScrollPhysics(),
                       itemCount: modules.length,
                       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                         crossAxisCount: columns, crossAxisSpacing: 10, mainAxisSpacing: 10,
-                        mainAxisExtent: 112),
+                        mainAxisExtent: 122),
                       itemBuilder: (context, index) => moduleTile(modules[index]),
                     ),
                   ]))),
@@ -2670,132 +3291,6 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
 }
 
 
-class _CorporateMetric {
-  final String label;
-  final int? value;
-  final Color color;
-  const _CorporateMetric(this.label, this.value, this.color);
-}
-
-class _CorporateOverviewPanel extends StatelessWidget {
-  final String title;
-  final String subtitle;
-  final List<_CorporateMetric> items;
-  const _CorporateOverviewPanel({required this.title, required this.subtitle, required this.items});
-
-  @override
-  Widget build(BuildContext context) {
-    final total = items.fold<int>(0, (sum, item) => sum + (item.value ?? 0));
-    final hasUnknown = items.any((item) => item.value == null);
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.white, borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0xFFE1EAF6)),
-        boxShadow: const [BoxShadow(color: Color(0x100E3269),
-          blurRadius: 18, offset: Offset(0, 7))],
-      ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          const Icon(Icons.donut_large_rounded, color: Color(0xFF0756B8)),
-          const SizedBox(width: 9),
-          Expanded(child: Text(title,
-            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
-        ]),
-        const SizedBox(height: 4),
-        Text(subtitle, style: const TextStyle(fontSize: 12, color: Color(0xFF657891))),
-        const SizedBox(height: 18),
-        LayoutBuilder(builder: (context, size) {
-          final narrow = size.maxWidth < 410;
-          final donut = SizedBox(
-            width: 166, height: 166,
-            child: TweenAnimationBuilder<double>(
-              tween: Tween(begin: 0, end: 1),
-              duration: const Duration(milliseconds: 720),
-              curve: Curves.easeOutCubic,
-              builder: (context, progress, _) => Stack(
-                alignment: Alignment.center,
-                children: [
-                  CustomPaint(
-                    size: const Size.square(166),
-                    painter: _CorporateDonutPainter(items, progress),
-                  ),
-                  Column(mainAxisSize: MainAxisSize.min, children: [
-                    Text(hasUnknown ? '—' : '$total',
-                      style: const TextStyle(fontSize: 27,
-                        fontWeight: FontWeight.w800, color: Color(0xFF10294B))),
-                    const Text('Recorded', style: TextStyle(
-                      fontSize: 11, color: Color(0xFF657891))),
-                  ]),
-                ],
-              ),
-            ),
-          );
-          final legend = Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: items.map((item) => Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Row(children: [
-                Container(width: 11, height: 11, decoration: BoxDecoration(
-                  color: item.color, borderRadius: BorderRadius.circular(3))),
-                const SizedBox(width: 9),
-                Expanded(child: Text(item.label,
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600))),
-                const SizedBox(width: 8),
-                Text(item.value?.toString() ?? '—',
-                  style: const TextStyle(fontWeight: FontWeight.w800)),
-              ]),
-            )).toList(),
-          );
-          return narrow
-            ? Column(children: [Center(child: donut), const SizedBox(height: 12), legend])
-            : Row(children: [
-                donut, const SizedBox(width: 22), Expanded(child: legend),
-              ]);
-        }),
-        const SizedBox(height: 14),
-        const Text('Live snapshot only. Categories may overlap; this is not a weekly trend or unique employee total.',
-          style: TextStyle(fontSize: 11, color: Color(0xFF718096))),
-      ]),
-    );
-  }
-}
-
-class _CorporateDonutPainter extends CustomPainter {
-  final List<_CorporateMetric> items;
-  final double progress;
-  const _CorporateDonutPainter(this.items, this.progress);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Rect.fromLTWH(12, 12, size.width - 24, size.height - 24);
-    final background = Paint()
-      ..color = const Color(0xFFEAF0F8)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 19;
-    canvas.drawArc(rect, 0, 2 * 3.141592653589793, false, background);
-    final total = items.fold<int>(0, (sum, item) => sum + (item.value ?? 0));
-    if (total == 0) return;
-    var angle = -3.141592653589793 / 2;
-    for (final item in items) {
-      final value = item.value ?? 0;
-      if (value <= 0) continue;
-      final sweep = value / total * 2 * 3.141592653589793 * progress;
-      final paint = Paint()
-        ..color = item.color
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 19
-        ..strokeCap = StrokeCap.butt;
-      canvas.drawArc(rect, angle, sweep, false, paint);
-      angle += sweep;
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _CorporateDonutPainter oldDelegate) =>
-      oldDelegate.progress != progress || oldDelegate.items != items;
-}
-
 class _CorporateQuickActions extends StatelessWidget {
   final void Function(String) onOpen;
   final List<String> modules;
@@ -2811,28 +3306,42 @@ class _CorporateQuickActions extends StatelessWidget {
     ].where((entry) => modules.contains(entry.$1)).toList();
     return Container(
       padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0xFFE1EAF6)),
-        boxShadow: const [BoxShadow(color: Color(0x100E3269), blurRadius: 18, offset: Offset(0, 7))]),
+      decoration: BoxDecoration(
+        color: SmartHrTheme.surface(context),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: SmartHrTheme.border(context)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: SmartHrTheme.isDark(context) ? 0.28 : 0.06),
+            blurRadius: 18,
+            offset: const Offset(0, 7),
+          ),
+        ],
+      ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Row(children: [Icon(Icons.bolt_rounded, color: Color(0xFF0756B8)),
-          SizedBox(width: 9), Text('Quick actions', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800))]),
+        Row(children: [
+          Icon(Icons.bolt_rounded,
+            color: SmartHrTheme.isDark(context) ? SmartHrTheme.darkPrimary : const Color(0xFF0756B8)),
+          const SizedBox(width: 9),
+          const Text('Quick actions', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+        ]),
         const SizedBox(height: 18),
-        if (entries.isEmpty) const Text('No quick actions for this role'),
+        if (entries.isEmpty) Text('No quick actions for this role',
+          style: TextStyle(color: SmartHrTheme.mutedInk(context))),
         GridView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           itemCount: entries.length,
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: 2, crossAxisSpacing: 10, mainAxisSpacing: 10,
-            mainAxisExtent: 106),
+            mainAxisExtent: 114),
           itemBuilder: (context, index) {
             final entry = entries[index];
             final hasNew = smartHrHasNewUpdate(entry.$1);
             return SmartHrHoverCard(
               accent: entry.$3,
               borderRadius: 15,
-              color: entry.$3.withValues(alpha: .08),
+              color: entry.$3.withValues(alpha: SmartHrTheme.isDark(context) ? 0.14 : 0.08),
               onTap: () => onOpen(entry.$1),
               padding: EdgeInsets.zero,
               lift: 2.5,
@@ -2860,12 +3369,20 @@ class _CorporateQuickActions extends StatelessWidget {
                       ],
                     ),
                   ),
-                  if (hasNew)
-                    const Positioned(
-                      top: 6,
-                      right: 6,
-                      child: IgnorePointer(child: SmartHrNewTag(compact: true)),
+                  Positioned(
+                    top: 6,
+                    right: 6,
+                    child: IgnorePointer(
+                      child: SmartHrLiveNewBadge(
+                        optionKey: entry.$1,
+                        inline: true,
+                        fallbackBuilder: hasNew
+                            ? () => const SmartHrNewTag(compact: true)
+                            : null,
+                        child: const SizedBox.shrink(),
+                      ),
                     ),
+                  ),
                 ],
               ),
             );
@@ -2898,11 +3415,16 @@ class _CorporateActionPanel extends StatelessWidget {
     constraints: const BoxConstraints(minHeight: 195),
     padding: const EdgeInsets.all(20),
     decoration: BoxDecoration(
-      color: Colors.white,
+      color: SmartHrTheme.surface(context),
       borderRadius: BorderRadius.circular(20),
-      border: Border.all(color: const Color(0xFFE1EAF6)),
-      boxShadow: const [BoxShadow(
-        color: Color(0x100E3269), blurRadius: 18, offset: Offset(0, 7))],
+      border: Border.all(color: SmartHrTheme.border(context)),
+      boxShadow: [
+        BoxShadow(
+          color: Colors.black.withValues(alpha: SmartHrTheme.isDark(context) ? 0.28 : 0.06),
+          blurRadius: 18,
+          offset: const Offset(0, 7),
+        ),
+      ],
     ),
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
@@ -2913,7 +3435,7 @@ class _CorporateActionPanel extends StatelessWidget {
             borderRadius: BorderRadius.circular(12)),
           child: Icon(icon, color: accent, size: 23)),
         const SizedBox(width: 12),
-        Expanded(child: Text(title, style: const TextStyle(
+        Expanded(child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(
           fontSize: 17, fontWeight: FontWeight.w800))),
         if (count != null) Container(
           padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
@@ -2924,8 +3446,8 @@ class _CorporateActionPanel extends StatelessWidget {
             color: accent, fontWeight: FontWeight.w800))),
       ]),
       const SizedBox(height: 16),
-      Text(caption, style: const TextStyle(
-        fontSize: 13, color: Color(0xFF657891))),
+      Text(caption, style: TextStyle(
+        fontSize: 13, color: SmartHrTheme.mutedInk(context), height: 1.4)),
       const SizedBox(height: 16),
       SizedBox(width: double.infinity, child: OutlinedButton.icon(
         onPressed: onPressed,
@@ -2981,7 +3503,7 @@ class _CorporateShiftPanel extends StatelessWidget {
         style: TextStyle(color: Color(0xFFB9D1EE), fontSize: 12)),
       const SizedBox(height: 16),
       LayoutBuilder(builder: (context, box) {
-        final narrow = box.maxWidth < 550;
+        final narrow = box.maxWidth < 680;
         final metrics = [
           ('Punched in today', punchedIn, Icons.how_to_reg_rounded,
             const Color(0xFF46E5B2)),

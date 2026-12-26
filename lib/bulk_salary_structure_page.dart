@@ -587,20 +587,20 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                const Text(
+                                Text(
                                   'Common Salary Update & Effective Date',
                                   style: TextStyle(
                                     fontSize: 16,
                                     fontWeight: FontWeight.w800,
-                                    color: Color(0xFF10294B),
+                                    color: SmartHrTheme.inkColor(context),
                                   ),
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
                                   'Salary changes apply from ${_effectiveKey()}. Old salary is preserved in history.',
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 12,
-                                    color: Color(0xFF64748B),
+                                    color: SmartHrTheme.mutedInk(context),
                                   ),
                                 ),
                                 const SizedBox(height: 12),
@@ -796,10 +796,10 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
                           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
                           child: Text(
                             'Employees (${filtered.length})',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w800,
-                              color: Color(0xFF10294B),
+                              color: SmartHrTheme.inkColor(context),
                             ),
                           ),
                         ),
@@ -841,9 +841,9 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
                                       children: [
                                         Text(
                                           '${person['full_name'] ?? 'Employee'}',
-                                          style: const TextStyle(
+                                          style: TextStyle(
                                             fontWeight: FontWeight.w700,
-                                            color: Color(0xFF10294B),
+                                            color: SmartHrTheme.inkColor(context),
                                           ),
                                         ),
                                         SmartHrStatusPill(
@@ -1052,10 +1052,10 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
                 ),
           bottomNavigationBar: Container(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              border: Border(top: BorderSide(color: Color(0xFFDCE7F5))),
-              boxShadow: [
+            decoration: BoxDecoration(
+              color: SmartHrTheme.surface(context),
+              border: Border(top: BorderSide(color: SmartHrTheme.border(context))),
+              boxShadow: const [
                 BoxShadow(
                   color: Color(0x120E2954),
                   blurRadius: 12,
@@ -1077,9 +1077,9 @@ class _BulkSalaryStructurePageState extends State<BulkSalaryStructurePage> {
                     children: [
                       Text(
                         'Selected: ${_selectedIds.length} employee(s)',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontWeight: FontWeight.w700,
-                          color: Color(0xFF10294B),
+                          color: SmartHrTheme.inkColor(context),
                         ),
                       ),
                       FilledButton.icon(

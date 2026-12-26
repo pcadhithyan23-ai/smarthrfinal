@@ -1038,8 +1038,7 @@ class _HrApprovalInboxPageState extends State<HrApprovalInboxPage> {
           const SizedBox(height: 12),
           Text('Attention preferences (saved on this device)',
               style: Theme.of(context).textTheme.titleMedium),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
+          SmartHrSwitchTile(
             title: const Text('Show pending request attention summary'),
             subtitle: const Text('On-screen only; no automatic notifications are sent.'),
             value: showAttentionPanel,

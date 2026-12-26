@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'smarthr_dialog_utils.dart';
+import 'smarthr_theme.dart';
 
 /// Displays an interactive frosted-glass one-time announcement & event popup.
 /// Returns `'view_all'` if the user chooses to open the full Announcements page.
@@ -256,12 +257,12 @@ class _SmartHrAnnouncementPopupDialogState
                       children: [
                         Text(
                           title,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 19,
                             fontWeight: FontWeight.w800,
                             letterSpacing: -0.35,
                             height: 1.25,
-                            color: Color(0xFF10294B),
+                            color: SmartHrTheme.inkColor(context),
                           ),
                         ),
                         const SizedBox(height: 12),
@@ -271,18 +272,18 @@ class _SmartHrAnnouncementPopupDialogState
                             width: double.infinity,
                             padding: const EdgeInsets.all(14),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFF5F8FF),
+                              color: SmartHrTheme.subtleSurface(context),
                               borderRadius: BorderRadius.circular(16),
                               border:
-                                  Border.all(color: const Color(0xFFDCE7F5)),
+                                  Border.all(color: SmartHrTheme.border(context)),
                             ),
                             child: SingleChildScrollView(
                               child: SelectableText(
                                 message,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 13.8,
                                   height: 1.52,
-                                  color: Color(0xFF1E293B),
+                                  color: SmartHrTheme.inkColor(context),
                                 ),
                               ),
                             ),

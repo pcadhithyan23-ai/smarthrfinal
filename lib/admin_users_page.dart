@@ -102,20 +102,20 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     VoidCallback? onCustomized,
   }) {
     if (role == 'super_admin') {
-      return const Padding(
-        padding: EdgeInsets.only(top: 8),
+      return Padding(
+        padding: const EdgeInsets.only(top: 8),
         child: Text(
           'Super Admin automatically has access to all modules.',
-          style: TextStyle(fontSize: 12, color: Color(0xFF536684)),
+          style: TextStyle(fontSize: 12, color: SmartHrTheme.mutedInk(context)),
         ),
       );
     }
     if (role == 'employee') {
-      return const Padding(
-        padding: EdgeInsets.only(top: 8),
+      return Padding(
+        padding: const EdgeInsets.only(top: 8),
         child: Text(
           'Standard employee workspace (Attendance, Leave, OT, Payslips, Profile).',
-          style: TextStyle(fontSize: 12, color: Color(0xFF536684)),
+          style: TextStyle(fontSize: 12, color: SmartHrTheme.mutedInk(context)),
         ),
       );
     }
@@ -165,14 +165,14 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
         const SizedBox(height: 6),
         Container(
           decoration: BoxDecoration(
-            border: Border.all(color: const Color(0xFFD5DFEE)),
+            border: Border.all(color: SmartHrTheme.border(context)),
             borderRadius: BorderRadius.circular(10),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               for (var idx = 0; idx < smartHrSelectableModules.length; idx++) ...[
-                if (idx > 0) const Divider(height: 1, color: Color(0xFFE7EEF8)),
+                if (idx > 0) Divider(height: 1, color: SmartHrTheme.border(context)),
                 CheckboxListTile(
                   dense: true,
                   visualDensity: VisualDensity.compact,
@@ -914,65 +914,30 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
   }
 
   Widget _statusBadge(String status) {
-    Color bg;
-    Color fg;
-    String label;
-    switch (status) {
-      case 'active':
-        bg = const Color(0xFFECFDF5);
-        fg = const Color(0xFF047857);
-        label = 'ACTIVE';
-        break;
-      case 'inactive':
-        bg = const Color(0xFFFEF2F2);
-        fg = const Color(0xFFB91C1C);
-        label = 'INACTIVE';
-        break;
-      case 'removed':
-        bg = const Color(0xFFFEE2E2);
-        fg = const Color(0xFF991B1B);
-        label = 'REMOVED';
-        break;
-      default:
-        bg = const Color(0xFFFFFBEB);
-        fg = const Color(0xFFB45309);
-        label = 'PENDING';
-        break;
-    }
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: fg.withValues(alpha: 0.25)),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: fg),
-      ),
-    );
+    final dark = SmartHrTheme.isDark(context);
+    final Color fg = switch (status) {
+      'active' => dark ? const Color(0xFF34D399) : const Color(0xFF047857),
+      'inactive' => dark ? const Color(0xFFF87171) : const Color(0xFFB91C1C),
+      'removed' => dark ? const Color(0xFFF87171) : const Color(0xFF991B1B),
+      _ => dark ? const Color(0xFFFBBF24) : const Color(0xFFB45309),
+    };
+    final label = switch (status) {
+      'active' => 'ACTIVE',
+      'inactive' => 'INACTIVE',
+      'removed' => 'REMOVED',
+      _ => 'PENDING',
+    };
+    return SmartHrStatusPill(label, color: fg);
   }
 
   Widget _rolePill(String role) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-      decoration: BoxDecoration(
-        color: const Color(0xFFEFF6FF),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: const Color(0xFFBFDBFE)),
-      ),
-      child: Text(
-        _roleDisplay(role),
-        style: const TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w600,
-          color: Color(0xFF1D4ED8),
-        ),
-      ),
-    );
+    final dark = SmartHrTheme.isDark(context);
+    final fg = dark ? const Color(0xFF93C5FD) : const Color(0xFF1D4ED8);
+    return SmartHrStatusPill(_roleDisplay(role), color: fg);
   }
 
   Widget _buildUserCard(Map<String, dynamic> u) {
+    final dark = SmartHrTheme.isDark(context);
     final name = u['full_name']?.toString().trim().isNotEmpty == true
         ? u['full_name'].toString().trim()
         : 'Unnamed employee';
@@ -981,18 +946,13 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     final customMods = userModulesMap[u['id']?.toString()];
     final isPending = status == 'pending';
 
-    final Color avatarBg = switch (status) {
-      'active' => const Color(0xFFD1FAE5),
-      'inactive' => const Color(0xFFF1F5F9),
-      'removed' => const Color(0xFFFEE2E2),
-      _ => const Color(0xFFFEF3C7),
-    };
     final Color avatarFg = switch (status) {
-      'active' => const Color(0xFF047857),
-      'inactive' => const Color(0xFF64748B),
-      'removed' => const Color(0xFF991B1B),
-      _ => const Color(0xFFB45309),
+      'active' => dark ? const Color(0xFF34D399) : const Color(0xFF047857),
+      'inactive' => SmartHrTheme.mutedInk(context),
+      'removed' => dark ? const Color(0xFFF87171) : const Color(0xFF991B1B),
+      _ => dark ? const Color(0xFFFBBF24) : const Color(0xFFB45309),
     };
+    final Color avatarBg = avatarFg.withValues(alpha: dark ? .20 : .14);
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -1026,10 +986,10 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
                       children: [
                         Text(
                           name,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 15.5,
                             fontWeight: FontWeight.w700,
-                            color: Color(0xFF0F172A),
+                            color: SmartHrTheme.inkColor(context),
                           ),
                         ),
                         const SizedBox(height: 6),
@@ -1048,9 +1008,9 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
                             customMods.isEmpty
                                 ? 'Module access: None assigned'
                                 : 'Access (${customMods.length}): ${customMods.take(5).join(', ')}${customMods.length > 5 ? ' +${customMods.length - 5} more' : ''}',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 12,
-                              color: Color(0xFF475569),
+                              color: SmartHrTheme.mutedInk(context),
                             ),
                           ),
                         ],
@@ -1060,7 +1020,7 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
                 ],
               ),
               const SizedBox(height: 12),
-              const Divider(height: 1, color: Color(0xFFE7EEF8)),
+              Divider(height: 1, color: SmartHrTheme.border(context)),
               const SizedBox(height: 10),
               Wrap(
                 spacing: 8,
@@ -1080,8 +1040,8 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
                     OutlinedButton.icon(
                       onPressed: saving ? null : () => rejectPending(u),
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.red.shade700,
-                        side: BorderSide(color: Colors.red.shade200),
+                        foregroundColor: Theme.of(context).colorScheme.error,
+                        side: BorderSide(color: Theme.of(context).colorScheme.error.withValues(alpha: .35)),
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                       ),
                       icon: const Icon(Icons.cancel_outlined, size: 18),
@@ -1182,15 +1142,15 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
                         }),
                         style: OutlinedButton.styleFrom(
                           backgroundColor: statusFilter == entry.$1
-                              ? SmartHrTheme.primary.withValues(alpha: 0.12)
-                              : const Color(0xFFF6F9FF),
+                              ? SmartHrTheme.primary.withValues(alpha: SmartHrTheme.isDark(context) ? .22 : .12)
+                              : SmartHrTheme.subtleSurface(context),
                           foregroundColor: statusFilter == entry.$1
-                              ? SmartHrTheme.primary
-                              : SmartHrTheme.ink,
+                              ? (SmartHrTheme.isDark(context) ? const Color(0xFF60A5FA) : SmartHrTheme.primary)
+                              : SmartHrTheme.inkColor(context),
                           side: BorderSide(
                             color: statusFilter == entry.$1
                                 ? SmartHrTheme.primary
-                                : const Color(0xFFD6E3F5),
+                                : SmartHrTheme.border(context),
                             width: statusFilter == entry.$1 ? 1.3 : 1,
                           ),
                         ),
@@ -1254,9 +1214,9 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
                   },
                 ),
                 const SizedBox(height: 10),
-                const Text(
+                Text(
                   'Review employee access below. Changes are recorded in audit history.',
-                  style: TextStyle(fontSize: 12.5, color: Color(0xFF536684)),
+                  style: TextStyle(fontSize: 12.5, color: SmartHrTheme.mutedInk(context)),
                 ),
                 if (saving) ...[
                   const SizedBox(height: 10),
@@ -1272,10 +1232,10 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
             Expanded(
               child: Text(
                 'Employees ($filteredCount)',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w700,
-                  color: Color(0xFF10294B),
+                  color: SmartHrTheme.inkColor(context),
                 ),
               ),
             ),
@@ -1377,26 +1337,10 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
                               );
                             }
                             if (filtered.isEmpty) {
-                              return const Card(
-                                child: Padding(
-                                  padding: EdgeInsets.all(24),
-                                  child: Column(
-                                    children: [
-                                      Icon(
-                                        Icons.people_outline,
-                                        size: 40,
-                                        color: Color(0xFF0756B8),
-                                      ),
-                                      SizedBox(height: 8),
-                                      Text(
-                                        'No matching employees',
-                                        style: TextStyle(fontWeight: FontWeight.w700),
-                                      ),
-                                      SizedBox(height: 4),
-                                      Text('Try another status filter or search term.'),
-                                    ],
-                                  ),
-                                ),
+                              return const SmartHrEmptyCard(
+                                icon: Icons.people_outline,
+                                title: 'No matching employees',
+                                subtitle: 'Try another status filter or search term.',
                               );
                             }
                             return _buildUserCard(filtered[i - 1]);
